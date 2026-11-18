@@ -4612,7 +4612,10 @@
       "treatment": "Behandeling",
       "initialRiskScore": "Initiële score",
       "residualRiskScore": "Restscore",
-      "note": "Opmerking"
+      "note": "Opmerking",
+      "availability": "Beschikbaarheid",
+      "integrity": "Integriteit",
+      "confidentiality": "Vertrouwelijkheid"
     },
     "treatments": {
       "mitigated": "Beperken",
@@ -4620,6 +4623,11 @@
       "transferred": "Overdragen",
       "avoided": "Vermijden",
       "unknown": "Onbekend"
+    },
+    "classifications": {
+      "primary": "Primair",
+      "secondary": "Secundair",
+      "not_applicable": "Niet van toepassing"
     }
   },
   "formRiskDialog": {
@@ -4648,7 +4656,10 @@
       "note": "Opmerking",
       "impact": "Impact",
       "likelihood": "Waarschijnlijkheid",
-      "category": "Risicocategorie"
+      "category": "Risicocategorie",
+      "availability": "Beschikbaarheid",
+      "integrity": "Integriteit",
+      "confidentiality": "Vertrouwelijkheid"
     },
     "properties": "Eigenschappen",
     "placeholders": {
@@ -4659,13 +4670,21 @@
       "impact": "Selecteer impactniveau",
       "likelihood": "Selecteer waarschijnlijkheidsniveau",
       "category": "Selecteer een categorie",
-      "template": "Selecteer sjabloon"
+      "template": "Selecteer sjabloon",
+      "availability": "Selecteer beschikbaarheidsclassificatie",
+      "integrity": "Selecteer integriteitsclassificatie",
+      "confidentiality": "Selecteer vertrouwelijkheidsclassificatie"
     },
     "treatments": {
       "avoided": "Vermijden",
       "mitigated": "Beperken",
       "transferred": "Overdragen",
       "accepted": "Accepteren"
+    },
+    "classifications": {
+      "primary": "Primair",
+      "secondary": "Secundair",
+      "notApplicable": "Niet van toepassing"
     },
     "scoreOption": "{{value}} - {{label}}",
     "impacts": {

@@ -4626,7 +4626,10 @@
       "treatment": "Traitement",
       "initialRiskScore": "Score initial",
       "residualRiskScore": "Score résiduel",
-      "note": "Note"
+      "note": "Note",
+      "availability": "Disponibilité",
+      "integrity": "Intégrité",
+      "confidentiality": "Confidentialité"
     },
     "treatments": {
       "mitigated": "Atténuer",
@@ -4634,6 +4637,11 @@
       "transferred": "Transférer",
       "avoided": "Éviter",
       "unknown": "Inconnu"
+    },
+    "classifications": {
+      "primary": "Primaire",
+      "secondary": "Secondaire",
+      "not_applicable": "Non applicable"
     }
   },
   "formRiskDialog": {
@@ -4662,7 +4670,10 @@
       "note": "Note",
       "impact": "Impact",
       "likelihood": "Probabilité",
-      "category": "Catégorie de risque"
+      "category": "Catégorie de risque",
+      "availability": "Disponibilité",
+      "integrity": "Intégrité",
+      "confidentiality": "Confidentialité"
     },
     "properties": "Propriétés",
     "placeholders": {
@@ -4673,13 +4684,21 @@
       "impact": "Sélectionner un niveau d’impact",
       "likelihood": "Sélectionner un niveau de probabilité",
       "category": "Sélectionner une catégorie",
-      "template": "Sélectionner un modèle"
+      "template": "Sélectionner un modèle",
+      "availability": "Sélectionner la disponibilité",
+      "integrity": "Sélectionner l'intégrité",
+      "confidentiality": "Sélectionner la confidentialité"
     },
     "treatments": {
       "avoided": "Éviter",
       "mitigated": "Atténuer",
       "transferred": "Transférer",
       "accepted": "Accepter"
+    },
+    "classifications": {
+      "primary": "Primaire",
+      "secondary": "Secondaire",
+      "notApplicable": "Non applicable"
     },
     "scoreOption": "{{value}} - {{label}}",
     "impacts": {

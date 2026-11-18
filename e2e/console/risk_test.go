@@ -92,6 +92,57 @@ func TestRisk_Create(t *testing.T) {
 		assert.Equal(t, 3, risk.InherentImpact)
 	})
 
+	t.Run("with classification", func(t *testing.T) {
+		query := `
+			mutation CreateRisk($input: CreateRiskInput!) {
+				createRisk(input: $input) {
+					riskEdge {
+						node {
+							id
+							availability
+							integrity
+							confidentiality
+						}
+					}
+				}
+			}
+		`
+
+		var result struct {
+			CreateRisk struct {
+				RiskEdge struct {
+					Node struct {
+						ID              string  `json:"id"`
+						Availability    *string `json:"availability"`
+						Integrity       *string `json:"integrity"`
+						Confidentiality *string `json:"confidentiality"`
+					} `json:"node"`
+				} `json:"riskEdge"`
+			} `json:"createRisk"`
+		}
+
+		err := owner.Execute(query, map[string]any{
+			"input": map[string]any{
+				"organizationId":  owner.GetOrganizationID().String(),
+				"name":            "Classified Risk",
+				"category":        "SECURITY",
+				"availability":    "PRIMARY",
+				"integrity":       "SECONDARY",
+				"confidentiality": "NOT_APPLICABLE",
+			},
+		}, &result)
+		require.NoError(t, err)
+
+		risk := result.CreateRisk.RiskEdge.Node
+		assert.NotEmpty(t, risk.ID)
+		require.NotNil(t, risk.Availability)
+		assert.Equal(t, "PRIMARY", *risk.Availability)
+		require.NotNil(t, risk.Integrity)
+		assert.Equal(t, "SECONDARY", *risk.Integrity)
+		require.NotNil(t, risk.Confidentiality)
+		assert.Equal(t, "NOT_APPLICABLE", *risk.Confidentiality)
+	})
+
 	t.Run("without scores action or owner", func(t *testing.T) {
 		query := `
 			mutation CreateRisk($input: CreateRiskInput!) {
@@ -264,6 +315,9 @@ func TestRisk_Update(t *testing.T) {
 					id
 					name
 					treatment
+					availability
+					integrity
+					confidentiality
 				}
 			}
 		}
@@ -272,19 +326,25 @@ func TestRisk_Update(t *testing.T) {
 	var result struct {
 		UpdateRisk struct {
 			Risk struct {
-				ID        string `json:"id"`
-				Name      string `json:"name"`
-				Treatment string `json:"treatment"`
+				ID              string  `json:"id"`
+				Name            string  `json:"name"`
+				Treatment       string  `json:"treatment"`
+				Availability    *string `json:"availability"`
+				Integrity       *string `json:"integrity"`
+				Confidentiality *string `json:"confidentiality"`
 			} `json:"risk"`
 		} `json:"updateRisk"`
 	}
 
 	err := owner.Execute(query, map[string]any{
 		"input": map[string]any{
-			"id":          riskID,
-			"name":        "Updated Risk Name",
-			"description": "Updated by owner",
-			"treatment":   "TRANSFERRED",
+			"id":              riskID,
+			"name":            "Updated Risk Name",
+			"description":     "Updated by owner",
+			"treatment":       "TRANSFERRED",
+			"availability":    "PRIMARY",
+			"integrity":       "SECONDARY",
+			"confidentiality": "NOT_APPLICABLE",
 		},
 	}, &result)
 	require.NoError(t, err)
@@ -292,6 +352,12 @@ func TestRisk_Update(t *testing.T) {
 	assert.Equal(t, riskID, result.UpdateRisk.Risk.ID)
 	assert.Equal(t, "Updated Risk Name", result.UpdateRisk.Risk.Name)
 	assert.Equal(t, "TRANSFERRED", result.UpdateRisk.Risk.Treatment)
+	require.NotNil(t, result.UpdateRisk.Risk.Availability)
+	assert.Equal(t, "PRIMARY", *result.UpdateRisk.Risk.Availability)
+	require.NotNil(t, result.UpdateRisk.Risk.Integrity)
+	assert.Equal(t, "SECONDARY", *result.UpdateRisk.Risk.Integrity)
+	require.NotNil(t, result.UpdateRisk.Risk.Confidentiality)
+	assert.Equal(t, "NOT_APPLICABLE", *result.UpdateRisk.Risk.Confidentiality)
 }
 
 func TestRisk_Delete(t *testing.T) {

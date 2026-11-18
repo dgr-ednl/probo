@@ -2605,17 +2605,19 @@
   },
   "riskOverviewPage": {
     "emptyScores": "Scores are set on a treatment plan in a risk analysis.",
-    "fields": { "owner": "Owner", "treatment": "Treatment", "initialRiskScore": "Initial score", "residualRiskScore": "Residual score", "note": "Note" },
-    "treatments": { "mitigated": "Mitigate", "accepted": "Accept", "transferred": "Transfer", "avoided": "Avoid", "unknown": "Unknown" }
+    "fields": { "owner": "Owner", "treatment": "Treatment", "initialRiskScore": "Initial score", "residualRiskScore": "Residual score", "note": "Note", "availability": "Availability", "integrity": "Integrity", "confidentiality": "Confidentiality" },
+    "treatments": { "mitigated": "Mitigate", "accepted": "Accept", "transferred": "Transfer", "avoided": "Avoid", "unknown": "Unknown" },
+    "classifications": { "primary": "Primary", "secondary": "Secondary", "not_applicable": "Not Applicable" }
   },
   "formRiskDialog": {
     "breadcrumb": { "risks": "Risks", "edit": "Edit Risk", "new": "New Risk" },
     "messages": { "success": "Success", "error": "Error", "updated": "Risk updated successfully.", "created": "Risk created successfully." },
     "errors": { "update": "Failed to update risk", "create": "Failed to create risk" },
-    "fields": { "name": "Risk name", "description": "Description", "initialRisk": "Initial Risk", "residualRisk": "Residual Risk", "owner": "Owner", "treatment": "Treatment strategy", "note": "Note", "impact": "Impact", "likelihood": "Likelihood", "category": "Risk category" },
+    "fields": { "name": "Risk name", "description": "Description", "initialRisk": "Initial Risk", "residualRisk": "Residual Risk", "owner": "Owner", "treatment": "Treatment strategy", "note": "Note", "impact": "Impact", "likelihood": "Likelihood", "category": "Risk category", "availability": "Availability", "integrity": "Integrity", "confidentiality": "Confidentiality" },
     "properties": "Properties",
-    "placeholders": { "name": "Service Outage", "description": "Type your description here", "treatment": "Select a treatment strategy", "note": "Add any additional notes about this risk", "impact": "Select impact level", "likelihood": "Select likelihood level", "category": "Select a category", "template": "Select template" },
+    "placeholders": { "name": "Service Outage", "description": "Type your description here", "treatment": "Select a treatment strategy", "note": "Add any additional notes about this risk", "impact": "Select impact level", "likelihood": "Select likelihood level", "category": "Select a category", "template": "Select template", "availability": "Select availability", "integrity": "Select integrity", "confidentiality": "Select confidentiality" },
     "treatments": { "avoided": "Avoid", "mitigated": "Mitigate", "transferred": "Transfer", "accepted": "Accept" },
+    "classifications": { "primary": "Primary", "secondary": "Secondary", "notApplicable": "Not Applicable" },
     "scoreOption": "{{value}} - {{label}}",
     "impacts": { "1": "Negligible", "2": "Low", "3": "Moderate", "4": "Significant", "5": "Catastrophic" },
     "likelihoods": { "1": "Improbable", "2": "Remote", "3": "Occasional", "4": "Probable", "5": "Frequent" },

@@ -55,6 +55,27 @@
       ]
     },
     {
+      "type": "paragraph",
+      "content": [
+        { "type": "text", "text": "Availability: ", "marks": [{ "type": "bold" }] },
+        { "type": "text", "text": {{json $r.Availability}} }
+      ]
+    },
+    {
+      "type": "paragraph",
+      "content": [
+        { "type": "text", "text": "Integrity: ", "marks": [{ "type": "bold" }] },
+        { "type": "text", "text": {{json $r.Integrity}} }
+      ]
+    },
+    {
+      "type": "paragraph",
+      "content": [
+        { "type": "text", "text": "Confidentiality: ", "marks": [{ "type": "bold" }] },
+        { "type": "text", "text": {{json $r.Confidentiality}} }
+      ]
+    },
+    {
       "type": "heading",
       "attrs": { "level": 3 },
       "content": [{ "type": "text", "text": {{json (printf "2.%d.2 Initial Risk" (add $i 1))}} }]

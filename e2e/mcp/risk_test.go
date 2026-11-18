@@ -38,9 +38,12 @@ func TestMCP_Risk_CRUD(t *testing.T) {
 	// Create
 	var addResult struct {
 		Risk struct {
-			ID          string `json:"id"`
-			ReferenceID string `json:"reference_id"`
-			Name        string `json:"name"`
+			ID              string  `json:"id"`
+			ReferenceID     string  `json:"reference_id"`
+			Name            string  `json:"name"`
+			Availability    *string `json:"availability"`
+			Integrity       *string `json:"integrity"`
+			Confidentiality *string `json:"confidentiality"`
 		} `json:"risk"`
 	}
 	mc.CallToolInto("addRisk", map[string]any{
@@ -50,34 +53,64 @@ func TestMCP_Risk_CRUD(t *testing.T) {
 		"treatment":           "MITIGATED",
 		"inherent_likelihood": 2,
 		"inherent_impact":     2,
+		"availability":        "PRIMARY",
+		"integrity":           "SECONDARY",
+		"confidentiality":     "NOT_APPLICABLE",
 	}, &addResult)
 	require.NotEmpty(t, addResult.Risk.ID)
 	assert.Regexp(t, `^RSK-\d{3,}$`, addResult.Risk.ReferenceID)
+	require.NotNil(t, addResult.Risk.Availability)
+	assert.Equal(t, "PRIMARY", *addResult.Risk.Availability)
+	require.NotNil(t, addResult.Risk.Integrity)
+	assert.Equal(t, "SECONDARY", *addResult.Risk.Integrity)
+	require.NotNil(t, addResult.Risk.Confidentiality)
+	assert.Equal(t, "NOT_APPLICABLE", *addResult.Risk.Confidentiality)
 
 	// Get
 	var getResult struct {
 		Risk struct {
-			ID   string `json:"id"`
-			Name string `json:"name"`
+			ID              string  `json:"id"`
+			Name            string  `json:"name"`
+			Availability    *string `json:"availability"`
+			Integrity       *string `json:"integrity"`
+			Confidentiality *string `json:"confidentiality"`
 		} `json:"risk"`
 	}
 	mc.CallToolInto("getRisk", map[string]any{
 		"id": addResult.Risk.ID,
 	}, &getResult)
 	assert.Equal(t, addResult.Risk.ID, getResult.Risk.ID)
+	require.NotNil(t, getResult.Risk.Availability)
+	assert.Equal(t, "PRIMARY", *getResult.Risk.Availability)
+	require.NotNil(t, getResult.Risk.Integrity)
+	assert.Equal(t, "SECONDARY", *getResult.Risk.Integrity)
+	require.NotNil(t, getResult.Risk.Confidentiality)
+	assert.Equal(t, "NOT_APPLICABLE", *getResult.Risk.Confidentiality)
 
 	// Update
 	var updateResult struct {
 		Risk struct {
-			ID   string `json:"id"`
-			Name string `json:"name"`
+			ID              string  `json:"id"`
+			Name            string  `json:"name"`
+			Availability    *string `json:"availability"`
+			Integrity       *string `json:"integrity"`
+			Confidentiality *string `json:"confidentiality"`
 		} `json:"risk"`
 	}
 	mc.CallToolInto("updateRisk", map[string]any{
-		"id":   addResult.Risk.ID,
-		"name": "Updated Risk",
+		"id":              addResult.Risk.ID,
+		"name":            "Updated Risk",
+		"availability":    "SECONDARY",
+		"integrity":       "PRIMARY",
+		"confidentiality": "PRIMARY",
 	}, &updateResult)
 	assert.Equal(t, "Updated Risk", updateResult.Risk.Name)
+	require.NotNil(t, updateResult.Risk.Availability)
+	assert.Equal(t, "SECONDARY", *updateResult.Risk.Availability)
+	require.NotNil(t, updateResult.Risk.Integrity)
+	assert.Equal(t, "PRIMARY", *updateResult.Risk.Integrity)
+	require.NotNil(t, updateResult.Risk.Confidentiality)
+	assert.Equal(t, "PRIMARY", *updateResult.Risk.Confidentiality)
 
 	// List
 	var listResult struct {

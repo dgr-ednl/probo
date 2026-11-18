@@ -76,6 +76,9 @@ const formRiskFragment = graphql`
     category
     description
     treatment
+    availability
+    integrity
+    confidentiality
     inherentLikelihood
     inherentImpact
     residualLikelihood
@@ -134,6 +137,9 @@ export function FormRiskDialog({
         category: risk.category,
         description: risk.description,
         treatment: risk.treatment,
+        availability: risk.availability,
+        integrity: risk.integrity,
+        confidentiality: risk.confidentiality,
         inherentLikelihood: risk.inherentLikelihood,
         inherentImpact: risk.inherentImpact,
         residualLikelihood: risk.residualLikelihood,
@@ -168,6 +174,9 @@ export function FormRiskDialog({
                 id: risk.id,
                 ...data,
                 description: data.description || null,
+                availability: data.availability || null,
+                integrity: data.integrity || null,
+                confidentiality: data.confidentiality || null,
               },
             },
           },
@@ -183,6 +192,9 @@ export function FormRiskDialog({
             input: {
               ...data,
               description: data.description || null,
+              availability: data.availability || null,
+              integrity: data.integrity || null,
+              confidentiality: data.confidentiality || null,
               organizationId,
             },
             connections: [connection!],
@@ -279,6 +291,57 @@ export function FormRiskDialog({
                 <Option value="MITIGATED">{t("formRiskDialog.treatments.mitigated")}</Option>
                 <Option value="TRANSFERRED">{t("formRiskDialog.treatments.transferred")}</Option>
                 <Option value="ACCEPTED">{t("formRiskDialog.treatments.accepted")}</Option>
+              </ControlledSelect>
+            </PropertyRow>
+
+            <PropertyRow
+              id="availability"
+              label={t("formRiskDialog.fields.availability")}
+              error={errors.availability?.message}
+            >
+              <ControlledSelect
+                control={control}
+                name="availability"
+                variant="editor"
+                placeholder={t("formRiskDialog.placeholders.availability")}
+              >
+                <Option value="PRIMARY">{t("formRiskDialog.classifications.primary")}</Option>
+                <Option value="SECONDARY">{t("formRiskDialog.classifications.secondary")}</Option>
+                <Option value="NOT_APPLICABLE">{t("formRiskDialog.classifications.notApplicable")}</Option>
+              </ControlledSelect>
+            </PropertyRow>
+
+            <PropertyRow
+              id="integrity"
+              label={t("formRiskDialog.fields.integrity")}
+              error={errors.integrity?.message}
+            >
+              <ControlledSelect
+                control={control}
+                name="integrity"
+                variant="editor"
+                placeholder={t("formRiskDialog.placeholders.integrity")}
+              >
+                <Option value="PRIMARY">{t("formRiskDialog.classifications.primary")}</Option>
+                <Option value="SECONDARY">{t("formRiskDialog.classifications.secondary")}</Option>
+                <Option value="NOT_APPLICABLE">{t("formRiskDialog.classifications.notApplicable")}</Option>
+              </ControlledSelect>
+            </PropertyRow>
+
+            <PropertyRow
+              id="confidentiality"
+              label={t("formRiskDialog.fields.confidentiality")}
+              error={errors.confidentiality?.message}
+            >
+              <ControlledSelect
+                control={control}
+                name="confidentiality"
+                variant="editor"
+                placeholder={t("formRiskDialog.placeholders.confidentiality")}
+              >
+                <Option value="PRIMARY">{t("formRiskDialog.classifications.primary")}</Option>
+                <Option value="SECONDARY">{t("formRiskDialog.classifications.secondary")}</Option>
+                <Option value="NOT_APPLICABLE">{t("formRiskDialog.classifications.notApplicable")}</Option>
               </ControlledSelect>
             </PropertyRow>
 

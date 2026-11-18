@@ -146,11 +146,74 @@ export const description: INodeProperties[] = [
 		},
 		options: [
 			{
+				displayName: 'Availability',
+				name: 'availability',
+				type: 'options',
+				options: [
+					{
+						name: 'Primary',
+						value: 'PRIMARY',
+					},
+					{
+						name: 'Secondary',
+						value: 'SECONDARY',
+					},
+					{
+						name: 'Not Applicable',
+						value: 'NOT_APPLICABLE',
+					},
+				],
+				default: 'NOT_APPLICABLE',
+				description: 'The availability classification for the risk',
+			},
+			{
+				displayName: 'Confidentiality',
+				name: 'confidentiality',
+				type: 'options',
+				options: [
+					{
+						name: 'Primary',
+						value: 'PRIMARY',
+					},
+					{
+						name: 'Secondary',
+						value: 'SECONDARY',
+					},
+					{
+						name: 'Not Applicable',
+						value: 'NOT_APPLICABLE',
+					},
+				],
+				default: 'NOT_APPLICABLE',
+				description: 'The confidentiality classification for the risk',
+			},
+			{
 				displayName: 'Description',
 				name: 'description',
 				type: 'string',
 				default: '',
 				description: 'The description of the risk',
+			},
+			{
+				displayName: 'Integrity',
+				name: 'integrity',
+				type: 'options',
+				options: [
+					{
+						name: 'Primary',
+						value: 'PRIMARY',
+					},
+					{
+						name: 'Secondary',
+						value: 'SECONDARY',
+					},
+					{
+						name: 'Not Applicable',
+						value: 'NOT_APPLICABLE',
+					},
+				],
+				default: 'NOT_APPLICABLE',
+				description: 'The integrity classification for the risk',
 			},
 			{
 				displayName: 'Note',
@@ -205,6 +268,9 @@ export async function execute(
 	const additionalFields = this.getNodeParameter('additionalFields', itemIndex, {}) as {
 		description?: string;
 		ownerId?: string;
+		availability?: string;
+		integrity?: string;
+		confidentiality?: string;
 		residualLikelihood?: number;
 		residualImpact?: number;
 		note?: string;
@@ -221,6 +287,9 @@ export async function execute(
 						description
 						category
 						treatment
+						availability
+						integrity
+						confidentiality
 						inherentLikelihood
 						inherentImpact
 						inherentRiskScore
@@ -246,6 +315,9 @@ export async function execute(
 	};
 	if (additionalFields.description) input.description = additionalFields.description;
 	if (additionalFields.ownerId) input.ownerId = additionalFields.ownerId;
+	if (additionalFields.availability) input.availability = additionalFields.availability;
+	if (additionalFields.integrity) input.integrity = additionalFields.integrity;
+	if (additionalFields.confidentiality) input.confidentiality = additionalFields.confidentiality;
 	if (additionalFields.residualLikelihood !== undefined) input.residualLikelihood = additionalFields.residualLikelihood;
 	if (additionalFields.residualImpact !== undefined) input.residualImpact = additionalFields.residualImpact;
 	if (additionalFields.note) input.note = additionalFields.note;

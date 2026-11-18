@@ -54,6 +54,9 @@ export async function execute(
 					description
 					category
 					treatment
+					availability
+					integrity
+					confidentiality
 					inherentLikelihood
 					inherentImpact
 					inherentRiskScore

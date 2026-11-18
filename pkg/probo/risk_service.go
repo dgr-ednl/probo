@@ -44,6 +44,9 @@ type (
 		Description        *string
 		Category           string
 		Treatment          *coredata.RiskTreatment
+		Availability       *coredata.RiskClassification
+		Integrity          *coredata.RiskClassification
+		Confidentiality    *coredata.RiskClassification
 		OwnerID            *gid.GID
 		InherentLikelihood *int
 		InherentImpact     *int
@@ -58,6 +61,9 @@ type (
 		Description        **string
 		Category           *string
 		Treatment          *coredata.RiskTreatment
+		Availability       **coredata.RiskClassification
+		Integrity          **coredata.RiskClassification
+		Confidentiality    **coredata.RiskClassification
 		OwnerID            **gid.GID
 		InherentLikelihood *int
 		InherentImpact     *int
@@ -75,6 +81,9 @@ func (crr *CreateRiskRequest) Validate() error {
 	v.Check(crr.Description, "description", validator.SafeText(ContentMaxLength))
 	v.Check(crr.Category, "category", validator.Required(), validator.SafeText(TitleMaxLength))
 	v.Check(crr.Treatment, "treatment", validator.OneOfSlice(coredata.RiskTreatments()))
+	v.Check(crr.Availability, "availability", validator.OneOfSlice(coredata.RiskClassifications()))
+	v.Check(crr.Integrity, "integrity", validator.OneOfSlice(coredata.RiskClassifications()))
+	v.Check(crr.Confidentiality, "confidentiality", validator.OneOfSlice(coredata.RiskClassifications()))
 	v.Check(crr.OwnerID, "owner_id", validator.GID(coredata.MembershipProfileEntityType))
 	v.Check(crr.InherentLikelihood, "inherent_likelihood", validator.Min(1), validator.Max(5))
 	v.Check(crr.InherentImpact, "inherent_impact", validator.Min(1), validator.Max(5))
@@ -95,6 +104,9 @@ func (urr *UpdateRiskRequest) Validate() error {
 	v.Check(urr.Description, "description", validator.SafeText(ContentMaxLength))
 	v.Check(urr.Category, "category", validator.SafeText(TitleMaxLength))
 	v.Check(urr.Treatment, "treatment", validator.OneOfSlice(coredata.RiskTreatments()))
+	v.Check(urr.Availability, "availability", validator.OneOfSlice(coredata.RiskClassifications()))
+	v.Check(urr.Integrity, "integrity", validator.OneOfSlice(coredata.RiskClassifications()))
+	v.Check(urr.Confidentiality, "confidentiality", validator.OneOfSlice(coredata.RiskClassifications()))
 	v.Check(urr.OwnerID, "owner_id", validator.GID(coredata.MembershipProfileEntityType))
 	v.Check(urr.InherentLikelihood, "inherent_likelihood", validator.Min(1), validator.Max(5))
 	v.Check(urr.InherentImpact, "inherent_impact", validator.Min(1), validator.Max(5))
@@ -464,6 +476,9 @@ func (s RiskService) Create(
 		InherentLikelihood: req.InherentLikelihood,
 		InherentImpact:     req.InherentImpact,
 		Treatment:          req.Treatment,
+		Availability:       req.Availability,
+		Integrity:          req.Integrity,
+		Confidentiality:    req.Confidentiality,
 		ResidualLikelihood: req.InherentLikelihood,
 		ResidualImpact:     req.InherentImpact,
 		CreatedAt:          now,
@@ -595,6 +610,18 @@ func (s RiskService) Update(
 
 			if req.Treatment != nil {
 				risk.Treatment = req.Treatment
+			}
+
+			if req.Availability != nil {
+				risk.Availability = *req.Availability
+			}
+
+			if req.Integrity != nil {
+				risk.Integrity = *req.Integrity
+			}
+
+			if req.Confidentiality != nil {
+				risk.Confidentiality = *req.Confidentiality
 			}
 
 			if req.OwnerID != nil {

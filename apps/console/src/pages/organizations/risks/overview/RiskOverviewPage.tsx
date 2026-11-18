@@ -31,6 +31,9 @@ export const riskOverviewPageQuery = graphql`
       __typename
       ... on Risk {
         treatment
+        availability
+        integrity
+        confidentiality
         note
         inherentRiskScore
         residualRiskScore
@@ -136,6 +139,42 @@ export default function RiskOverviewPage({ queryRef }: RiskOverviewPageProps) {
               {t("riskOverviewPage.fields.residualRiskScore")}
             </div>
             {scoreValue(risk.residualRiskScore)}
+          </div>
+          <div>
+            <div className="text-xs text-txt-tertiary font-semibold mb-1">
+              {t("riskOverviewPage.fields.availability")}
+            </div>
+            {risk.availability
+              ? (
+                  <Badge variant="neutral">
+                    {t(`riskOverviewPage.classifications.${risk.availability.toLowerCase()}`)}
+                  </Badge>
+                )
+              : emptyValue()}
+          </div>
+          <div>
+            <div className="text-xs text-txt-tertiary font-semibold mb-1">
+              {t("riskOverviewPage.fields.integrity")}
+            </div>
+            {risk.integrity
+              ? (
+                  <Badge variant="neutral">
+                    {t(`riskOverviewPage.classifications.${risk.integrity.toLowerCase()}`)}
+                  </Badge>
+                )
+              : emptyValue()}
+          </div>
+          <div>
+            <div className="text-xs text-txt-tertiary font-semibold mb-1">
+              {t("riskOverviewPage.fields.confidentiality")}
+            </div>
+            {risk.confidentiality
+              ? (
+                  <Badge variant="neutral">
+                    {t(`riskOverviewPage.classifications.${risk.confidentiality.toLowerCase()}`)}
+                  </Badge>
+                )
+              : emptyValue()}
           </div>
         </div>
         {note && (

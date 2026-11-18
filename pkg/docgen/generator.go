@@ -285,6 +285,9 @@ type (
 		Description        string
 		Category           string
 		Treatment          string
+		Availability       string
+		Integrity          string
+		Confidentiality    string
 		Owner              string
 		InherentLikelihood string
 		InherentImpact     string

@@ -169,18 +169,18 @@ INSERT INTO document_external_links (
 `
 
 	args := pgx.StrictNamedArgs{
-		"document_id":    l.DocumentID,
-		"tenant_id":      scope.GetTenantID(),
+		"document_id":     l.DocumentID,
+		"tenant_id":       scope.GetTenantID(),
 		"organization_id": l.OrganizationID,
-		"connector_id":   l.ConnectorID,
-		"provider":       l.Provider,
-		"external_id":    l.ExternalID,
-		"external_url":   l.ExternalURL,
-		"mime_type":      l.MimeType,
-		"last_synced_at": l.LastSyncedAt,
-		"metadata":       l.Metadata,
-		"created_at":     l.CreatedAt,
-		"updated_at":     l.UpdatedAt,
+		"connector_id":    l.ConnectorID,
+		"provider":        l.Provider,
+		"external_id":     l.ExternalID,
+		"external_url":    l.ExternalURL,
+		"mime_type":       l.MimeType,
+		"last_synced_at":  l.LastSyncedAt,
+		"metadata":        l.Metadata,
+		"created_at":      l.CreatedAt,
+		"updated_at":      l.UpdatedAt,
 	}
 
 	_, err := conn.Exec(ctx, q, args)

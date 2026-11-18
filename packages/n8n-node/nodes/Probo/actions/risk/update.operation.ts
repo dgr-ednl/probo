@@ -108,11 +108,77 @@ export const description: INodeProperties[] = [
 		},
 		options: [
 			{
+				displayName: 'Availability',
+				name: 'availability',
+				type: 'options',
+				options: [
+					{ name: '(Clear)', value: '' },
+					{
+						name: 'Primary',
+						value: 'PRIMARY',
+					},
+					{
+						name: 'Secondary',
+						value: 'SECONDARY',
+					},
+					{
+						name: 'Not Applicable',
+						value: 'NOT_APPLICABLE',
+					},
+				],
+				default: '',
+				description: 'The availability classification for the risk',
+			},
+			{
+				displayName: 'Confidentiality',
+				name: 'confidentiality',
+				type: 'options',
+				options: [
+					{ name: '(Clear)', value: '' },
+					{
+						name: 'Primary',
+						value: 'PRIMARY',
+					},
+					{
+						name: 'Secondary',
+						value: 'SECONDARY',
+					},
+					{
+						name: 'Not Applicable',
+						value: 'NOT_APPLICABLE',
+					},
+				],
+				default: '',
+				description: 'The confidentiality classification for the risk',
+			},
+			{
 				displayName: 'Description',
 				name: 'description',
 				type: 'string',
 				default: '',
 				description: 'The description of the risk',
+			},
+			{
+				displayName: 'Integrity',
+				name: 'integrity',
+				type: 'options',
+				options: [
+					{ name: '(Clear)', value: '' },
+					{
+						name: 'Primary',
+						value: 'PRIMARY',
+					},
+					{
+						name: 'Secondary',
+						value: 'SECONDARY',
+					},
+					{
+						name: 'Not Applicable',
+						value: 'NOT_APPLICABLE',
+					},
+				],
+				default: '',
+				description: 'The integrity classification for the risk',
 			},
 			{
 				displayName: 'Initial Impact',
@@ -187,6 +253,9 @@ export async function execute(
 	const additionalFields = this.getNodeParameter('additionalFields', itemIndex, {}) as {
 		description?: string;
 		ownerId?: string;
+		availability?: string;
+		integrity?: string;
+		confidentiality?: string;
 		inherentLikelihood?: number;
 		inherentImpact?: number;
 		residualLikelihood?: number;
@@ -204,6 +273,9 @@ export async function execute(
 					description
 					category
 					treatment
+					availability
+					integrity
+					confidentiality
 					inherentLikelihood
 					inherentImpact
 					inherentRiskScore
@@ -224,6 +296,9 @@ export async function execute(
 	if (treatment) input.treatment = treatment;
 	if (additionalFields.description !== undefined) input.description = additionalFields.description === '' ? null : additionalFields.description;
 	if (additionalFields.ownerId !== undefined) input.ownerId = additionalFields.ownerId === '' ? null : additionalFields.ownerId;
+	if (additionalFields.availability !== undefined) input.availability = additionalFields.availability === '' ? null : additionalFields.availability;
+	if (additionalFields.integrity !== undefined) input.integrity = additionalFields.integrity === '' ? null : additionalFields.integrity;
+	if (additionalFields.confidentiality !== undefined) input.confidentiality = additionalFields.confidentiality === '' ? null : additionalFields.confidentiality;
 	if (additionalFields.inherentLikelihood !== undefined) input.inherentLikelihood = additionalFields.inherentLikelihood;
 	if (additionalFields.inherentImpact !== undefined) input.inherentImpact = additionalFields.inherentImpact;
 	if (additionalFields.residualLikelihood !== undefined) input.residualLikelihood = additionalFields.residualLikelihood;

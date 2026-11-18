@@ -28,6 +28,9 @@ const riskNodeFields = `
 	description
 	category
 	treatment
+	availability
+	integrity
+	confidentiality
 	inherentLikelihood
 	inherentImpact
 	inherentRiskScore

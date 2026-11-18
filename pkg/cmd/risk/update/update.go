@@ -71,6 +71,9 @@ func NewCmdUpdate(f *cmdutil.Factory) *cobra.Command {
 		flagDescription        string
 		flagNote               string
 		flagOwner              string
+		flagAvailability       string
+		flagIntegrity          string
+		flagConfidentiality    string
 	)
 
 	cmd := &cobra.Command{
@@ -144,6 +147,30 @@ func NewCmdUpdate(f *cmdutil.Factory) *cobra.Command {
 				}
 			}
 
+			if cmd.Flags().Changed("availability") {
+				if flagAvailability == "" {
+					input["availability"] = nil
+				} else {
+					input["availability"] = flagAvailability
+				}
+			}
+
+			if cmd.Flags().Changed("integrity") {
+				if flagIntegrity == "" {
+					input["integrity"] = nil
+				} else {
+					input["integrity"] = flagIntegrity
+				}
+			}
+
+			if cmd.Flags().Changed("confidentiality") {
+				if flagConfidentiality == "" {
+					input["confidentiality"] = nil
+				} else {
+					input["confidentiality"] = flagConfidentiality
+				}
+			}
+
 			if len(input) == 1 {
 				return fmt.Errorf("at least one field must be specified for update")
 			}
@@ -177,6 +204,9 @@ func NewCmdUpdate(f *cmdutil.Factory) *cobra.Command {
 	cmd.Flags().StringVar(&flagName, "name", "", "Risk name")
 	cmd.Flags().StringVar(&flagCategory, "category", "", "Risk category")
 	cmd.Flags().StringVar(&flagTreatment, "treatment", "", "Risk treatment: MITIGATED, ACCEPTED, AVOIDED, TRANSFERRED")
+	cmd.Flags().StringVar(&flagAvailability, "availability", "", "Availability classification: PRIMARY, SECONDARY, NOT_APPLICABLE")
+	cmd.Flags().StringVar(&flagIntegrity, "integrity", "", "Integrity classification: PRIMARY, SECONDARY, NOT_APPLICABLE")
+	cmd.Flags().StringVar(&flagConfidentiality, "confidentiality", "", "Confidentiality classification: PRIMARY, SECONDARY, NOT_APPLICABLE")
 	cmd.Flags().IntVar(&flagInherentLikelihood, "inherent-likelihood", 0, "Initial likelihood 1-5")
 	cmd.Flags().IntVar(&flagInherentImpact, "inherent-impact", 0, "Initial impact 1-5")
 	cmd.Flags().IntVar(&flagResidualLikelihood, "residual-likelihood", 0, "Residual likelihood 1-5")

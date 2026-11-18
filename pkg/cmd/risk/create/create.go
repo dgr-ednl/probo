@@ -85,6 +85,9 @@ func NewCmdCreate(f *cmdutil.Factory) *cobra.Command {
 		flagDescription        string
 		flagNote               string
 		flagOwner              string
+		flagAvailability       string
+		flagIntegrity          string
+		flagConfidentiality    string
 	)
 
 	cmd := &cobra.Command{
@@ -193,6 +196,18 @@ func NewCmdCreate(f *cmdutil.Factory) *cobra.Command {
 				input["ownerId"] = flagOwner
 			}
 
+			if flagAvailability != "" {
+				input["availability"] = flagAvailability
+			}
+
+			if flagIntegrity != "" {
+				input["integrity"] = flagIntegrity
+			}
+
+			if flagConfidentiality != "" {
+				input["confidentiality"] = flagConfidentiality
+			}
+
 			if cmd.Flags().Changed("residual-likelihood") {
 				input["residualLikelihood"] = flagResidualLikelihood
 			}
@@ -231,6 +246,9 @@ func NewCmdCreate(f *cmdutil.Factory) *cobra.Command {
 	cmd.Flags().StringVar(&flagName, "name", "", "Risk name (required)")
 	cmd.Flags().StringVar(&flagCategory, "category", "", "Risk category (required)")
 	cmd.Flags().StringVar(&flagTreatment, "treatment", "", "Risk treatment: MITIGATED, ACCEPTED, AVOIDED, TRANSFERRED (required)")
+	cmd.Flags().StringVar(&flagAvailability, "availability", "", "Availability classification: PRIMARY, SECONDARY, NOT_APPLICABLE")
+	cmd.Flags().StringVar(&flagIntegrity, "integrity", "", "Integrity classification: PRIMARY, SECONDARY, NOT_APPLICABLE")
+	cmd.Flags().StringVar(&flagConfidentiality, "confidentiality", "", "Confidentiality classification: PRIMARY, SECONDARY, NOT_APPLICABLE")
 	cmd.Flags().IntVar(&flagInherentLikelihood, "inherent-likelihood", 0, "Initial likelihood 1-5 (required)")
 	cmd.Flags().IntVar(&flagInherentImpact, "inherent-impact", 0, "Initial impact 1-5 (required)")
 	cmd.Flags().IntVar(&flagResidualLikelihood, "residual-likelihood", 0, "Residual likelihood 1-5")

@@ -1875,6 +1875,14 @@ components:
         - TRANSFERRED
       go.probo.inc/mcpgen/type: go.probo.inc/probo/pkg/coredata.RiskTreatment
 
+    RiskClassification:
+      type: string
+      enum:
+        - PRIMARY
+        - SECONDARY
+        - NOT_APPLICABLE
+      go.probo.inc/mcpgen/type: go.probo.inc/probo/pkg/coredata.RiskClassification
+
     Risk:
       type: object
       required:
@@ -1912,6 +1920,21 @@ components:
             - $ref: "#/components/schemas/RiskTreatment"
             - type: "null"
           description: Risk treatment
+        availability:
+          anyOf:
+            - $ref: "#/components/schemas/RiskClassification"
+            - type: "null"
+          description: Availability classification
+        integrity:
+          anyOf:
+            - $ref: "#/components/schemas/RiskClassification"
+            - type: "null"
+          description: Integrity classification
+        confidentiality:
+          anyOf:
+            - $ref: "#/components/schemas/RiskClassification"
+            - type: "null"
+          description: Confidentiality classification
         inherent_likelihood:
           type:
             - integer
@@ -2045,6 +2068,15 @@ components:
         treatment:
           $ref: "#/components/schemas/RiskTreatment"
           description: Risk treatment
+        availability:
+          $ref: "#/components/schemas/RiskClassification"
+          description: Availability classification
+        integrity:
+          $ref: "#/components/schemas/RiskClassification"
+          description: Integrity classification
+        confidentiality:
+          $ref: "#/components/schemas/RiskClassification"
+          description: Confidentiality classification
         inherent_likelihood:
           type: integer
           description: Initial likelihood
@@ -2097,6 +2129,24 @@ components:
         treatment:
           $ref: "#/components/schemas/RiskTreatment"
           description: Risk treatment
+        availability:
+          anyOf:
+            - $ref: "#/components/schemas/RiskClassification"
+            - type: "null"
+          description: Availability classification
+          go.probo.inc/mcpgen/omittable: true
+        integrity:
+          anyOf:
+            - $ref: "#/components/schemas/RiskClassification"
+            - type: "null"
+          description: Integrity classification
+          go.probo.inc/mcpgen/omittable: true
+        confidentiality:
+          anyOf:
+            - $ref: "#/components/schemas/RiskClassification"
+            - type: "null"
+          description: Confidentiality classification
+          go.probo.inc/mcpgen/omittable: true
         inherent_likelihood:
           type: integer
           description: Initial likelihood

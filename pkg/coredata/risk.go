@@ -145,23 +145,26 @@ WHERE
 
 type (
 	Risk struct {
-		ID                 gid.GID        `db:"id"`
-		OrganizationID     gid.GID        `db:"organization_id"`
-		ReferenceID        string         `db:"reference_id"`
-		Name               string         `db:"name"`
-		Description        *string        `db:"description"`
-		Category           string         `db:"category"`
-		Treatment          *RiskTreatment `db:"treatment"`
-		Note               string         `db:"note"`
-		OwnerID            *gid.GID       `db:"owner_profile_id"`
-		InherentLikelihood *int           `db:"inherent_likelihood"`
-		InherentImpact     *int           `db:"inherent_impact"`
-		InherentRiskScore  *int           `db:"inherent_risk_score"`
-		ResidualLikelihood *int           `db:"residual_likelihood"`
-		ResidualImpact     *int           `db:"residual_impact"`
-		ResidualRiskScore  *int           `db:"residual_risk_score"`
-		CreatedAt          time.Time      `db:"created_at"`
-		UpdatedAt          time.Time      `db:"updated_at"`
+		ID                 gid.GID             `db:"id"`
+		OrganizationID     gid.GID             `db:"organization_id"`
+		ReferenceID        string              `db:"reference_id"`
+		Name               string              `db:"name"`
+		Description        *string             `db:"description"`
+		Category           string              `db:"category"`
+		Treatment          *RiskTreatment      `db:"treatment"`
+		Availability       *RiskClassification `db:"availability"`
+		Integrity          *RiskClassification `db:"integrity"`
+		Confidentiality    *RiskClassification `db:"confidentiality"`
+		Note               string              `db:"note"`
+		OwnerID            *gid.GID            `db:"owner_profile_id"`
+		InherentLikelihood *int                `db:"inherent_likelihood"`
+		InherentImpact     *int                `db:"inherent_impact"`
+		InherentRiskScore  *int                `db:"inherent_risk_score"`
+		ResidualLikelihood *int                `db:"residual_likelihood"`
+		ResidualImpact     *int                `db:"residual_impact"`
+		ResidualRiskScore  *int                `db:"residual_risk_score"`
+		CreatedAt          time.Time           `db:"created_at"`
+		UpdatedAt          time.Time           `db:"updated_at"`
 
 		// Ordering only
 		OwnerFullName *string `db:"owner_full_name"`
@@ -298,6 +301,9 @@ WITH rsks AS (
 		r.owner_profile_id,
 		p.full_name as owner_full_name,
 		r.treatment,
+		r.availability,
+		r.integrity,
+		r.confidentiality,
 		r.note,
 		r.inherent_likelihood,
 		r.inherent_impact,
@@ -327,6 +333,9 @@ SELECT
 	owner_profile_id,
 	owner_full_name,
 	treatment,
+	availability,
+	integrity,
+	confidentiality,
 	note,
 	inherent_likelihood,
 	inherent_impact,
@@ -415,6 +424,9 @@ WITH rsks AS (
 		r.owner_profile_id,
 		p.full_name as owner_full_name,
 		r.treatment,
+		r.availability,
+		r.integrity,
+		r.confidentiality,
 		r.note,
 		r.inherent_likelihood,
 		r.inherent_impact,
@@ -442,6 +454,9 @@ SELECT
 	owner_profile_id,
 	owner_full_name,
 	treatment,
+	availability,
+	integrity,
+	confidentiality,
 	note,
 	inherent_likelihood,
 	inherent_impact,
@@ -497,6 +512,9 @@ SELECT
 	owner_profile_id,
 	NULL as owner_full_name,
 	treatment,
+	availability,
+	integrity,
+	confidentiality,
 	note,
 	inherent_likelihood,
 	inherent_impact,
@@ -552,6 +570,9 @@ SELECT
 	owner_profile_id,
 	NULL as owner_full_name,
 	treatment,
+	availability,
+	integrity,
+	confidentiality,
 	note,
 	inherent_likelihood,
 	inherent_impact,
@@ -646,6 +667,9 @@ SELECT
 	description,
 	category,
 	treatment,
+	availability,
+	integrity,
+	confidentiality,
 	inherent_likelihood,
 	inherent_impact,
 	inherent_risk_score,
@@ -723,6 +747,9 @@ INSERT INTO risks (
 	category,
 	owner_profile_id,
 	treatment,
+	availability,
+	integrity,
+	confidentiality,
 	note,
 	inherent_likelihood,
 	inherent_impact,
@@ -741,6 +768,9 @@ SELECT
 	@category,
 	@owner_profile_id,
 	@treatment,
+	@availability,
+	@integrity,
+	@confidentiality,
 	@note,
 	@inherent_likelihood,
 	@inherent_impact,
@@ -761,6 +791,9 @@ RETURNING reference_id
 		"category":            r.Category,
 		"owner_profile_id":    r.OwnerID,
 		"treatment":           r.Treatment,
+		"availability":        r.Availability,
+		"integrity":           r.Integrity,
+		"confidentiality":     r.Confidentiality,
 		"note":                r.Note,
 		"inherent_likelihood": r.InherentLikelihood,
 		"inherent_impact":     r.InherentImpact,
@@ -796,6 +829,9 @@ SET
 	description = @description,
 	owner_profile_id = @owner_profile_id,
 	treatment = @treatment,
+	availability = @availability,
+	integrity = @integrity,
+	confidentiality = @confidentiality,
 	inherent_likelihood = @inherent_likelihood,
 	inherent_impact = @inherent_impact,
 	residual_likelihood = @residual_likelihood,
@@ -816,6 +852,9 @@ RETURNING inherent_risk_score, residual_risk_score
 		"category":            r.Category,
 		"owner_profile_id":    r.OwnerID,
 		"treatment":           r.Treatment,
+		"availability":        r.Availability,
+		"integrity":           r.Integrity,
+		"confidentiality":     r.Confidentiality,
 		"note":                r.Note,
 		"inherent_likelihood": r.InherentLikelihood,
 		"inherent_impact":     r.InherentImpact,

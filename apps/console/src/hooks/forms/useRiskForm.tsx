@@ -30,6 +30,9 @@ export type RiskNode = Pick<
   | "category"
   | "description"
   | "treatment"
+  | "availability"
+  | "integrity"
+  | "confidentiality"
   | "inherentLikelihood"
   | "inherentImpact"
   | "residualLikelihood"
@@ -46,6 +49,9 @@ export const riskSchema = z.object({
   description: z.string().optional().nullable(),
   ownerId: z.string().min(1, "Owner is required"),
   treatment: z.enum(["AVOIDED", "MITIGATED", "TRANSFERRED", "ACCEPTED"]),
+  availability: z.enum(["PRIMARY", "SECONDARY", "NOT_APPLICABLE"]).optional().nullable(),
+  integrity: z.enum(["PRIMARY", "SECONDARY", "NOT_APPLICABLE"]).optional().nullable(),
+  confidentiality: z.enum(["PRIMARY", "SECONDARY", "NOT_APPLICABLE"]).optional().nullable(),
   inherentLikelihood: z.coerce.number().min(1).max(5),
   inherentImpact: z.coerce.number().min(1).max(5),
   residualLikelihood: z.coerce.number().min(1).max(5),
@@ -61,6 +67,9 @@ export const useRiskForm = (risk?: RiskNode) => {
           description: risk.description ?? undefined,
           ownerId: risk.owner?.id,
           treatment: risk.treatment ?? undefined,
+          availability: risk.availability ?? undefined,
+          integrity: risk.integrity ?? undefined,
+          confidentiality: risk.confidentiality ?? undefined,
         }
       : {
           inherentLikelihood: 3,

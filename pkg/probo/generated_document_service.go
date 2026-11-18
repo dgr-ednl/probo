@@ -3906,6 +3906,9 @@ func (s *GeneratedDocumentService) buildRiskListDocumentData(
 			Description:        derefStringOrNotSpecified(r.Description),
 			Category:           stringOrNotSpecified(r.Category),
 			Treatment:          formatRiskTreatment(r.Treatment),
+			Availability:       formatRiskClassification(r.Availability),
+			Integrity:          formatRiskClassification(r.Integrity),
+			Confidentiality:    formatRiskClassification(r.Confidentiality),
 			Owner:              lookupProfileName(profileMap, r.OwnerID),
 			InherentLikelihood: formatScoreCell(r.InherentLikelihood, riskLikelihoodLabelPtr(r.InherentLikelihood)),
 			InherentImpact:     formatScoreCell(r.InherentImpact, riskImpactLabelPtr(r.InherentImpact)),
@@ -4107,6 +4110,23 @@ func formatRiskTreatment(t *coredata.RiskTreatment) string {
 		return "Transferred"
 	default:
 		return stringOrNotSpecified(string(*t))
+	}
+}
+
+func formatRiskClassification(c *coredata.RiskClassification) string {
+	if c == nil {
+		return "Not specified"
+	}
+
+	switch *c {
+	case coredata.RiskClassificationPrimary:
+		return "Primary"
+	case coredata.RiskClassificationSecondary:
+		return "Secondary"
+	case coredata.RiskClassificationNotApplicable:
+		return "Not Applicable"
+	default:
+		return stringOrNotSpecified(string(*c))
 	}
 }
 

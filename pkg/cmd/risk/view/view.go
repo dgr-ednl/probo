@@ -41,6 +41,9 @@ query($id: ID!) {
       description
       category
       treatment
+      availability
+      integrity
+      confidentiality
       note
       inherentLikelihood
       inherentImpact
@@ -64,6 +67,9 @@ type viewResponse struct {
 		Description        *string `json:"description"`
 		Category           string  `json:"category"`
 		Treatment          *string `json:"treatment"`
+		Availability       *string `json:"availability"`
+		Integrity          *string `json:"integrity"`
+		Confidentiality    *string `json:"confidentiality"`
 		Note               string  `json:"note"`
 		InherentLikelihood *int    `json:"inherentLikelihood"`
 		InherentImpact     *int    `json:"inherentImpact"`
@@ -143,6 +149,9 @@ func NewCmdView(f *cmdutil.Factory) *cobra.Command {
 			_, _ = fmt.Fprintf(out, "%s%s\n", label.Render("Reference ID:"), r.ReferenceID)
 			_, _ = fmt.Fprintf(out, "%s%s\n", label.Render("Category:"), r.Category)
 			_, _ = fmt.Fprintf(out, "%s%s\n", label.Render("Treatment:"), formatOptionalString(r.Treatment))
+			_, _ = fmt.Fprintf(out, "%s%s\n", label.Render("Availability:"), formatOptionalString(r.Availability))
+			_, _ = fmt.Fprintf(out, "%s%s\n", label.Render("Integrity:"), formatOptionalString(r.Integrity))
+			_, _ = fmt.Fprintf(out, "%s%s\n", label.Render("Confidentiality:"), formatOptionalString(r.Confidentiality))
 
 			if r.Description != nil && *r.Description != "" {
 				_, _ = fmt.Fprintf(out, "%s%s\n", label.Render("Description:"), *r.Description)

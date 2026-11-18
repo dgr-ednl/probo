@@ -1204,4 +1204,3 @@ func TestDocument_SyncGoogleDrive_Validation(t *testing.T) {
 		assert.Contains(t, err.Error(), "is not linked to Google Drive")
 	})
 }
-

@@ -28,8 +28,6 @@ import (
 
 	"go.gearno.de/kit/httpserver"
 	"go.gearno.de/kit/log"
-	"google.golang.org/api/drive/v3"
-	"google.golang.org/api/option"
 	"go.probo.inc/probo/pkg/connector"
 	"go.probo.inc/probo/pkg/coredata"
 	"go.probo.inc/probo/pkg/gid"
@@ -37,6 +35,8 @@ import (
 	"go.probo.inc/probo/pkg/probo"
 	"go.probo.inc/probo/pkg/saferedirect"
 	"go.probo.inc/probo/pkg/server/api/authn"
+	"google.golang.org/api/drive/v3"
+	"google.golang.org/api/option"
 )
 
 var errInvalidReconnectConnector = errors.New("invalid reconnect connector")
