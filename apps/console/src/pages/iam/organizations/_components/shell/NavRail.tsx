@@ -20,12 +20,14 @@
 
 import { LifebuoyIcon, MoonIcon, SunIcon } from "@phosphor-icons/react";
 import { useDisplayMode } from "@probo/ui/src/v2/displayMode/useDisplayMode";
-import { useMemo } from "react";
+import { ErrorBoundary } from "@probo/ui/src/v2/ErrorBoundary/ErrorBoundary";
+import { Suspense, useMemo } from "react";
 import { useTranslation } from "react-i18next";
 import { graphql, useFragment } from "react-relay";
 
 import type { navPermissions_organization$key } from "#/__generated__/iam/navPermissions_organization.graphql";
 import type { NavRail_organization$key } from "#/__generated__/iam/NavRail_organization.graphql";
+import { NotificationsBell } from "#/components/notifications/NotificationsBell";
 import { useOrganizationId } from "#/hooks/useOrganizationId";
 import {
   NAV_GROUPS,
@@ -37,14 +39,17 @@ import {
 } from "#/pages/iam/organizations/_lib/navigation";
 import { navPermissionsFragment } from "#/pages/iam/organizations/_lib/navPermissions";
 import { useActiveNavGroup } from "#/pages/iam/organizations/_lib/useActiveNavGroup";
+import { CoreRelayProvider } from "#/providers/CoreRelayProvider";
 
 import { NavRailItem } from "./NavRailItem";
+import { NavSpotlightTrigger } from "./NavSpotlightTrigger";
 import { OrganizationSwitcher } from "./OrganizationSwitcher";
 import { navRail } from "./variants";
 import { ViewerMembershipMenu } from "./ViewerMembershipMenu";
 
 const navRailFragment = graphql`
   fragment NavRail_organization on Organization {
+    canListNotifications: permission(action: "core:notification:list")
     ...OrganizationSwitcher_organization
     ...ViewerMembershipMenu_organization
     ...navPermissions_organization
@@ -54,6 +59,7 @@ const navRailFragment = graphql`
 export interface NavRailProps {
   organizationKey: NavRail_organization$key;
   slackbotAvailable: boolean;
+  onOpenSpotlight: () => void;
 }
 
 function isGovernanceVisible(permissions: NavPermissions): boolean {
@@ -101,6 +107,10 @@ function isCompliancePortalVisible(permissions: NavPermissions): boolean {
   return permissions.canGetCompliancePortal;
 }
 
+function isEmployeePortalVisible(permissions: NavPermissions): boolean {
+  return permissions.canGetEmployeePortal;
+}
+
 function isAccessReviewVisible(permissions: NavPermissions): boolean {
   return permissions.canListAccessReviewCampaigns || permissions.canListAccessReviewSources;
 }
@@ -114,6 +124,7 @@ function isSettingsVisible(
     || permissions.canListWebhookSubscriptions
     || (slackbotAvailable && (permissions.canConnectSlack || permissions.canUninstallSlack))
     || permissions.canListConnectors
+    || permissions.canListTasks
     || permissions.canListMembers
     || permissions.canListAuditLogEntries;
 }
@@ -140,6 +151,8 @@ function navGroupIsVisible(
       return isRegistriesVisible(permissions);
     case "compliancePortal":
       return isCompliancePortalVisible(permissions);
+    case "employeePortal":
+      return isEmployeePortalVisible(permissions);
     case "accessReview":
       return isAccessReviewVisible(permissions);
     case "settings":
@@ -226,7 +239,7 @@ function accessReviewHref(organizationId: string, permissions: NavPermissions): 
   if (permissions.canListAccessReviewCampaigns) {
     return groupHref(organizationId, "accessReview", "campaigns");
   }
-  return groupHref(organizationId, "accessReview", "connections");
+  return groupHref(organizationId, "accessReview", "sources");
 }
 
 function settingsHref(
@@ -255,10 +268,17 @@ function settingsHref(
   if (permissions.canListConnectors) {
     return groupHref(organizationId, "settings", "integrations");
   }
+  if (permissions.canListTasks) {
+    return groupHref(organizationId, "settings", "task-synchronization");
+  }
   return groupHref(organizationId, "settings", "audit-log");
 }
 
-export function NavRail({ organizationKey, slackbotAvailable }: NavRailProps) {
+export function NavRail({
+  organizationKey,
+  slackbotAvailable,
+  onOpenSpotlight,
+}: NavRailProps) {
   const { t } = useTranslation();
   const organizationId = useOrganizationId();
   const organization = useFragment(navRailFragment, organizationKey);
@@ -347,6 +367,14 @@ export function NavRail({ organizationKey, slackbotAvailable }: NavRailProps) {
               active={activeKey === "compliancePortal"}
             />
           )}
+          {isEmployeePortalVisible(permissions) && (
+            <NavRailItem
+              icon={navGroupByKey("employeePortal").icon}
+              label={t("nav.groups.employeePortal")}
+              to={groupHref(organizationId, "employeePortal", "")}
+              active={activeKey === "employeePortal"}
+            />
+          )}
           {isAccessReviewVisible(permissions) && (
             <NavRailItem
               icon={navGroupByKey("accessReview").icon}
@@ -365,6 +393,7 @@ export function NavRail({ organizationKey, slackbotAvailable }: NavRailProps) {
           )}
         </div>
 
+        <NavSpotlightTrigger onClick={onOpenSpotlight} />
         <NavRailItem
           icon={displayMode === "dark" ? SunIcon : MoonIcon}
           label={
@@ -381,6 +410,15 @@ export function NavRail({ organizationKey, slackbotAvailable }: NavRailProps) {
           href="mailto:support@probo.com"
           weight="regular"
         />
+        {organization.canListNotifications && (
+          <CoreRelayProvider>
+            <ErrorBoundary fallback={null}>
+              <Suspense fallback={<span className={slots.itemFallback()} />}>
+                <NotificationsBell organizationId={organizationId} />
+              </Suspense>
+            </ErrorBoundary>
+          </CoreRelayProvider>
+        )}
         <ViewerMembershipMenu organizationKey={organization} />
       </nav>
     </div>

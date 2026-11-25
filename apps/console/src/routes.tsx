@@ -27,7 +27,7 @@ import { createBrowserRouter, Navigate, redirect } from "react-router";
 
 import { OrganizationErrorBoundary } from "./components/OrganizationErrorBoundary";
 import { PageError } from "./components/PageError";
-import { RedirectToEmployeePortal } from "./components/RedirectToEmployeePortal";
+import RedirectToEmployeePortalLoader from "./components/RedirectToEmployeePortalLoader";
 import { RootErrorBoundary } from "./components/RootErrorBoundary";
 import { PageSkeleton } from "./components/skeletons/PageSkeleton";
 import { AuthLayoutSkeleton } from "./pages/iam/auth/AuthLayoutSkeleton";
@@ -42,6 +42,9 @@ import { businessFunctionRoutes } from "./pages/organizations/businessFunctions/
 import { compliancePortalRoutes } from "./pages/organizations/compliance-portals/routes";
 import { cookieBannerRoutes } from "./pages/organizations/cookie-banners/routes";
 import { deviceRoutes } from "./pages/organizations/devices/routes";
+import { employeePortalRoutes } from "./pages/organizations/employee-portal/routes";
+import { findingRoutes } from "./pages/organizations/findings/routes";
+import { internalControlRoutes } from "./pages/organizations/internal-controls/routes";
 import { riskRoutes } from "./pages/organizations/risks/routes";
 import { integrationRoutes } from "./pages/organizations/settings/integrations/routes";
 import { taskRoutes } from "./pages/organizations/tasks/routes";
@@ -52,9 +55,7 @@ import { auditRoutes } from "./routes/auditRoutes";
 import { contextRoutes } from "./routes/contextRoutes";
 import { dataRoutes } from "./routes/dataRoutes";
 import { documentsRoutes } from "./routes/documentsRoutes";
-import { findingRoutes } from "./routes/findingRoutes";
 import { frameworkRoutes } from "./routes/frameworkRoutes";
-import { internalControlRoutes } from "./routes/internalControlRoutes";
 import { obligationRoutes } from "./routes/obligationRoutes";
 import { processingActivityRoutes } from "./routes/processingActivityRoutes";
 import { rightsRequestRoutes } from "./routes/rightsRequestRoutes";
@@ -104,12 +105,6 @@ const routes = [
         path: "activate-account",
         Component: lazy(
           () => import("./pages/iam/auth/ActivateAccountPage"),
-        ),
-      },
-      {
-        path: "create-password",
-        Component: lazy(
-          () => import("./pages/iam/auth/CreatePasswordPage"),
         ),
       },
       {
@@ -206,7 +201,7 @@ const routes = [
               const { role } = use(CurrentUser);
               switch (role) {
                 case Role.EMPLOYEE:
-                  return <RedirectToEmployeePortal />;
+                  return <RedirectToEmployeePortalLoader />;
                 case Role.AUDITOR:
                   return <Navigate to="governance/internal-controls" />;
                 case Role.COMPLIANCE_PORTAL_MANAGER:
@@ -307,6 +302,7 @@ const routes = [
             ],
           },
           ...compliancePortalRoutes,
+          ...employeePortalRoutes,
 
           {
             path: "settings",
@@ -326,6 +322,14 @@ const routes = [
                 Component: lazy(
                   () =>
                     import("./pages/organizations/settings/SlackBotSettingsPageLoader"),
+                ),
+              },
+              {
+                path: "task-synchronization",
+                Fallback: PageSkeleton,
+                Component: lazy(
+                  () =>
+                    import("./pages/organizations/settings/TaskSynchronizationPageLoader"),
                 ),
               },
               ...integrationRoutes,

@@ -19,8 +19,6 @@
 // SOFTWARE.
 
 import { DotsThreeVerticalIcon, EyeIcon, EyeSlashIcon, InfoIcon, TrashIcon } from "@phosphor-icons/react";
-import { dateTimeFormat, humanizeSeconds } from "@probo/i18n";
-import { Badge } from "@probo/ui/src/v2/Badge/Badge";
 import { Dropdown } from "@probo/ui/src/v2/Dropdown/Dropdown";
 import { DropdownItem } from "@probo/ui/src/v2/Dropdown/DropdownItem";
 import { DropdownPopup } from "@probo/ui/src/v2/Dropdown/DropdownPopup";
@@ -50,23 +48,31 @@ import { useMutation } from "#/lib/relay/useMutation";
 import { cookieBannerPath } from "../../../_lib/cookieBannerPaths";
 import { trackerPatternListItem } from "../../../variants";
 import { MoveToCategorySelect } from "../../_components/MoveToCategorySelect";
-import { persistentTrackerTypes } from "../../_lib/persistentTrackerTypes";
-import { cookieSourceBadges, trackerTypeBadges } from "../_lib/trackerBadges";
+import { trackerTypeBadges } from "../_lib/trackerBadges";
 
 import { DeleteTrackerPatternDialog } from "./DeleteTrackerPatternDialog";
 import { TrackerAttributionLabel } from "./TrackerAttributionLabel";
+import { TrackerObserverBadges } from "./TrackerObserverBadges";
+import { TrackerSourceBadge } from "./TrackerSourceBadge";
 import { TrackerTypeBadge } from "./TrackerTypeBadge";
 
 const trackerPatternFragment = graphql`
   fragment TrackerPatternListItem_trackerPattern on TrackerPattern {
     id
     trackerType
-    displayName
+    pattern
     source
+    sourceCookieBanner {
+      id
+    }
     description
-    maxAgeSeconds
+    ...TrackerSourceBadge_trackerPattern
+    dailyHits(days: 30) {
+      hits {
+        count
+      }
+    }
     excluded
-    lastMatchedAt
     cookieCategory {
       id
       name
@@ -76,6 +82,7 @@ const trackerPatternFragment = graphql`
       name
     }
     attribution
+    observedBy
     canUpdate: permission(action: "core:tracker-pattern:update")
     canDelete: permission(action: "core:tracker-pattern:delete")
   }
@@ -147,9 +154,10 @@ export function TrackerPatternListItem({
   const { cookieBannerId } = useParams<{ cookieBannerId: string }>();
   const pattern = useFragment(trackerPatternFragment, patternKey);
   const [deleteOpen, setDeleteOpen] = useState(false);
-  const { name, heading, title, type, info, detail, date, actions } = trackerPatternListItem({
-    excluded: pattern.excluded,
-  });
+  const { name, heading, link, title, type, info, detail, actions, optional }
+    = trackerPatternListItem({
+      excluded: pattern.excluded,
+    });
   const description = pattern.description.trim();
 
   const [movePattern] = useMutation<TrackerPatternListItemMoveMutation>(
@@ -206,17 +214,12 @@ export function TrackerPatternListItem({
   }
 
   const typeBadge = trackerTypeBadges[pattern.trackerType];
-  const sourceBadge = pattern.source == null ? null : cookieSourceBadges[pattern.source];
   const detailPath = `${cookieBannerPath(organizationId, cookieBannerId)}/trackers/${pattern.id}`;
-  const durationSeconds = pattern.maxAgeSeconds == null || pattern.maxAgeSeconds <= 0
-    ? null
-    : pattern.maxAgeSeconds;
-  const sessionOrPersistent = persistentTrackerTypes.has(pattern.trackerType)
-    ? t("trackerPatternRow.duration.persistent")
-    : t("trackerPatternRow.duration.session");
-  const duration = durationSeconds == null
-    ? sessionOrPersistent
-    : humanizeSeconds(durationSeconds, t);
+  const hits = pattern.dailyHits.reduce(
+    (sum, day) => sum + day.hits.reduce((daySum, hit) => daySum + hit.count, 0),
+    0,
+  );
+  const hitsLabel = new Intl.NumberFormat(i18n.language).format(hits);
 
   return (
     <>
@@ -229,9 +232,12 @@ export function TrackerPatternListItem({
                   <TrackerTypeBadge trackerType={pattern.trackerType} />
                 </span>
               )}
-              <TableLink to={{ pathname: detailPath, search: location.search }}>
+              <TableLink
+                to={{ pathname: detailPath, search: location.search }}
+                className={link()}
+              >
                 <Text size={2} weight="medium" highContrast className={title()}>
-                  {pattern.displayName}
+                  {pattern.pattern}
                 </Text>
               </TableLink>
               {description !== ""
@@ -253,7 +259,7 @@ export function TrackerPatternListItem({
                         <PopoverPopup>
                           <div className={detail()}>
                             <Text size={2} weight="medium" highContrast>
-                              {pattern.displayName}
+                              {pattern.pattern}
                             </Text>
                             <Text size={2} color="faint">
                               {description}
@@ -278,17 +284,14 @@ export function TrackerPatternListItem({
                 )
               : <TrackerAttributionLabel attribution={pattern.attribution} />}
         </TableCell>
-        <TableCell>
-          {sourceBadge == null
-            ? <Text size={2} color="faint">-</Text>
-            : (
-                <Badge
-                  variant={sourceBadge.variant}
-                  color={sourceBadge.color}
-                >
-                  {t(`trackerPatternRow.sources.${sourceBadge.labelKey}`)}
-                </Badge>
-              )}
+        <TableCell
+          interactive={pattern.sourceCookieBanner != null ? true : undefined}
+          className={optional()}
+        >
+          <TrackerSourceBadge layout="stacked" trackerPatternKey={pattern} />
+        </TableCell>
+        <TableCell className={optional()}>
+          <TrackerObserverBadges observers={pattern.observedBy} />
         </TableCell>
         {pattern.canUpdate
           ? (
@@ -308,19 +311,10 @@ export function TrackerPatternListItem({
                 </Text>
               </TableCell>
             )}
-        <TableCell>
-          <Text size={2} className={date()}>{duration}</Text>
-        </TableCell>
-        <TableCell>
-          {pattern.lastMatchedAt == null
-            ? <Text size={2} color="faint">-</Text>
-            : (
-                <time dateTime={pattern.lastMatchedAt} className={date()}>
-                  <Text size={2}>
-                    {dateTimeFormat(i18n.language, pattern.lastMatchedAt)}
-                  </Text>
-                </time>
-              )}
+        <TableCell justify="end">
+          <Text size={2} weight="bold" highContrast className="font-mono">
+            {hitsLabel}
+          </Text>
         </TableCell>
         <TableCell interactive={pattern.canUpdate || pattern.canDelete ? true : undefined} justify="end">
           {(pattern.canUpdate || pattern.canDelete) && (
@@ -367,7 +361,7 @@ export function TrackerPatternListItem({
       {pattern.canDelete && (
         <DeleteTrackerPatternDialog
           trackerPatternId={pattern.id}
-          displayName={pattern.displayName}
+          name={pattern.pattern}
           open={deleteOpen}
           onOpenChange={setDeleteOpen}
           onRemoved={onRemoved}

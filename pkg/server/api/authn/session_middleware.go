@@ -21,21 +21,38 @@
 package authn
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net"
 	"net/http"
 
-	"github.com/99designs/gqlgen/graphql"
-	"github.com/vektah/gqlparser/v2/gqlerror"
+	"github.com/jackc/puddle/v2"
 	"go.gearno.de/kit/httpserver"
 	"go.gearno.de/kit/log"
 	"go.probo.inc/probo/pkg/gid"
 	"go.probo.inc/probo/pkg/iam"
 	"go.probo.inc/probo/pkg/securecookie"
 	"go.probo.inc/probo/pkg/server/api/clientip"
-	"go.probo.inc/probo/pkg/server/gqlutils"
 )
+
+// ignoreSessionDataUpdateError reports errors that happen because the request is
+// already over. The database client does not wrap the request context error, so
+// a failed write can only be attributed to cancellation when the context was
+// already canceled before the write started; otherwise a real session-not-found
+// or write error must surface. Shutdown closes the pool while a hijacked socket
+// is still leaving the handler, so a closed pool is always ignored.
+func ignoreSessionDataUpdateError(canceledBeforeWrite bool, err error) bool {
+	if canceledBeforeWrite {
+		return true
+	}
+
+	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		return true
+	}
+
+	return errors.Is(err, puddle.ErrClosedPool)
+}
 
 func NewSessionMiddleware(svc *iam.Service, cookieConfig securecookie.Config) func(next http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
@@ -53,21 +70,6 @@ func NewSessionMiddleware(svc *iam.Service, cookieConfig securecookie.Config) fu
 				if err != nil {
 					securecookie.Clear(w, cookieConfig)
 					next.ServeHTTP(w, r)
-
-					return
-				}
-
-				apiKey := APIKeyFromContext(ctx)
-				if sessionID != gid.Nil && apiKey != nil {
-					httpserver.RenderJSON(
-						w,
-						http.StatusUnauthorized,
-						&graphql.Response{
-							Errors: gqlerror.List{
-								gqlutils.Conflictf(ctx, "session authentication cannot be used with API key authentication"),
-							},
-						},
-					)
 
 					return
 				}
@@ -123,8 +125,13 @@ func NewSessionMiddleware(svc *iam.Service, cookieConfig securecookie.Config) fu
 
 				next.ServeHTTP(w, r.WithContext(ctx))
 
+				// A collaboration socket is hijacked, so a panic here is written
+				// onto a connection that can no longer carry an HTTP response.
+				// Shutdown closes that socket and then the database pool.
+				canceledBeforeWrite := ctx.Err() != nil
+
 				err = svc.SessionService.UpdateSessionData(ctx, session.ID, session.Data)
-				if err != nil {
+				if err != nil && !ignoreSessionDataUpdateError(canceledBeforeWrite, err) {
 					panic(fmt.Errorf("cannot update session data: %w", err))
 				}
 			},

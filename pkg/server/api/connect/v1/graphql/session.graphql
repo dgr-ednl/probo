@@ -8,9 +8,14 @@ extend type Mutation {
   signIn(input: SignInInput!): SignInPayload @authentication(required: OPTIONAL)
   signUp(input: SignUpInput!): SignUpPayload @authentication(required: NONE)
   signOut: SignOutPayload @authentication(required: PRESENT) @sessionOnly
-  activateAccount(
-    input: ActivateAccountInput!
-  ): ActivateAccountPayload @authentication(required: OPTIONAL)
+  activateAccountFromInvitation(
+    input: ActivateAccountFromInvitationInput!
+  ): ActivateAccountFromInvitationPayload @authentication(required: OPTIONAL)
+  acceptInvitation(
+    input: AcceptInvitationInput!
+  ): AcceptInvitationPayload
+    @authentication(required: PRESENT)
+    @sessionOnly
   forgotPassword(input: ForgotPasswordInput!): ForgotPasswordPayload
     @authentication(required: NONE)
   resetPassword(input: ResetPasswordInput!): ResetPasswordPayload
@@ -27,6 +32,9 @@ extend type Mutation {
   assumeOrganizationSession(
     input: AssumeOrganizationSessionInput!
   ): AssumeOrganizationSessionPayload @authentication(required: PRESENT) @sessionOnly
+  assumeEmployeePortalSession(
+    input: AssumeEmployeePortalSessionInput!
+  ): AssumeEmployeePortalSessionPayload @authentication(required: PRESENT) @sessionOnly
 
   revokeSession(input: RevokeSessionInput!): RevokeSessionPayload!
     @authentication(required: PRESENT) @sessionOnly
@@ -88,8 +96,12 @@ input SignUpInput {
   fullName: String!
 }
 
-input ActivateAccountInput {
+input ActivateAccountFromInvitationInput {
   token: String!
+}
+
+input AcceptInvitationInput {
+  organizationId: ID!
 }
 
 input ForgotPasswordInput {
@@ -124,6 +136,11 @@ input AssumeOrganizationSessionInput {
   continue: String!
 }
 
+input AssumeEmployeePortalSessionInput {
+  employeePortalId: ID!
+  continue: String!
+}
+
 input RevokeSessionInput {
   sessionId: ID!
 }
@@ -141,9 +158,12 @@ type SignOutPayload {
   success: Boolean!
 }
 
-type ActivateAccountPayload {
-  createPasswordToken: String
+type ActivateAccountFromInvitationPayload {
   ssoLoginUrl: String
+  profile: Profile
+}
+
+type AcceptInvitationPayload {
   profile: Profile
 }
 
@@ -190,6 +210,11 @@ type SAMLAuthenticationRequired {
 }
 
 type AssumeOrganizationSessionPayload {
+  result: AssumeOrganizationSessionResult!
+}
+
+type AssumeEmployeePortalSessionPayload {
+  organizationId: ID!
   result: AssumeOrganizationSessionResult!
 }
 

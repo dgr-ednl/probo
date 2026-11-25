@@ -29,8 +29,8 @@ import (
 	cloudaws "go.probo.inc/probo/pkg/cloud/aws"
 	cloudazure "go.probo.inc/probo/pkg/cloud/azure"
 	cloudgcp "go.probo.inc/probo/pkg/cloud/gcp"
-	"go.probo.inc/probo/pkg/connector"
-	"go.probo.inc/probo/pkg/connector/provider"
+	"go.probo.inc/probo/pkg/connectorprotocol"
+	"go.probo.inc/probo/pkg/connectorprotocol/provider"
 	"go.probo.inc/probo/pkg/probodconfig"
 )
 
@@ -268,10 +268,14 @@ func (b *Builder) Build() (*probodconfig.FullConfig, error) {
 					RetryMax:       b.resolver.getEnvIntOrDefault("PROBOD_WEBHOOK_RETRY_MAX", 14400),
 					MaxConcurrency: b.resolver.getEnvIntOrDefault("PROBOD_WEBHOOK_MAX_CONCURRENCY", 5),
 				},
-				Document: probodconfig.DocumentNotificationConfig{
-					Interval:         b.resolver.getEnvIntOrDefault("PROBOD_DOCUMENT_NOTIFICATION_INTERVAL", 300),
-					DebounceDelay:    b.resolver.getEnvIntOrDefault("PROBOD_DOCUMENT_NOTIFICATION_DEBOUNCE_DELAY", 900),
-					ReminderInterval: b.resolver.getEnvIntOrDefault("PROBOD_DOCUMENT_NOTIFICATION_REMINDER_INTERVAL", 86400),
+				Email: probodconfig.EmailNotificationConfig{
+					Interval:         b.resolver.getEnvIntOrDefault("PROBOD_NOTIFICATION_EMAIL_INTERVAL", 300),
+					DebounceDelay:    b.resolver.getEnvIntOrDefault("PROBOD_NOTIFICATION_EMAIL_DEBOUNCE_DELAY", 900),
+					ReminderInterval: b.resolver.getEnvIntOrDefault("PROBOD_NOTIFICATION_EMAIL_REMINDER_INTERVAL", 86400),
+				},
+				Weekly: probodconfig.WeeklyNotificationConfig{
+					Weekday: b.resolver.getEnvIntOrDefault("PROBOD_NOTIFICATION_WEEKLY_WEEKDAY", 1),
+					Hour:    b.resolver.getEnvIntOrDefault("PROBOD_NOTIFICATION_WEEKLY_HOUR", 16),
 				},
 			},
 			TaskRecurrence: probodconfig.TaskRecurrenceConfig{
@@ -409,10 +413,22 @@ func (b *Builder) Build() (*probodconfig.FullConfig, error) {
 				ClientSecret:  b.resolver.getEnv("PROBOD_SLACKBOT_CLIENT_SECRET"),
 				RedirectURI:   b.resolver.getEnv("PROBOD_SLACKBOT_REDIRECT_URI"),
 			},
+			Faro: probodconfig.FaroConfig{
+				Enabled:      b.resolver.getEnvBoolOrDefault("PROBOD_FARO_ENABLED", false),
+				APIKey:       b.resolver.getEnv("PROBOD_FARO_API_KEY"),
+				CollectorURL: b.resolver.getEnv("PROBOD_FARO_COLLECTOR_URL"),
+			},
 		},
 	}
 
 	if err := validateCookieBannerTCFCmpID(cfg.Probod.CookieBanner.TCFCMPID); err != nil {
+		return nil, err
+	}
+
+	if err := validateWeeklyNotificationSchedule(
+		cfg.Probod.Notifications.Weekly.Weekday,
+		cfg.Probod.Notifications.Weekly.Hour,
+	); err != nil {
 		return nil, err
 	}
 
@@ -494,7 +510,7 @@ func (b *Builder) Build() (*probodconfig.FullConfig, error) {
 			cfg.Probod.Connectors,
 			probodconfig.ConnectorConfig{
 				Provider: "GITHUB",
-				Protocol: connector.ProtocolGitHubApp,
+				Protocol: connectorprotocol.ProtocolGitHubApp,
 				RawConfig: probodconfig.ConnectorConfigGitHubApp{
 					AppID:        githubAppID,
 					ClientID:     b.resolver.getEnv("PROBOD_CONNECTOR_GITHUB_APP_CLIENT_ID"),
@@ -592,7 +608,7 @@ func (b *Builder) Build() (*probodconfig.FullConfig, error) {
 			cfg.Probod.Connectors,
 			probodconfig.ConnectorConfig{
 				Provider: "GOOGLE_DRIVE",
-				Protocol: connector.ProtocolServiceAccount,
+				Protocol: connectorprotocol.ProtocolServiceAccount,
 				RawConfig: probodconfig.ConnectorConfigServiceAccount{
 					CredentialsJSON: googleDriveSAJSON,
 					FolderID:        b.resolver.getEnv("PROBOD_CONNECTOR_GOOGLE_DRIVE_FOLDER_ID"),
@@ -630,10 +646,13 @@ func (b *Builder) Build() (*probodconfig.FullConfig, error) {
 		"LINEAR_SYNC",
 		"GOOGLE_ANALYTICS",
 		"SQUARE",
+		"FRONT",
 		"CAL_COM",
 		"CALENDLY",
 		"ATTIO",
 		"OVHCLOUD",
+		"OVHCLOUD_US",
+		"PLANETSCALE",
 	} {
 		clientID := b.resolver.getEnv("PROBOD_CONNECTOR_" + provider + "_CLIENT_ID")
 		if clientID == "" {
@@ -773,6 +792,18 @@ func (b *Builder) validateRequired() error {
 		}
 	}
 
+	if b.resolver.getEnvBoolOrDefault("PROBOD_FARO_ENABLED", false) {
+		faroRequired := []string{
+			"PROBOD_FARO_COLLECTOR_URL",
+			"PROBOD_FARO_API_KEY",
+		}
+		for _, key := range faroRequired {
+			if b.resolver.getEnv(key) == "" {
+				missing = append(missing, key+" (required when PROBOD_FARO_ENABLED is true)")
+			}
+		}
+	}
+
 	if b.resolver.getEnvBoolOrDefault("PROBOD_SLACKBOT_ENABLED", false) {
 		slackbotRequired := []string{
 			"PROBOD_SLACKBOT_SIGNING_SECRET",
@@ -857,11 +888,14 @@ func (b *Builder) validateRequired() error {
 		{"CONNECTOR_LINEAR_SYNC", []string{"CLIENT_SECRET", "WEBHOOK_SECRET"}},
 		{"CONNECTOR_GOOGLE_ANALYTICS", []string{"CLIENT_SECRET"}},
 		{"CONNECTOR_SQUARE", []string{"CLIENT_SECRET"}},
+		{"CONNECTOR_FRONT", []string{"CLIENT_SECRET"}},
 		{"CONNECTOR_CAL_COM", []string{"CLIENT_SECRET"}},
 		{"CONNECTOR_CALENDLY", []string{"CLIENT_SECRET"}},
 		{"CONNECTOR_ATTIO", []string{"CLIENT_SECRET"}},
 		{"CONNECTOR_VERCEL", []string{"CLIENT_SECRET", "INTEGRATION_SLUG"}},
 		{"CONNECTOR_OVHCLOUD", []string{"CLIENT_SECRET"}},
+		{"CONNECTOR_OVHCLOUD_US", []string{"CLIENT_SECRET"}},
+		{"CONNECTOR_PLANETSCALE", []string{"CLIENT_SECRET"}},
 	}
 
 	for _, p := range oauthProviders {
@@ -890,6 +924,18 @@ func (b *Builder) validateRequired() error {
 func validateCookieBannerTCFCmpID(id int) error {
 	if id < 2 || id > 4095 {
 		return fmt.Errorf("PROBOD_COOKIE_BANNER_TCF_CMP_ID must be between 2 and 4095")
+	}
+
+	return nil
+}
+
+func validateWeeklyNotificationSchedule(weekday int, hour int) error {
+	if weekday < 0 || weekday > 6 {
+		return fmt.Errorf("PROBOD_NOTIFICATION_WEEKLY_WEEKDAY must be between 0 and 6")
+	}
+
+	if hour < 0 || hour > 23 {
+		return fmt.Errorf("PROBOD_NOTIFICATION_WEEKLY_HOUR must be between 0 and 23")
 	}
 
 	return nil
@@ -1018,15 +1064,17 @@ func (b *Builder) buildLLMProviders() map[string]probodconfig.LLMProviderConfig 
 
 	if apiKey := b.resolver.getEnv("PROBOD_OPENAI_API_KEY"); apiKey != "" {
 		providers["openai"] = probodconfig.LLMProviderConfig{
-			Type:   "openai",
-			APIKey: apiKey,
+			Type:    "openai",
+			APIKey:  apiKey,
+			BaseURL: b.resolver.getEnv("PROBOD_OPENAI_BASE_URL"),
 		}
 	}
 
 	if apiKey := b.resolver.getEnv("PROBOD_ANTHROPIC_API_KEY"); apiKey != "" {
 		providers["anthropic"] = probodconfig.LLMProviderConfig{
-			Type:   "anthropic",
-			APIKey: apiKey,
+			Type:    "anthropic",
+			APIKey:  apiKey,
+			BaseURL: b.resolver.getEnv("PROBOD_ANTHROPIC_BASE_URL"),
 		}
 	}
 

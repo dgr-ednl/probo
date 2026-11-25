@@ -94,6 +94,7 @@ const (
 	ConnectorProviderSquare          ConnectorProvider = "SQUARE"
 	ConnectorProviderGoogleAnalytics ConnectorProvider = "GOOGLE_ANALYTICS"
 	ConnectorProviderUpCloud         ConnectorProvider = "UPCLOUD"
+	ConnectorProviderFront           ConnectorProvider = "FRONT"
 	ConnectorProviderNuki            ConnectorProvider = "NUKI"
 	ConnectorProviderAuthentik       ConnectorProvider = "AUTHENTIK"
 	ConnectorProviderCalCom          ConnectorProvider = "CAL_COM"
@@ -107,6 +108,11 @@ const (
 	ConnectorProviderAttio           ConnectorProvider = "ATTIO"
 	ConnectorProviderAzure           ConnectorProvider = "AZURE"
 	ConnectorProviderOVHcloud        ConnectorProvider = "OVHCLOUD"
+	ConnectorProviderOVHcloudUS      ConnectorProvider = "OVHCLOUD_US"
+	ConnectorProviderPlanetScale     ConnectorProvider = "PLANETSCALE"
+	ConnectorProviderElasticCloud    ConnectorProvider = "ELASTIC_CLOUD"
+	ConnectorProviderDaytona         ConnectorProvider = "DAYTONA"
+	ConnectorProviderUniFi           ConnectorProvider = "UNIFI"
 )
 
 var (
@@ -179,6 +185,7 @@ func ConnectorProviders() []ConnectorProvider {
 		ConnectorProviderSquare,
 		ConnectorProviderGoogleAnalytics,
 		ConnectorProviderUpCloud,
+		ConnectorProviderFront,
 		ConnectorProviderNuki,
 		ConnectorProviderAuthentik,
 		ConnectorProviderCalCom,
@@ -192,6 +199,11 @@ func ConnectorProviders() []ConnectorProvider {
 		ConnectorProviderAttio,
 		ConnectorProviderAzure,
 		ConnectorProviderOVHcloud,
+		ConnectorProviderOVHcloudUS,
+		ConnectorProviderPlanetScale,
+		ConnectorProviderElasticCloud,
+		ConnectorProviderDaytona,
+		ConnectorProviderUniFi,
 	}
 }
 
@@ -261,6 +273,7 @@ func (v ConnectorProvider) IsValid() bool {
 		ConnectorProviderSquare,
 		ConnectorProviderGoogleAnalytics,
 		ConnectorProviderUpCloud,
+		ConnectorProviderFront,
 		ConnectorProviderNuki,
 		ConnectorProviderAuthentik,
 		ConnectorProviderCalCom,
@@ -273,7 +286,12 @@ func (v ConnectorProvider) IsValid() bool {
 		ConnectorProviderTwingate,
 		ConnectorProviderAttio,
 		ConnectorProviderAzure,
-		ConnectorProviderOVHcloud:
+		ConnectorProviderOVHcloud,
+		ConnectorProviderOVHcloudUS,
+		ConnectorProviderPlanetScale,
+		ConnectorProviderElasticCloud,
+		ConnectorProviderDaytona,
+		ConnectorProviderUniFi:
 		return true
 	}
 

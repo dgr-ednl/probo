@@ -1,4 +1,16 @@
 {
+  "notifications": {
+    "label": "Notifications",
+    "unread_one": "{{count}} notification non lue",
+    "unread_other": "{{count}} notifications non lues",
+    "empty": "Aucune notification",
+    "documentSignatureRequested": "{{title}} est prêt pour votre signature",
+    "documentApprovalRequested": "{{title}} attend votre approbation",
+    "taskAssigned": "Vous avez été assigné(e) à {{title}}",
+    "taskMentioned": "Vous avez été mentionné(e) dans {{title}}",
+    "settings": "Paramètres de notification",
+    "markAllRead": "Tout marquer comme lu"
+  },
   "size": {
     "B": "o",
     "KB": "Ko",
@@ -118,7 +130,8 @@
       "published": "Publié",
       "pendingApproval": "En attente d’approbation",
       "draft": "Brouillon",
-      "rejected": "Rejeté"
+      "rejected": "Rejeté",
+      "voided": "Annulé"
     },
     "tabs": {
       "description": "Description",
@@ -242,23 +255,19 @@
     "messages": {
       "successTitle": "Succès",
       "archived": "Document archivé avec succès.",
-      "unarchived": "Document désarchivé avec succès.",
-      "draftDeleted": "Brouillon supprimé avec succès."
+      "unarchived": "Document désarchivé avec succès."
     },
     "errors": {
       "title": "Erreur",
       "archive": "Échec de l’archivage du document",
       "unarchive": "Échec du désarchivage du document",
-      "deleteDraft": "Échec de la suppression du brouillon",
       "generatePdf": "Échec de la génération du PDF"
     },
     "confirmations": {
-      "archive": "Cette action archivera le document « {{title}} ». Il ne sera plus modifiable.",
-      "deleteDraft": "Cette action supprimera le brouillon actuel et rétablira la dernière version publiée."
+      "archive": "Cette action archivera le document « {{title}} ». Il ne sera plus modifiable."
     },
     "actions": {
       "downloadPdf": "Télécharger le PDF",
-      "deleteDraft": "Supprimer le brouillon",
       "archive": "Archiver",
       "archiveDocument": "Archiver le document",
       "unarchiveDocument": "Désarchiver le document",
@@ -431,8 +440,9 @@
   },
   "documentVersionsDropdownItem": {
     "status": {
-      "draft": "Brouillon",
-      "pendingApproval": "En attente d’approbation"
+      "pendingApproval": "En attente d’approbation",
+      "rejected": "Rejeté",
+      "voided": "Annulé"
     }
   },
   "publishDialog": {
@@ -508,6 +518,7 @@
     }
   },
   "documentApprovalsPage": {
+    "empty": "Aucune demande d’approbation pour ce document.",
     "previousRequests": "Demandes d’approbation précédentes",
     "status": {
       "approved": "Approuvé",
@@ -549,6 +560,7 @@
     }
   },
   "documentDescriptionPage": {
+    "loading": "Chargement du document...",
     "messages": {
       "successTitle": "Succès",
       "saved": "Contenu enregistré"
@@ -556,6 +568,7 @@
     "errors": {
       "title": "Erreur",
       "save": "Contenu non enregistré",
+      "open": "Impossible d'ouvrir le document",
       "loadPdf": "Échec du chargement de l'aperçu PDF"
     },
     "googleDrive": {
@@ -567,9 +580,100 @@
       "syncSuccess": "Document synchronisé avec Google Drive",
       "syncError": "Échec de la synchronisation du document avec Google Drive",
       "retry": "Réessayer"
+    },
+    "history": {
+      "open": "Historique",
+      "title": "Historique des versions",
+      "close": "Fermer",
+      "restore": "Restaurer cette version",
+      "empty": "Aucune modification",
+      "loading": "Chargement de l'historique...",
+      "loadMore": "Charger plus",
+      "unknownAuthor": "Inconnu",
+      "restoreFailed": "Impossible de restaurer cette version",
+      "today": "Aujourd'hui",
+      "yesterday": "Hier"
+    },
+    "presence": {
+      "label": "Personnes en train de modifier ce document",
+      "anonymous": "Collaborateur",
+      "inactive": "{{name}} (inactif)",
+      "overflow": "{{count}} personnes de plus"
+    },
+    "review": {
+      "viewing": "Lecture",
+      "editing": "Modification",
+      "suggesting": "Suggestion",
+      "comment": "Commenter",
+      "reply": "Répondre",
+      "resolve": "Résoudre",
+      "reopen": "Rouvrir",
+      "accept": "Accepter",
+      "reject": "Refuser",
+      "edit": "Modifier",
+      "delete": "Supprimer",
+      "save": "Enregistrer",
+      "showResolved": "Afficher les fils résolus",
+      "cancel": "Annuler",
+      "history": "Commentaires",
+      "resolvedEmpty": "Aucun commentaire résolu",
+      "detached": "Détaché du texte",
+      "commentPlaceholder": "Ajouter un commentaire",
+      "replyPlaceholder": "Répondre",
+      "suggestionBy": "Suggestion de {{name}}",
+      "commentFailed": "Impossible d'ajouter le commentaire",
+      "suggestionFailed": "Impossible de démarrer la suggestion",
+      "suggestionUntracked": "Cette modification ne peut pas être suggérée. Passez en mode édition pour la faire.",
+      "selectComment": "Sélectionner le commentaire de {{name}}",
+      "selectSuggestion": "Sélectionner la suggestion de {{name}}",
+      "addText": "Ajouter : « {{text}} »",
+      "deleteText": "Supprimer : « {{text}} »",
+      "addRow": "Ajouter une ligne",
+      "addRowWithText": "Ajouter une ligne : avec le texte « {{text}} »",
+      "addColumn": "Ajouter une colonne",
+      "addColumnWithText": "Ajouter une colonne : avec le texte « {{text}} »",
+      "addTable": "Ajouter un tableau",
+      "addTableWithText": "Ajouter un tableau : avec le texte « {{text}} »",
+      "deleteRow": "Supprimer une ligne",
+      "deleteRowWithText": "Supprimer une ligne : avec le texte « {{text}} »",
+      "deleteColumn": "Supprimer une colonne",
+      "deleteColumnWithText": "Supprimer une colonne : avec le texte « {{text}} »",
+      "deleteTable": "Supprimer un tableau",
+      "deleteTableWithText": "Supprimer un tableau : avec le texte « {{text}} »",
+      "format": "Format : {{styles}}",
+      "formatRemove": "Format : retirer {{styles}}",
+      "styleBold": "gras",
+      "styleItalic": "italique",
+      "styleUnderline": "souligné",
+      "styleStrike": "barré",
+      "styleCode": "code",
+      "styleLink": "lien",
+      "formatHeading": "Format : Titre {{level}}",
+      "formatParagraph": "Format : texte normal",
+      "formatQuote": "Format : citation",
+      "formatCode": "Format : code",
+      "listAdd": "Format de liste : ajouter à la liste",
+      "listRemove": "Format de liste : retirer de la liste",
+      "listNest": "Format de liste : imbriquer",
+      "listUnnest": "Format de liste : désimbriquer",
+      "checkTask": "Cocher la tâche",
+      "uncheckTask": "Décocher la tâche",
+      "addDivider": "Ajouter un séparateur",
+      "deleteDivider": "Supprimer le séparateur",
+      "addImage": "Ajouter une image",
+      "deleteImage": "Supprimer l'image",
+      "addFile": "Ajouter un fichier",
+      "addFileNamed": "Ajouter un fichier : « {{name}} »",
+      "deleteFile": "Supprimer le fichier",
+      "deleteFileNamed": "Supprimer le fichier : « {{name}} »",
+      "addMention": "Ajouter une mention",
+      "addMentionNamed": "Ajouter une mention : « {{name}} »",
+      "deleteMention": "Supprimer la mention",
+      "deleteMentionNamed": "Supprimer la mention : « {{name}} »"
     }
   },
   "documentSignaturesPage": {
+    "empty": "Ce document n’a pas été publié.",
     "filter": {
       "label": "Filtrer par état :"
     },
@@ -1032,6 +1136,10 @@
     "empty": "Aucune personne disponible",
     "remove": "Retirer {{name}}"
   },
+  "peopleMenu": {
+    "searchPlaceholder": "Rechercher par nom ou e-mail",
+    "empty": "Aucun utilisateur"
+  },
   "userSelect": {
     "loadMore": "Charger plus"
   },
@@ -1093,7 +1201,7 @@
     "title": "Contrôles internes",
     "columns": {
       "name": "Nom",
-      "state": "État"
+      "state": "Statut"
     },
     "empty": "Aucun contrôle interne associé",
     "actions": {
@@ -1186,7 +1294,6 @@
   },
   "tasksCard": {
     "states": {
-      "all": "Toutes",
       "todo": "À faire",
       "inProgress": "En cours",
       "done": "Terminé",
@@ -1194,38 +1301,18 @@
       "canceled": "Annulé",
       "duplicate": "Doublon"
     },
-    "empty": "Aucune tâche",
-    "noResults": "Aucune tâche ne correspond à vos filtres",
-    "searchPlaceholder": "Rechercher des tâches",
     "filters": {
-      "status": "Statut",
-      "allStatuses": "Tous les statuts",
       "user": "Utilisateur",
-      "allUsers": "Tous les utilisateurs"
+      "allUsers": "Tous les utilisateurs",
+      "notAssigned": "Pas assigné",
+      "internalControl": "Contrôle interne",
+      "allInternalControls": "Tous les contrôles internes",
+      "searchInternalControls": "Rechercher des contrôles internes",
+      "noInternalControls": "Aucun contrôle interne"
     },
     "error": {
       "title": "Erreur",
       "reorder": "Échec de la réorganisation de la tâche."
-    },
-    "dragInstructions": {
-      "all": "Glissez-déposez pour réorganiser les tâches ou les déplacer entre les états",
-      "state": "Glissez-déposez pour réorganiser les tâches"
-    },
-    "deleteConfirmation": "Voulez-vous vraiment supprimer cette tâche ?",
-    "actions": {
-      "moveToTodo": "Déplacer vers À faire",
-      "moveToInProgress": "Déplacer vers En cours",
-      "moveToDone": "Déplacer vers Terminé",
-      "edit": "Modifier",
-      "delete": "Supprimer"
-    },
-    "metadata": {
-      "timeEstimate": "Estimation de temps",
-      "deadline": "Échéance",
-      "overdue": "En retard"
-    },
-    "recurringBadge": {
-      "tooltip": "Se répète avec un intervalle de {{interval}}"
     }
   },
   "deleteTrustCenterReferenceDialog": {
@@ -1291,7 +1378,7 @@
     "errors": {
       "delete": "Échec de la suppression de l’audit",
       "createOrganizationRequired": "Échec de la création de l’audit : l’organisation est requise",
-      "createFrameworkRequired": "Échec de la création de l’audit : le référentiel est requis",
+      "createFrameworkRequired": "Échec de la création de l’audit : au moins un référentiel est requis",
       "updateIdRequired": "Échec de la mise à jour de l’audit : l’identifiant de l’audit est requis",
       "uploadReport": "Échec du téléversement du rapport d’audit",
       "uploadReportIdRequired": "Échec du téléversement du rapport : l’identifiant de l’audit est requis",
@@ -1455,7 +1542,8 @@
     },
     "documentWriteMode": {
       "authored": "Rédigé",
-      "generated": "Généré"
+      "generated": "Généré",
+      "googleDrive": "Google Drive"
     },
     "documentClassification": {
       "public": "Public",
@@ -1581,6 +1669,7 @@
     "riskSeverity": {
       "critical": "Critique",
       "high": "Élevée",
+      "medium": "Moyenne",
       "low": "Faible"
     },
     "trackerType": {
@@ -1613,6 +1702,23 @@
         "generic": "Une erreur est survenue"
       }
     },
+    "richEditor": {
+      "file": "Fichier",
+      "imageUnavailable": "Image indisponible",
+      "resizeImage": "Redimensionner l'image",
+      "enlargeImage": "Agrandir l'image",
+      "enlargeImageNamed": "Agrandir {{name}}",
+      "closeImage": "Fermer l'image",
+      "uploading": "Envoi de {{fileName}}…",
+      "uploadFailed": "Échec de l’envoi",
+      "couldNotUpload": "Impossible d’envoyer {{fileName}}",
+      "tooLarge": "{{fileName}} est trop volumineux",
+      "unsupported": "{{fileName}} n’est pas un fichier pris en charge",
+      "attachFiles": "Joindre des fichiers",
+      "mentionMembers": "Mentionner un membre",
+      "mentionLoading": "Recherche…",
+      "mentionNoResults": "Aucun membre trouvé"
+    },
     "documentClassification": {
       "public": "Public",
       "internal": "Interne",
@@ -1634,7 +1740,9 @@
     "documentVersionBadge": {
       "draft": "Brouillon",
       "pendingApproval": "En attente d’approbation",
-      "published": "Publié"
+      "published": "Publié",
+      "rejected": "Rejeté",
+      "voided": "Annulé"
     },
     "measureState": {
       "implemented": "Mise en œuvre",
@@ -1650,7 +1758,8 @@
       "not_applicable": "Non applicable",
       "not_started": "Non commencée",
       "unknown": "Inconnu",
-      "not_implemented": "Non mise en œuvre"
+      "not_implemented": "Non mise en œuvre",
+      "operating": "En exploitation"
     },
     "confirmDialog": {
       "defaultTitle": "Êtes-vous sûr ?"
@@ -1834,26 +1943,6 @@
       "v1:third-party": "Gérer les tiers",
       "v1:webhook:read": "Consulter les webhooks",
       "v1:webhook": "Gérer les webhooks"
-    }
-  },
-  "createPasswordPage": {
-    "pageTitle": "Créer un mot de passe",
-    "title": "Créer un mot de passe",
-    "description": "Définissez un mot de passe pour votre compte, comportant au moins 8 caractères",
-    "alreadyHaveAccount": "Vous avez déjà un compte ?",
-    "messages": {
-      "created": "Compte créé avec succès"
-    },
-    "errors": {
-      "creationFailed": "Échec de la création du mot de passe",
-      "missingToken": "Veuillez utiliser le lien de création de mot de passe envoyé par e-mail"
-    },
-    "fields": {
-      "password": "Mot de passe"
-    },
-    "actions": {
-      "save": "Enregistrer",
-      "logIn": "Connectez-vous ici"
     }
   },
   "deviceActivationPage": {
@@ -2099,8 +2188,19 @@
       "signOut": "Se déconnecter"
     }
   },
+  "redirectToEmployeePortal": {
+    "missing": {
+      "title": "Portail employés indisponible",
+      "description": "Cette organisation n'a pas encore de portail employés. Demandez à un administrateur d'en créer un."
+    }
+  },
   "invitingOrganizationCard": {
-    "checkEmail": "Consultez votre e-mail"
+    "actions": {
+      "join": "Rejoindre"
+    },
+    "errors": {
+      "joinFailed": "Impossible de rejoindre cette organisation"
+    }
   },
   "membershipCard": {
     "status": {
@@ -2161,10 +2261,8 @@
       "scopes": "Portées"
     },
     "expirations": {
-      "month_one": "{{count}} mois",
-      "month_other": "{{count}} mois",
-      "year_one": "{{count}} an",
-      "year_other": "{{count}} ans"
+      "day_one": "{{count}} jour",
+      "day_other": "{{count}} jours"
     },
     "actions": {
       "create": "Créer le jeton",
@@ -2279,6 +2377,7 @@
       "riskManagement": "Gestion des risques",
       "registries": "Registres",
       "compliancePortal": "Portail de conformité",
+      "employeePortal": "Portail employé",
       "accessReview": "Revue d’accès",
       "settings": "Paramètres"
     },
@@ -2286,6 +2385,7 @@
     "context": "Contexte",
     "webhooks": "Webhooks",
     "slackBot": "SlackBot",
+    "taskSynchronization": "Synchronisation des tâches",
     "integrations": "INTÉGRATIONS",
     "tasks": "Tâches",
     "internalControls": "Contrôles internes",
@@ -2326,7 +2426,10 @@
     "statementsOfApplicability": "SoA",
     "rightsRequests": "Demandes d’exercice de droits",
     "campaigns": "Campagnes",
-    "connections": "Connexions",
+    "connections": "Connecteurs",
+    "sources": "Sources",
+    "employeePortalSettings": "Paramètres",
+    "employeePortalDocuments": "Documents",
     "compliancePortals": "Portails de conformité",
     "compliancePortalsSettings": "Paramètres",
     "compliancePortalsHosting": "Hébergement",
@@ -2337,13 +2440,15 @@
     "compliancePortalsDocuments": "Documents",
     "compliancePortalsSubprocessors": "Sous-traitants",
     "compliancePortalsUpdates": "Mises à jour",
-    "compliancePortalsRightRequests": "Demandes de droits",
+    "compliancePortalsRightRequests": "Demandes de confidentialité",
     "cookieBanners": "Bannières de cookies",
+    "cookieBannersOverview": "Vue d'ensemble",
+    "cookieBannersSettings": "Paramètres",
     "cookieBannersInstall": "Installer",
-    "cookieBannersConfigure": "Configurer",
     "cookieBannersTranslations": "Traductions",
     "cookieBannersTrackers": "Traceurs",
     "cookieBannersResources": "Ressources",
+    "cookieBannersScans": "Analyses",
     "cookieBannersTrail": "Journal",
     "cookieBannersTCF": "TCF",
     "cookieBannerSwitcher": {
@@ -2572,6 +2677,7 @@
     "connectionTitle": "Slack",
     "emptyDescription": "Installez l’application Slack Probo pour recevoir des notifications",
     "installed": "L’application Slack Probo est installée",
+    "installedIn": "Installée dans {{workspace}}",
     "uninstallConfirmation": "Désinstaller l’application Slack Probo ? Probo cessera de recevoir les événements Slack et d’envoyer des notifications dans cet espace de travail.",
     "messages": {
       "uninstalled": "L’application Slack Probo a été désinstallée"
@@ -2878,7 +2984,6 @@
     }
   },
   "accessReviewSourceRow": {
-    "sources": { "csv": "CSV" },
     "errors": {
       "delete": "Échec de la suppression de la source d’accès",
       "configure": "Échec de la configuration de la source"
@@ -2886,12 +2991,14 @@
     "messages": {
       "error": "Erreur",
       "success": "Succès",
+      "deleted": "Source d’accès supprimée avec succès.",
       "organizationUpdated": "Organisation mise à jour."
     },
     "deleteConfirmation": "Cette action supprimera définitivement « {{name}} ». Cette action est irréversible.",
     "actions": {
       "reconnect": "Reconnecter",
-      "delete": "Supprimer"
+      "delete": "Supprimer",
+      "cancel": "Annuler"
     },
     "loading": "Chargement...",
     "selectOrganization": "Sélectionner une organisation",
@@ -2969,10 +3076,12 @@
       "start": "Échec du démarrage de la campagne",
       "delete": "Échec de la suppression de la campagne",
       "complete": "Échec de la finalisation de la campagne",
+      "retryFetch": "Échec de la relance de la récupération",
       "recordDecisions_one": "Échec de l’enregistrement des décisions pour {{count}} entrée.",
       "recordDecisions_other": "Échec de l’enregistrement des décisions pour {{count}} entrées.",
       "updateFlags_one": "Échec de la mise à jour des indicateurs pour {{count}} entrée.",
-      "updateFlags_other": "Échec de la mise à jour des indicateurs pour {{count}} entrées."
+      "updateFlags_other": "Échec de la mise à jour des indicateurs pour {{count}} entrées.",
+      "pendingCountRefresh": "Impossible d’actualiser le nombre d’entrées en attente. Rechargez la page."
     },
     "messages": {
       "error": "Erreur",
@@ -3048,6 +3157,7 @@
       "complete": "Finaliser",
       "completing": "Finalisation...",
       "completeCampaign": "Finaliser la campagne",
+      "retryFetch": "Réessayer",
       "deleting": "Suppression...",
       "addSource": "Ajouter une source",
       "starting": "Démarrage...",
@@ -3069,7 +3179,7 @@
     "emptyEntries": "Aucune entrée trouvée pour cette source.",
     "filters": {
       "searchEmail": "Rechercher un e-mail...",
-      "allConnectors": "Tous les connecteurs",
+      "allProviders": "Tous les fournisseurs",
       "allMfa": "Tous les MFA",
       "allAuthMethods": "Toutes les méthodes d’auth",
       "allAdmin": "Tous les administrateurs",
@@ -3104,14 +3214,6 @@
   },
   "addAccessReviewSourceDialog": {
     "actions": {
-      "connectWithOAuth": "OAuth",
-      "connectWithGitHubApp": "Application GitHub",
-      "connectWithApiKey": "Clé API",
-      "connectWithClientCredentials": "Identifiants client",
-      "connectWithWorkloadIdentity": "Identité de charge de travail",
-      "connectWithAppInstall": "Installation de l’application",
-      "connectWithServiceAccount": "Compte de service",
-      "chooseAnotherMethod": "Choisir une autre méthode de connexion",
       "open": "Ouvrir"
     },
     "csv": {
@@ -3161,7 +3263,7 @@
     "actions": {
       "create": "Créer"
     },
-    "emptySources": "Aucune connexion disponible. Ajoutez d’abord des connexions sur la page Connexions."
+    "emptySources": "Aucune source disponible. Ajoutez d’abord des sources sur la page Sources."
   },
   "postHogDeploymentField": {
     "deployment": {
@@ -3173,133 +3275,25 @@
     },
     "instanceUrl": "URL de l’instance"
   },
-  "apiKeyConnectorDialog": {
-    "title": "Connecter le fournisseur",
-    "titleWithProvider": "Connecter {{provider}}",
-    "managedDescription": "Connectez {{provider}} en tant que source d’accès. Renseignez les informations ci-dessous pour terminer.",
-    "apiKeyDescription": "Saisissez la clé API de {{provider}} pour le connecter en tant que source d’accès.",
-    "apiKey": "Clé API",
-    "messages": {
-      "connectionFailed": "Connexion échouée"
-    },
-    "errors": {
-      "managedConnect": "Échec de la connexion du fournisseur. Vérifiez vos paramètres, puis réessayez.",
-      "apiKeyConnect": "Échec de la connexion du fournisseur. Vérifiez votre clé API et réessayez.",
-      "apiKeyFormat": "Cela ne ressemble pas à la clé attendue. Forme attendue : {{example}}",
-      "rejected": {
-        "better_stack_team_not_found": "Better Stack n’a aucune équipe portant ce nom pour ce jeton API. Les noms d’équipe sont sensibles à la casse : copiez le nom exact depuis Settings > Teams dans Better Stack, ou utilisez un jeton API d’équipe.",
-        "supabase_organization_not_found": "Supabase n’a aucune organisation avec ce slug. Copiez-le depuis l’URL de l’organisation dans le tableau de bord Supabase (supabase.com/dashboard/org/<slug>).",
-        "supabase_organization_not_accessible": "Ce jeton d’accès ne peut pas lire les membres de cette organisation. Créez un jeton avec un accès aux ressources de type Organization incluant cette organisation, et Organization Members réglé sur Read."
-      }
-    },
-    "actions": {
-      "connect": "Connecter",
-      "connecting": "Connexion..."
-    }
-  },
-  "clientCredentialsConnectorDialog": {
-    "title": "Connecter un fournisseur",
-    "titleWithProvider": "Connecter {{provider}}",
-    "description": "Saisissez les identifiants client de {{provider}} pour le connecter comme source d’accès.",
-    "messages": {
-      "connectionFailed": "Échec de la connexion"
-    },
-    "errors": {
-      "connect": "Échec de la connexion au fournisseur. Vérifiez vos identifiants et réessayez."
-    },
-    "fields": {
-      "clientId": "ID client",
-      "clientSecret": "Secret client",
-      "tokenUrl": "URL du jeton",
-      "scope": "Portée"
-    },
-    "region": {
-      "placeholder": "Sélectionner une région",
-      "us": "États-Unis (US)",
-      "ca": "Canada (CA)",
-      "eu": "Europe (EU)"
-    },
-    "actions": {
-      "connect": "Connecter",
-      "connecting": "Connexion..."
-    }
-  },
-  "createAwsAccessReviewSourcePage": {
-    "pageTitle": "Connecter AWS",
-    "title": "Connecter AWS",
-    "description": "Déployez le rôle d’audit. Saisissez ensuite son ARN.",
+  "newAccessReviewSourcePage": {
+    "title": "Ajouter des sources",
+    "description": "Ajoutez une source à partir d'un compte déjà connecté dans les paramètres.",
     "permissionDenied": "Vous n’avez pas la permission de créer des sources d’accès.",
-    "fields": {
-      "roleArn": "ARN du rôle",
-      "issuer": "Émetteur",
-      "audience": "Audience",
-      "subject": "Sujet",
-      "roleArnHelp": "ex. arn:aws:iam::123456789012:role/ProboAudit"
-    },
-    "messages": {
-      "copyFailed": "Échec de la copie",
-      "copied": "Copié dans le presse-papiers",
-      "copiedIssuer": "Émetteur copié.",
-      "copiedAudience": "Audience copiée.",
-      "copiedSubject": "Sujet copié.",
-      "copiedTerraform": "Extrait Terraform copié.",
-      "error": "Erreur",
-      "success": "Succès",
-      "created": "Source d’accès créée avec succès."
-    },
-    "errors": {
-      "roleArn": "Saisissez un ARN de rôle IAM valide.",
-      "create": "Échec de la création du connecteur. Vérifiez l’ARN du rôle et réessayez.",
-      "disconnected": "Probo n’a pas pu endosser le rôle d’audit. Vérifiez que la stack est déployée dans ce compte et que l’émetteur et le sujet correspondent aux valeurs affichées lors de la configuration.",
-      "delete": "Impossible de supprimer le connecteur. Réessayez.",
-      "source": "Échec de la création de la source d’accès",
-      "copy": "Copiez la valeur manuellement."
-    },
-    "actions": {
-      "copy": "Copier",
-      "connect": "Connecter",
-      "back": "Retour",
-      "installViaCloudFormation": "Installer via CloudFormation",
-      "installViaTerraform": "Installer via Terraform",
-      "chooseAnotherInstallMethod": "Choisir une autre méthode d’installation"
-    }
+    "searchPlaceholder": "Rechercher des connecteurs",
+    "actions": { "new": "Nouveau", "add": "Ajouter", "addCount": "Ajouter ({{count}})", "select": "Sélectionner {{name}}" }
   },
-  "oauthExtraDialog": {
-    "actions": {
-      "continue": "Continuer"
-    },
-    "datadog": {
-      "title": "Connecter Datadog",
-      "description": "Sélectionnez votre site Datadog, puis continuez pour autoriser l’accès.",
-      "siteLabel": "Site Datadog",
-      "sitePlaceholder": "Sélectionnez un site"
-    },
-    "zendesk": {
-      "title": "Connecter Zendesk",
-      "description": "Saisissez votre sous-domaine Zendesk, puis continuez pour autoriser l’accès.",
-      "subdomainLabel": "Sous-domaine Zendesk",
-      "subdomainPlaceholder": "acme",
-      "subdomainHelp": "La partie <subdomain> de <subdomain>.zendesk.com"
-    }
-  },
-  "useCreateAccessReviewSource": {
-    "errors": {
-      "create": "Échec de la création de la source d’accès"
-    },
-    "messages": {
-      "error": "Erreur",
-      "success": "Succès",
-      "created": "Source d’accès créée avec succès."
-    }
-  },
-  "accessReviewConnectionsPage": {
-    "title": "Connexions",
-    "description": "Connectez les systèmes dont vous souhaitez revoir les accès.",
+  "accessReviewSourcesPage": {
+    "title": "Sources",
+    "description": "Sources utilisées dans les revues d’accès.",
     "errors": { "create": "Échec de la création de la source d’accès" },
     "messages": { "error": "Erreur", "success": "Succès", "created": "Source d’accès créée avec succès." },
-    "actions": { "loading": "Chargement...", "loadMore": "Charger plus", "retry": "Réessayer" },
-    "sections": { "connected": "Connectées", "available": "Disponibles" },
-    "searchPlaceholder": "Rechercher des sources et des fournisseurs...",
+    "actions": { "loading": "Chargement...", "loadMore": "Charger plus", "retry": "Réessayer", "more": "Plus d’actions", "addAll": "Tout ajouter", "edit": "Modifier", "addSources": "Ajouter des sources" },
+    "accountCount_one": "{{count}} compte",
+    "accountCount_other": "{{count}} comptes",
+    "sections": { "connected": "Sources" },
+    "needsOrganization": "Choisissez d'abord une organisation dans les paramètres.",
+    "emptyAccounts": "Aucun compte n'est prêt. Connectez d'abord un fournisseur dans les paramètres.",
+    "searchPlaceholder": "Rechercher des sources",
     "emptyConnected": "Aucune source d’accès n’est encore connectée.",
     "emptyConnectedSearch": "Aucune source connectée ne correspond à votre recherche.",
     "searchLoadFailed": "Certaines sources n’ont pas pu être chargées, la recherche est donc incomplète. Réessayez pour toutes les rechercher.",
@@ -3589,6 +3583,17 @@
       "auditStartDate": "Date de début de l’audit",
       "auditEndDate": "Date de fin de l’audit"
     },
+    "frameworks": {
+      "title": "Référentiels",
+      "empty": "Aucun référentiel lié.",
+      "addPlaceholder": "Lier un référentiel",
+      "unlink": "Délier",
+      "linked": "Référentiel lié",
+      "unlinked": "Référentiel délié",
+      "linkError": "Échec de la liaison du référentiel",
+      "unlinkError": "Échec de la suppression du lien avec le référentiel",
+      "retry": "Réessayer"
+    },
     "actions": {
       "delete": "Supprimer",
       "update": "Mettre à jour",
@@ -3618,7 +3623,7 @@
     },
     "columns": {
       "name": "Nom",
-      "framework": "Référentiel",
+      "framework": "Référentiels",
       "state": "État",
       "auditPeriod": "Période d’audit",
       "validityPeriod": "Période de validité",
@@ -3651,7 +3656,7 @@
       "newAudit": "Nouvel audit"
     },
     "validation": {
-      "frameworkRequired": "Le référentiel est obligatoire"
+      "frameworkRequired": "Au moins un référentiel est obligatoire"
     },
     "messages": {
       "success": "Succès",
@@ -3665,8 +3670,8 @@
     "fileSize": "{{value}} Mo",
     "loading": "Chargement...",
     "fields": {
-      "framework": "Référentiel",
-      "frameworkPlaceholder": "Sélectionner un référentiel",
+      "framework": "Référentiels",
+      "frameworkPlaceholder": "Sélectionner des référentiels",
       "name": "Nom",
       "namePlaceholder": "Nom de l’audit",
       "firm": "Cabinet d’audit",
@@ -3687,7 +3692,9 @@
       "outdated": "Obsolète"
     },
     "actions": {
-      "create": "Créer"
+      "create": "Créer",
+      "remove": "Retirer {{name}}",
+      "retry": "Réessayer"
     }
   },
   "context": {
@@ -3873,6 +3880,7 @@
       "operating": "En exploitation"
     },
     "actions": {
+      "back": "Contrôles internes",
       "edit": "Modifier",
       "delete": "Supprimer"
     },
@@ -3917,20 +3925,19 @@
     },
     "filters": {
       "searchPlaceholder": "Rechercher des contrôles internes...",
-      "allStates": "Tous les états",
+      "allStatuses": "Tous les statuts",
       "allCategories": "Toutes les catégories"
     },
-    "states": {
-      "implemented": "Mis en œuvre",
+    "statuses": {
+      "not_implemented": "Non mis en œuvre",
       "in_progress": "En cours",
-      "not_applicable": "Non applicable",
-      "not_started": "Non commencé"
+      "implemented": "Mis en œuvre",
+      "operating": "En exploitation"
     },
     "columns": {
       "internalControl": "Contrôle interne",
       "code": "Code",
       "category": "Catégorie",
-      "state": "État",
       "status": "Statut"
     },
     "empty": {
@@ -4044,7 +4051,8 @@
       "description": "Description",
       "descriptionPlaceholder": "Ajouter une description",
       "category": "Catégorie",
-      "categoryPlaceholder": "Sélectionner une catégorie",
+      "categoryPlaceholder": "Sélectionner ou créer une catégorie",
+      "createCategory": "Créer « {{name}} »",
       "state": "État",
       "statePlaceholder": "Sélectionner un état",
       "code": "Code",
@@ -4057,7 +4065,7 @@
       "operatingEventPlaceholder": "lorsqu’une personne part",
       "evidenceCadence": "Cadence des preuves",
       "testingCadence": "Cadence des tests",
-      "implementationStatus": "Statut de mise en œuvre",
+      "implementationStatus": "Statut",
       "owner": "Responsable",
       "reviewer": "Relecteur"
     },
@@ -4120,8 +4128,27 @@
     }
   },
   "internalControlTasksTab": {
+    "empty": "Aucune tâche",
+    "columns": {
+      "name": "Nom",
+      "state": "État"
+    },
     "actions": {
-      "newTask": "Nouvelle tâche"
+      "newTask": "Nouvelle tâche",
+      "link": "Lier une tâche",
+      "unlink": "Délier",
+      "retry": "Réessayer",
+      "showMore": "Afficher {{count}} de plus"
+    },
+    "dialog": {
+      "title": "Lier des tâches",
+      "searchPlaceholder": "Rechercher des tâches",
+      "empty": "Aucune tâche",
+      "actions": {
+        "close": "Fermer",
+        "link": "Lier",
+        "unlink": "Délier"
+      }
     }
   },
   "obligationDetailsPage": {
@@ -4907,6 +4934,17 @@
     },
     "actions": {
       "add": "Ajouter"
+    }
+  },
+  "scoreLevels": {
+    "field": "Niveaux",
+    "minimum": "Minimum",
+    "minScore": "Score minimum pour {{level}}",
+    "validation": {
+      "atLeastTwo": "Incluez au moins deux niveaux",
+      "startAtOne": "Le premier niveau inclus doit commencer à 1",
+      "increasing": "Chaque niveau doit commencer au-dessus du précédent",
+      "withinMatrix": "Chaque score minimum doit être compris entre 1 et le maximum de la matrice"
     }
   },
   "createRiskAnalysisDialog": {
@@ -6257,119 +6295,6 @@
     "default": {
       "title": "Échec de l’authentification",
       "description": "Nous n’avons pas pu terminer votre connexion. Veuillez réessayer."
-    }
-  },
-  "accessReviewSource": {
-    "documentation": "Documentation",
-    "regions": {
-      "label": "Région",
-      "placeholder": "Sélectionner une région",
-      "unitedStates": "États-Unis",
-      "europe": "Europe"
-    }
-  },
-  "devices": {
-    "title": "Appareils",
-    "description": "Gérez les ordinateurs enrôlés avec l’agent de posture Probo.",
-    "empty": "Aucun appareil enrôlé pour le moment",
-    "actions": {
-      "add": "Ajouter un appareil",
-      "new": "Nouvel appareil",
-      "reassign": "Réattribuer",
-      "revoke": "Révoquer",
-      "delete": "Supprimer"
-    },
-    "fields": {
-      "organization": "Organisation",
-      "hostname": "Nom d’hôte",
-      "owner": "Propriétaire",
-      "state": "État",
-      "platform": "Plateforme",
-      "osVersion": "Version du système",
-      "hardwareUuid": "UUID matériel",
-      "serialNumber": "Numéro de série",
-      "agentVersion": "Version de l’agent",
-      "enrolledAt": "Enrôlé le",
-      "lastSeen": "Dernière connexion"
-    },
-    "values": {
-      "pending": "(en attente)",
-      "never": "Jamais",
-      "unassigned": "Non attribué"
-    },
-    "messages": {
-      "ownerUpdated": "Propriétaire de l’appareil mis à jour",
-      "revoked": "Appareil révoqué",
-      "deleted": "Appareil supprimé"
-    },
-    "errors": {
-      "create": "Échec de la création de l’appareil",
-      "reassign": "Échec de la réattribution de l’appareil",
-      "revoke": "Échec de la révocation de l’appareil",
-      "delete": "Échec de la suppression de l’appareil"
-    },
-    "confirmations": {
-      "revoke": "Révoquer l’appareil « {{hostname}} » ? L’agent sur l’appareil arrêtera de transmettre des données et devra être réenrôlé.",
-      "delete": "Supprimer l’appareil « {{hostname}} » ? Il sera retiré de l’inventaire."
-    },
-    "postures": {
-      "currentTitle": "Postures actuelles",
-      "empty": "Aucun contrôle de posture enregistré",
-      "values": {
-        "on": "Activé",
-        "off": "Désactivé",
-        "immediate": "Immédiat",
-        "seconds": "{{seconds}} s",
-        "minPasswordLength": "Longueur min. {{length}}",
-        "configured": "Configurée",
-        "none": "Aucune",
-        "unknown": "Inconnu"
-      },
-      "checks": {
-        "diskEncryption": "Chiffrement du disque",
-        "screenLock": "Verrouillage de l’écran",
-        "firewallEnabled": "Pare-feu activé",
-        "timeSync": "Synchronisation de l’heure",
-        "osVersion": "Version du système",
-        "autoUpdate": "Mise à jour automatique",
-        "passwordPolicy": "Politique de mot de passe",
-        "remoteLogin": "Connexion à distance",
-        "malwareProtection": "Protection contre les logiciels malveillants"
-      }
-    },
-    "history": {
-      "title": "Historique des rapports",
-      "empty": "Aucun rapport de posture pour le moment",
-      "checkCount_one": "{{count}} contrôle rapporté",
-      "checkCount_other": "{{count}} contrôles rapportés",
-      "columns": {
-        "time": "Heure",
-        "checks": "Contrôles",
-        "correlationId": "ID de corrélation"
-      },
-      "actions": {
-        "copyCorrelationId": "Copier l’ID de corrélation",
-        "correlationIdCopied": "ID de corrélation copié"
-      }
-    }
-  },
-  "deviceEnrollment": {
-    "token": {
-      "title": "Jeton d’enrôlement généré",
-      "description": "Ne partagez ce jeton d’enrôlement qu’avec le propriétaire de l’appareil, via un canal sécurisé. Il ne peut être utilisé qu’une seule fois et expire après sept jours.",
-      "manualInstall": "Installation manuelle (CLI / MDM)",
-      "releaseListHint": "Consultez les <link>versions probo-agent sur GitHub</link> (tags probo-agent/v*), puis choisissez l’archive correspondant à votre OS et architecture (par exemple probo-agent_Darwin_arm64.tar.gz, probo-agent_Linux_x86_64.tar.gz ou probo-agent_Windows_x86_64.zip). Remplacez vX.Y.Z, OS et ARCH dans la commande de téléchargement par les valeurs de l’asset choisi.",
-      "installUnix": "Installer sur macOS ou Linux (exécuter depuis un shell avec accès sudo)",
-      "installWindows": "Installer sur Windows (exécuter depuis une session PowerShell élevée)",
-      "downloadStep": "Télécharger et placer le binaire",
-      "enrollStep": "Configurer l’appareil et démarrer l’agent",
-      "securityNotice": "Le jeton est transmis sous forme d’indicateur CLI (et non via un curl redirigé vers un shell ou des variables d’environnement sudo). Une fois installé, l’agent se met à jour automatiquement depuis les GitHub Releases avec vérification de signature cosign."
-    },
-    "messages": {
-      "created": "Appareil créé. Copiez le jeton d’enrôlement maintenant — il ne sera plus affiché par la suite."
-    },
-    "errors": {
-      "copyToClipboard": "Échec de la copie dans le presse-papiers"
     }
   },
   "thirdPartyRiskAssessmentRow": {

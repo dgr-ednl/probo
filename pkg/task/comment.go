@@ -29,7 +29,7 @@ import (
 	"go.probo.inc/probo/pkg/coredata"
 	"go.probo.inc/probo/pkg/gid"
 	"go.probo.inc/probo/pkg/page"
-	"go.probo.inc/probo/pkg/prosemirror"
+	"go.probo.inc/probo/pkg/richtext"
 	"go.probo.inc/probo/pkg/validator"
 )
 
@@ -114,6 +114,30 @@ func (s *Service) GetComment(
 	return taskComment, nil
 }
 
+func (s *Service) GetCommentsByIDs(
+	ctx context.Context,
+	scope coredata.Scoper,
+	taskCommentIDs ...gid.GID,
+) (coredata.TaskComments, error) {
+	var taskComments coredata.TaskComments
+
+	err := s.pg.WithConn(
+		ctx,
+		func(ctx context.Context, conn pg.Querier) error {
+			if err := taskComments.LoadByIDs(ctx, conn, scope, taskCommentIDs); err != nil {
+				return fmt.Errorf("cannot load task comments by ids: %w", err)
+			}
+
+			return nil
+		},
+	)
+	if err != nil {
+		return nil, err
+	}
+
+	return taskComments, nil
+}
+
 func (s *Service) ListCommentsForTaskID(
 	ctx context.Context, scope coredata.Scoper,
 	taskID gid.GID,
@@ -167,14 +191,14 @@ func (s *Service) CountCommentsForTaskID(
 func (s *Service) CreateComment(
 	ctx context.Context, scope coredata.Scoper,
 	req CreateTaskCommentRequest,
-) (*coredata.TaskComment, error) {
+) (*coredata.TaskComment, *coredata.TaskActivity, error) {
 	if err := req.Validate(); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 
-	content, err := prosemirror.DefaultDocumentJSON(&req.Content)
+	content, err := richtext.DefaultDocumentJSON(&req.Content)
 	if err != nil {
-		return nil, fmt.Errorf("cannot sanitize task comment content: %w", err)
+		return nil, nil, fmt.Errorf("cannot sanitize task comment content: %w", err)
 	}
 
 	now := time.Now()
@@ -185,6 +209,8 @@ func (s *Service) CreateComment(
 		CreatedAt: now,
 		UpdatedAt: now,
 	}
+
+	var activity *coredata.TaskActivity
 
 	err = s.pg.WithTx(
 		ctx,
@@ -201,16 +227,14 @@ func (s *Service) CreateComment(
 				if err := owner.LoadByID(ctx, conn, scope, *req.OwnerID); err != nil {
 					return fmt.Errorf("cannot load owner profile: %w", err)
 				}
-			} else {
-				if err := owner.LoadByIdentityIDAndOrganizationID(
-					ctx,
-					conn,
-					scope,
-					req.IdentityID,
-					task.OrganizationID,
-				); err != nil {
-					return fmt.Errorf("cannot load owner profile: %w", err)
-				}
+			} else if err := owner.LoadByIdentityIDAndOrganizationID(
+				ctx,
+				conn,
+				scope,
+				req.IdentityID,
+				task.OrganizationID,
+			); err != nil {
+				return fmt.Errorf("cannot load owner profile: %w", err)
 			}
 
 			if owner.OrganizationID != task.OrganizationID {
@@ -222,6 +246,15 @@ func (s *Service) CreateComment(
 
 			if err := taskComment.Insert(ctx, conn, scope); err != nil {
 				return fmt.Errorf("cannot insert task comment: %w", err)
+			}
+
+			activity, err = InsertCommentActivity(ctx, conn, scope, task, taskComment)
+			if err != nil {
+				return err
+			}
+
+			if err := notifyNewMentions(ctx, conn, scope, task, "", taskComment.Content, taskComment.OwnerID); err != nil {
+				return err
 			}
 
 			if err := emitTaskCommentCreated(ctx, conn, scope, taskComment); err != nil {
@@ -238,14 +271,15 @@ func (s *Service) CreateComment(
 		},
 	)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 
-	return taskComment, nil
+	return taskComment, activity, nil
 }
 
 func (s *Service) UpdateComment(
-	ctx context.Context, scope coredata.Scoper,
+	ctx context.Context,
+	scope coredata.Scoper,
 	req UpdateTaskCommentRequest,
 ) (*coredata.TaskComment, error) {
 	if err := req.Validate(); err != nil {
@@ -257,7 +291,7 @@ func (s *Service) UpdateComment(
 	err := s.pg.WithTx(
 		ctx,
 		func(ctx context.Context, conn pg.Tx) error {
-			if err := taskComment.LoadByID(ctx, conn, scope, req.ID); err != nil {
+			if err := taskComment.LoadByIDForUpdate(ctx, conn, scope, req.ID); err != nil {
 				return fmt.Errorf("cannot load task comment: %w", err)
 			}
 
@@ -277,7 +311,7 @@ func (s *Service) UpdateComment(
 			}
 
 			if req.Content != nil {
-				content, err := prosemirror.DefaultDocumentJSON(*req.Content)
+				content, err := richtext.DefaultDocumentJSON(*req.Content)
 				if err != nil {
 					return fmt.Errorf("cannot sanitize task comment content: %w", err)
 				}
@@ -289,6 +323,25 @@ func (s *Service) UpdateComment(
 
 			if err := taskComment.Update(ctx, conn, scope); err != nil {
 				return fmt.Errorf("cannot update task comment: %w", err)
+			}
+
+			if req.Content != nil {
+				task := &coredata.Task{}
+				if err := task.LoadByID(ctx, conn, scope, taskComment.TaskID); err != nil {
+					return fmt.Errorf("cannot load task: %w", err)
+				}
+
+				if err := notifyNewMentions(
+					ctx,
+					conn,
+					scope,
+					task,
+					previousComment.Content,
+					taskComment.Content,
+					previousComment.OwnerID,
+				); err != nil {
+					return err
+				}
 			}
 
 			if err := emitTaskCommentUpdated(ctx, conn, scope, &previousComment, taskComment); err != nil {
@@ -312,12 +365,15 @@ func (s *Service) UpdateComment(
 }
 
 func (s *Service) DeleteComment(
-	ctx context.Context, scope coredata.Scoper,
+	ctx context.Context,
+	scope coredata.Scoper,
 	taskCommentID gid.GID,
-) error {
+) (gid.GID, error) {
 	taskComment := coredata.TaskComment{ID: taskCommentID}
 
-	return s.pg.WithTx(
+	var activityID gid.GID
+
+	err := s.pg.WithTx(
 		ctx,
 		func(ctx context.Context, conn pg.Tx) error {
 			if err := taskComment.LoadByIDForUpdate(ctx, conn, scope, taskCommentID); err != nil {
@@ -338,7 +394,19 @@ func (s *Service) DeleteComment(
 				return fmt.Errorf("cannot delete task comment: %w", err)
 			}
 
+			deletedActivityID, err := coredata.DeleteCommentedActivity(ctx, conn, scope, taskComment.ID)
+			if err != nil {
+				return err
+			}
+
+			activityID = deletedActivityID
+
 			return nil
 		},
 	)
+	if err != nil {
+		return gid.Nil, err
+	}
+
+	return activityID, nil
 }

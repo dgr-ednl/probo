@@ -43,6 +43,7 @@ import { resolveLayout } from "./layout";
 import { enqueue, flush } from "./queue";
 import { getTCFRuntime } from "./addons";
 import { projectConsentFromTCF } from "./project-consent";
+import { selectTrackerCategory } from "./tracker-pattern-match";
 import type {
   BannerConfig,
   ConsentAction,
@@ -115,6 +116,8 @@ export class CookieBannerClient {
       integration.bootstrap();
     }
 
+    this.startCookieAndStorageDetectors();
+
     const configUrl = new URL(`${this.bannerId}/config`, this.baseUrl);
     if (this.lang) {
       configUrl.searchParams.set("lang", this.lang);
@@ -130,7 +133,9 @@ export class CookieBannerClient {
       for (const integration of this.integrations) {
         integration.grantAll();
       }
-      this.startDetector();
+      this.startResourceDetector();
+      this.scanExistingCookies();
+      this.reportQueue?.reportPageView();
       if (this.observer) {
         this.observer.disconnect();
       }
@@ -139,11 +144,13 @@ export class CookieBannerClient {
       return;
     }
     this.bannerConfig = config;
+    this.syncReportGrant();
 
     for (const integration of this.integrations) {
       integration.setDefaults(config.categories);
     }
-    this.startDetector(config);
+    this.scanExistingCookies();
+    this.startResourceDetector(config);
 
     if (this.visitorId) {
       const cookie = getConsentCookie();
@@ -157,10 +164,13 @@ export class CookieBannerClient {
           tc: cookie.tc,
         };
         this._gpcApplied = cookie.action === "GPC";
+        this.reportQueue?.setConsentAction(cookie.action);
+        this.syncReportGrant();
         const cookieData = this.projectedConsent(cookie.data, cookie.tc);
         this.activate(cookieData);
         getConsent()._setReady(cookieData, true);
         getTCFRuntime()?.onConfig(config, cookie.tc);
+        this.reportQueue?.reportPageView();
         void flush(this.bannerId);
         return;
       }
@@ -174,6 +184,7 @@ export class CookieBannerClient {
           if (err instanceof NotFoundError) {
             return null;
           }
+          this.reportQueue?.reportPageView();
           throw err;
         },
       );
@@ -181,6 +192,8 @@ export class CookieBannerClient {
       if (apiConsent && apiConsent.version === config.version) {
         this.consent = apiConsent;
         this._gpcApplied = apiConsent.action === "GPC";
+        this.reportQueue?.setConsentAction(apiConsent.action);
+        this.syncReportGrant();
         const restored: ConsentCookie = {
           bid: this.bannerId,
           v: apiConsent.version,
@@ -218,6 +231,7 @@ export class CookieBannerClient {
       getConsent()._setReady(defaults, false);
     }
 
+    this.reportQueue?.reportPageView();
     void flush(this.bannerId);
   }
 
@@ -318,6 +332,22 @@ export class CookieBannerClient {
     return this.visitorId;
   }
 
+  private syncReportGrant(): void {
+    const cfg = this.bannerConfig;
+    if (!cfg) return;
+
+    const consentData = this.consent?.consent_data ?? this.buildDefaultConsentData();
+
+    this.reportQueue?.setCategoryGrant((kind, name) => {
+      const category = selectTrackerCategory(cfg.categories, kind, name);
+      if (!category) {
+        return cfg.layout.default_non_necessary_granted;
+      }
+      if (category.kind === "NECESSARY") return true;
+      return !!consentData[category.slug];
+    });
+  }
+
   private recordConsent(
     action: ConsentAction,
     consentData: Record<string, boolean>,
@@ -336,6 +366,8 @@ export class CookieBannerClient {
       consent_data: consentData,
       created_at: "",
     };
+    this.reportQueue?.setConsentAction(action);
+    this.syncReportGrant();
     if (tc) {
       this.consent.tc = tc;
     }
@@ -419,35 +451,40 @@ export class CookieBannerClient {
     this.observer = observeAndActivate(consentData, categoryLabels, texts);
   }
 
-  private startDetector(config?: BannerConfig): void {
-    this.stopDetectors();
-
-    const knownNames = new Set<string>();
-    knownNames.add(COOKIE_NAME);
-    if (config) {
-      for (const cat of config.categories) {
-        for (const cookie of cat.cookies) {
-          knownNames.add(cookie.name);
-        }
-      }
-    }
+  private startCookieAndStorageDetectors(): void {
+    if (this.reportQueue) return;
 
     const reportUrl = new URL(`${this.bannerId}/report`, this.baseUrl);
     this.reportQueue = new ReportQueue(reportUrl);
+    this.syncReportGrant();
 
     const apiOrigin = this.baseUrl.origin;
     this.detectors = [
-      new CookieDetector(this.reportQueue, apiOrigin, knownNames),
+      new CookieDetector(this.reportQueue, apiOrigin, new Set([COOKIE_NAME])),
       new StorageDetector(this.reportQueue, apiOrigin),
     ];
-
-    if (shouldStartResourceDetector(config)) {
-      this.detectors.push(new ResourceDetector(this.reportQueue, apiOrigin));
-    }
 
     for (const d of this.detectors) {
       d.start();
     }
+  }
+
+  private scanExistingCookies(): void {
+    for (const d of this.detectors) {
+      if (d instanceof CookieDetector) {
+        d.scanExisting();
+      }
+    }
+  }
+
+  private startResourceDetector(config?: BannerConfig): void {
+    if (!this.reportQueue) return;
+    if (!shouldStartResourceDetector(config)) return;
+    if (this.detectors.some((d) => d instanceof ResourceDetector)) return;
+
+    const detector = new ResourceDetector(this.reportQueue, this.baseUrl.origin);
+    this.detectors.push(detector);
+    detector.start();
   }
 
   private stopDetectors(): void {

@@ -31,7 +31,7 @@ import (
 )
 
 const viewQuery = `
-query($id: ID!) {
+query DocumentViewApprovalDecision($id: ID!) {
   node(id: $id) {
     __typename
     ... on DocumentVersionApprovalDecision {
@@ -99,6 +99,7 @@ func NewCmdViewApprovalDecision(f *cmdutil.Factory) *cobra.Command {
 				hc.Token,
 				"/api/console/v1/graphql",
 				cfg.HTTPTimeoutDuration(),
+				cmdutil.TokenRefreshOption(cfg, host, hc),
 			)
 
 			data, err := client.Do(

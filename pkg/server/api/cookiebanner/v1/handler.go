@@ -204,8 +204,6 @@ func (h *Handler) handlePostConsent(w http.ResponseWriter, r *http.Request) {
 	location := h.resolveLocation(r)
 	regulation, regulationSource := cookiebanner.ResolveRegulation(location)
 
-	cm := coredata.CookieConsentMode(cookiebanner.ConsentModeForRegulation(regulation))
-
 	req := cookiebanner.RecordConsentRequest{
 		Version:          body.Version,
 		VisitorID:        body.VisitorID,
@@ -216,7 +214,6 @@ func (h *Handler) handlePostConsent(w http.ResponseWriter, r *http.Request) {
 		SdkVersion:       sdkVersion,
 		Regulation:       &regulation,
 		RegulationSource: regulationSource,
-		ConsentMode:      &cm,
 		TC:               body.TC,
 		Origin:           r.Header.Get("Origin"),
 	}
@@ -261,12 +258,15 @@ func (h *Handler) handlePostConsent(w http.ResponseWriter, r *http.Request) {
 }
 
 type detectedCookieEntry struct {
-	Name          string  `json:"name"`
-	MaxAgeSeconds *int    `json:"max_age_seconds"`
-	Source        string  `json:"source"`
-	InitiatorURL  *string `json:"initiator_url,omitempty"`
-	CookieDomain  *string `json:"cookie_domain,omitempty"`
-	HostOnly      *bool   `json:"host_only,omitempty"`
+	Name            string  `json:"name"`
+	MaxAgeSeconds   *int    `json:"max_age_seconds"`
+	Source          string  `json:"source"`
+	InitiatorURL    *string `json:"initiator_url,omitempty"`
+	CookieDomain    *string `json:"cookie_domain,omitempty"`
+	HostOnly        *bool   `json:"host_only,omitempty"`
+	DiscoveryHit    bool    `json:"discovery_hit,omitempty"`
+	SampleHit       bool    `json:"sample_hit,omitempty"`
+	CategoryGranted *bool   `json:"category_granted,omitempty"`
 }
 
 type reportDetectedCookiesBody struct {
@@ -473,11 +473,14 @@ func (h *Handler) handleReportDetectedCookies(w http.ResponseWriter, r *http.Req
 }
 
 type detectedStorageEntry struct {
-	Key          string  `json:"key"`
-	StorageType  string  `json:"storage_type"`
-	ValueSize    *int    `json:"value_size"`
-	Source       string  `json:"source"`
-	InitiatorURL *string `json:"initiator_url,omitempty"`
+	Key             string  `json:"key"`
+	StorageType     string  `json:"storage_type"`
+	ValueSize       *int    `json:"value_size"`
+	Source          string  `json:"source"`
+	InitiatorURL    *string `json:"initiator_url,omitempty"`
+	DiscoveryHit    bool    `json:"discovery_hit,omitempty"`
+	SampleHit       bool    `json:"sample_hit,omitempty"`
+	CategoryGranted *bool   `json:"category_granted,omitempty"`
 }
 
 type detectedResourceEntry struct {
@@ -486,12 +489,29 @@ type detectedResourceEntry struct {
 }
 
 type reportDetectedTrackersBody struct {
-	Cookies   []detectedCookieEntry   `json:"cookies"`
-	Storage   []detectedStorageEntry  `json:"storage"`
-	Resources []detectedResourceEntry `json:"resources"`
+	Cookies       []detectedCookieEntry   `json:"cookies"`
+	Storage       []detectedStorageEntry  `json:"storage"`
+	Resources     []detectedResourceEntry `json:"resources"`
+	PageView      bool                    `json:"page_view,omitempty"`
+	ConsentAction *string                 `json:"consent_action,omitempty"`
 }
 
 const maxDetectedTrackersPerRequest = 100
+
+// reportConsentAction accepts any string so an unknown consent_action
+// does not fail JSON decode of the whole report. Invalid values are dropped.
+func reportConsentAction(raw *string) *coredata.CookieConsentAction {
+	if raw == nil {
+		return nil
+	}
+
+	action := coredata.CookieConsentAction(*raw)
+	if !action.IsValid() {
+		return nil
+	}
+
+	return &action
+}
 
 func (h *Handler) handleReportDetectedTrackers(w http.ResponseWriter, r *http.Request) {
 	bannerID, err := gid.ParseGID(chi.URLParam(r, "bannerID"))
@@ -510,7 +530,7 @@ func (h *Handler) handleReportDetectedTrackers(w http.ResponseWriter, r *http.Re
 	}
 
 	total := len(body.Cookies) + len(body.Storage) + len(body.Resources)
-	if total == 0 {
+	if total == 0 && !body.PageView {
 		jsonx.RenderBadRequest(w, fmt.Errorf("no items provided"))
 		return
 	}
@@ -520,7 +540,15 @@ func (h *Handler) handleReportDetectedTrackers(w http.ResponseWriter, r *http.Re
 		return
 	}
 
-	var req cookiebanner.ReportDetectedTrackersRequest
+	location := h.resolveLocation(r)
+	regulation, _ := cookiebanner.ResolveRegulation(location)
+
+	req := cookiebanner.ReportDetectedTrackersRequest{
+		PageView:      body.PageView,
+		ConsentAction: reportConsentAction(body.ConsentAction),
+		Family:        cookiebanner.BrowserFamily(r.UserAgent()),
+		Presentation:  cookiebanner.PresentationForRegulation(regulation),
+	}
 
 	for _, c := range body.Cookies {
 		name := strings.TrimSpace(c.Name)
@@ -559,12 +587,14 @@ func (h *Handler) handleReportDetectedTrackers(w http.ResponseWriter, r *http.Re
 		req.Cookies = append(
 			req.Cookies,
 			cookiebanner.DetectedCookie{
-				Name:          name,
-				MaxAgeSeconds: sanitizeInt4(c.MaxAgeSeconds),
-				Source:        source,
-				InitiatorURL:  sanitizeInitiatorURL(c.InitiatorURL),
-				CookieDomain:  cookieDomain,
-				HostOnly:      hostOnly,
+				Name:            name,
+				MaxAgeSeconds:   sanitizeInt4(c.MaxAgeSeconds),
+				Source:          source,
+				InitiatorURL:    sanitizeInitiatorURL(c.InitiatorURL),
+				CookieDomain:    cookieDomain,
+				HostOnly:        hostOnly,
+				Hit:             c.DiscoveryHit || c.SampleHit,
+				CategoryGranted: c.CategoryGranted,
 			},
 		)
 	}
@@ -617,11 +647,13 @@ func (h *Handler) handleReportDetectedTrackers(w http.ResponseWriter, r *http.Re
 		req.Storage = append(
 			req.Storage,
 			cookiebanner.DetectedStorageItem{
-				Key:          key,
-				StorageType:  storageType,
-				ValueSize:    sanitizeInt4(s.ValueSize),
-				Source:       &source,
-				InitiatorURL: sanitizeInitiatorURL(s.InitiatorURL),
+				Key:             key,
+				StorageType:     storageType,
+				ValueSize:       sanitizeInt4(s.ValueSize),
+				Source:          &source,
+				InitiatorURL:    sanitizeInitiatorURL(s.InitiatorURL),
+				Hit:             s.DiscoveryHit || s.SampleHit,
+				CategoryGranted: s.CategoryGranted,
 			},
 		)
 	}
@@ -669,7 +701,7 @@ func (h *Handler) handleReportDetectedTrackers(w http.ResponseWriter, r *http.Re
 		)
 	}
 
-	if len(req.Cookies)+len(req.Storage)+len(req.Resources) == 0 {
+	if len(req.Cookies)+len(req.Storage)+len(req.Resources) == 0 && !req.PageView {
 		jsonx.RenderBadRequest(w, fmt.Errorf("no valid items provided"))
 		return
 	}

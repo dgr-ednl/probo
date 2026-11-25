@@ -27,11 +27,10 @@ import (
 	"github.com/spf13/cobra"
 	"go.probo.inc/probo/pkg/cli/api"
 	"go.probo.inc/probo/pkg/cmd/cmdutil"
-	"go.probo.inc/probo/pkg/prosemirror"
 )
 
 const updateMutation = `
-mutation($input: UpdateTaskInput!) {
+mutation TaskUpdate($input: UpdateTaskInput!) {
   updateTask(input: $input) {
     task {
       id
@@ -63,7 +62,7 @@ func NewCmdUpdate(f *cmdutil.Factory) *cobra.Command {
 		flagTimeEstimate       string
 		flagDeadline           string
 		flagAssignedTo         string
-		flagInternalControl    string
+		flagInternalControls   []string
 		flagRecurrenceInterval string
 	)
 
@@ -102,7 +101,12 @@ func NewCmdUpdate(f *cmdutil.Factory) *cobra.Command {
 				if flagContent == "" {
 					input["content"] = nil
 				} else {
-					input["content"] = prosemirror.FromPlainText(flagContent)
+					content, err := cmdutil.CLIContent(flagContent)
+					if err != nil {
+						return fmt.Errorf("cannot read content: %w", err)
+					}
+
+					input["content"] = content
 				}
 			}
 
@@ -135,11 +139,14 @@ func NewCmdUpdate(f *cmdutil.Factory) *cobra.Command {
 			}
 
 			if cmd.Flags().Changed("internal-control") {
-				if flagInternalControl == "" {
-					input["internalControlId"] = nil
-				} else {
-					input["internalControlId"] = flagInternalControl
+				internalControlIDs := make([]string, 0, len(flagInternalControls))
+				for _, internalControlID := range flagInternalControls {
+					if internalControlID != "" {
+						internalControlIDs = append(internalControlIDs, internalControlID)
+					}
 				}
+
+				input["internalControlIds"] = internalControlIDs
 			}
 
 			if cmd.Flags().Changed("recurrence-interval") {
@@ -181,13 +188,13 @@ func NewCmdUpdate(f *cmdutil.Factory) *cobra.Command {
 	}
 
 	cmd.Flags().StringVar(&flagName, "name", "", "Task name")
-	cmd.Flags().StringVar(&flagContent, "content", "", "Task content")
+	cmd.Flags().StringVar(&flagContent, "content", "", "Task content as markdown or ProseMirror JSON. Images and links to /api/files/v1/{id} are kept")
 	cmd.Flags().StringVar(&flagState, "state", "", cmdutil.TaskStateFlagUsage())
 	cmd.Flags().StringVar(&flagPriority, "priority", "", "Task priority: URGENT, HIGH, MEDIUM, LOW")
 	cmd.Flags().StringVar(&flagTimeEstimate, "time-estimate", "", "Time estimate")
 	cmd.Flags().StringVar(&flagDeadline, "deadline", "", "Deadline")
 	cmd.Flags().StringVar(&flagAssignedTo, "assigned-to", "", "Assigned profile ID")
-	cmd.Flags().StringVar(&flagInternalControl, "internal-control", "", "Internal control ID")
+	cmd.Flags().StringArrayVar(&flagInternalControls, "internal-control", nil, "Internal control ID (repeatable, empty value clears all)")
 	cmd.Flags().StringVar(&flagRecurrenceInterval, "recurrence-interval", "", "Recurrence interval as an ISO-8601 duration, e.g. P7D, P1M or P1Y (empty clears recurrence). The next task is created when the deadline passes")
 
 	return cmd

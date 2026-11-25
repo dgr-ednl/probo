@@ -12,9 +12,18 @@ import { BlockMenuTrigger } from "./BlockMenuTrigger";
 
 type BlockMenuProps = {
   editor: Editor;
+  compact?: boolean;
+  // When false, the plus handle is not mounted. The slash menu still opens.
+  handles?: boolean;
+  onPickFiles?: (kind: "image" | "file") => void;
 };
 
-export function BlockMenu({ editor }: BlockMenuProps) {
+export function BlockMenu({
+  editor,
+  compact = false,
+  handles = true,
+  onPickFiles,
+}: BlockMenuProps) {
   const slashState = useEditorState({
     editor,
     selector: ({ editor: e }) => {
@@ -27,22 +36,46 @@ export function BlockMenu({ editor }: BlockMenuProps) {
     },
   });
 
-  const { hoveredBlock } = useHoveredBlock(editor, slashState.active);
-
   return (
     <>
-      {hoveredBlock != null && (
-        <BlockMenuTrigger
+      {handles && (
+        <BlockMenuHandle
           editor={editor}
-          hoveredBlock={hoveredBlock}
+          compact={compact}
+          slashActive={slashState.active}
         />
       )}
       {slashState.active && (
         <BlockMenuContent
           editor={editor}
           slashState={slashState}
+          onPickFiles={onPickFiles}
         />
       )}
     </>
+  );
+}
+
+function BlockMenuHandle({
+  editor,
+  compact,
+  slashActive,
+}: {
+  editor: Editor;
+  compact: boolean;
+  slashActive: boolean;
+}) {
+  const { hoveredBlock } = useHoveredBlock(editor, slashActive);
+
+  if (hoveredBlock == null) {
+    return null;
+  }
+
+  return (
+    <BlockMenuTrigger
+      editor={editor}
+      hoveredBlock={hoveredBlock}
+      compact={compact}
+    />
   );
 }

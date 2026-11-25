@@ -30,7 +30,7 @@ import (
 )
 
 const createMutation = `
-mutation($input: CreateFrameworkInput!) {
+mutation FrameworkCreate($input: CreateFrameworkInput!) {
   createFramework(input: $input) {
     frameworkEdge {
       node {
@@ -87,12 +87,9 @@ func NewCmdCreate(f *cmdutil.Factory) *cobra.Command {
 				cmdutil.TokenRefreshOption(cfg, host, hc),
 			)
 
-			if flagOrg == "" {
-				flagOrg = hc.Organization
-			}
-
-			if flagOrg == "" {
-				return fmt.Errorf("organization is required; pass --org or set a default with 'prb auth login'")
+			flagOrg, err = cmdutil.ResolveOrganization(flagOrg, hc.Organization)
+			if err != nil {
+				return err
 			}
 
 			input := map[string]any{
@@ -129,7 +126,7 @@ func NewCmdCreate(f *cmdutil.Factory) *cobra.Command {
 		},
 	}
 
-	cmd.Flags().StringVar(&flagOrg, "org", "", "Organization ID")
+	cmdutil.AddOrganizationFlag(cmd, &flagOrg, "Organization ID")
 	cmd.Flags().StringVar(&flagName, "name", "", "Framework name (required)")
 	cmd.Flags().StringVar(&flagDescription, "description", "", "Framework description")
 

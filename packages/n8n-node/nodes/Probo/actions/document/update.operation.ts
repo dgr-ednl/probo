@@ -19,23 +19,21 @@
 // SOFTWARE.
 
 import type { INodeProperties, IExecuteFunctions, INodeExecutionData } from 'n8n-workflow';
+import { organizationLocator, documentLocator } from '../../locators';
 import { proboApiRequest } from '../../GenericFunctions';
 
 export const description: INodeProperties[] = [
-	{
-		displayName: 'Document ID',
-		name: 'documentId',
-		type: 'string',
-		displayOptions: {
-			show: {
-				resource: ['document'],
-				operation: ['update'],
-			},
-		},
-		default: '',
+	organizationLocator({
+		resource: ['document'],
+		operation: ['update'],
+		required: false,
+		description: 'Organization to search documents in. Leave this empty when entering a document ID.',
+	}),
+	documentLocator({
+		resource: ['document'],
+		operation: ['update'],
 		description: 'The ID of the document to update',
-		required: true,
-	},
+	}),
 	{
 		displayName: 'Update Fields',
 		name: 'updateFields',
@@ -70,7 +68,7 @@ export const description: INodeProperties[] = [
 					rows: 6,
 				},
 				default: '',
-				description: 'The body of the document as a ProseMirror document JSON string. Updating it edits the current draft version, creating one from the latest published version if none exists.',
+				description: 'The body of the document as a ProseMirror document JSON string. An image node sets fileId from an attachment upload. A file node sets fileId, fileName, mimeType, and size. Updating it edits the current draft version, creating one from the latest published version if none exists.',
 			},
 			{
 				displayName: 'Default Approver IDs',
@@ -112,7 +110,7 @@ export async function execute(
 	this: IExecuteFunctions,
 	itemIndex: number,
 ): Promise<INodeExecutionData> {
-	const documentId = this.getNodeParameter('documentId', itemIndex) as string;
+	const documentId = this.getNodeParameter('documentId', itemIndex, '', { extractValue: true }) as string;
 	const updateFields = this.getNodeParameter('updateFields', itemIndex, {}) as {
 		title?: string;
 		content?: string;
@@ -139,7 +137,9 @@ export async function execute(
 					major
 					minor
 					status
-					content
+					content {
+						prosemirror
+					}
 					changelog
 					classification
 					documentType

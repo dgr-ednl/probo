@@ -156,18 +156,33 @@ func (es *InternalControlEvents) LoadLatestByInternalControlIDsAsOf(
 	}
 
 	q := `
-SELECT
-    organization_id,
-    internal_control_id,
-    event_type,
-    name,
-    category,
-    state,
-    implementation_status,
-    internal_control_created_at,
-    created_at
-FROM (
+WITH latest AS (
     SELECT DISTINCT ON (internal_control_id)
+        organization_id,
+        internal_control_id,
+        event_type,
+        name,
+        search_vector,
+        category,
+        state,
+        implementation_status,
+        internal_control_created_at,
+        created_at,
+        CAST(NULL AS text) AS owner_profile_id,
+        CAST(NULL AS timestamptz) AS next_evidence_due,
+        CAST(NULL AS timestamptz) AS next_test_due
+    FROM
+        internal_control_events
+    WHERE
+        %s
+        AND internal_control_id = ANY(@internal_control_ids)
+        AND created_at < @as_of
+    ORDER BY
+        internal_control_id,
+        created_at DESC
+),
+filtered AS (
+    SELECT
         organization_id,
         internal_control_id,
         event_type,
@@ -178,18 +193,23 @@ FROM (
         internal_control_created_at,
         created_at
     FROM
-        internal_control_events
+        latest
     WHERE
-        %s
-        AND internal_control_id = ANY(@internal_control_ids)
-        AND created_at < @as_of
-    ORDER BY
-        internal_control_id,
-        created_at DESC
-) latest
-WHERE
-    event_type <> @deleted
-    AND %s
+        event_type <> @deleted
+        AND %s
+)
+SELECT
+    organization_id,
+    internal_control_id,
+    event_type,
+    name,
+    category,
+    state,
+    implementation_status,
+    internal_control_created_at,
+    created_at
+FROM
+    filtered
 `
 
 	q = fmt.Sprintf(q, scope.SQLFragment(), filter.EventSQLFragment())

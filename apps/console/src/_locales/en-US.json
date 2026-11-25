@@ -1,4 +1,15 @@
 {
+  "notifications": {
+    "label": "Notifications",
+    "unread": "{{count}} unread",
+    "empty": "No notifications",
+    "documentSignatureRequested": "{{title}} is ready for your signature",
+    "documentApprovalRequested": "{{title}} is waiting for your approval",
+    "taskAssigned": "You were assigned {{title}}",
+    "taskMentioned": "You were mentioned in {{title}}",
+    "settings": "Notification settings",
+    "markAllRead": "Mark all as read"
+  },
   "size": {
     "B": "B",
     "KB": "KB",
@@ -105,7 +116,8 @@
       "published": "Published",
       "pendingApproval": "Pending approval",
       "draft": "Draft",
-      "rejected": "Rejected"
+      "rejected": "Rejected",
+      "voided": "Voided"
     },
     "tabs": {
       "description": "Description",
@@ -198,23 +210,19 @@
     "messages": {
       "successTitle": "Success",
       "archived": "Document archived successfully.",
-      "unarchived": "Document unarchived successfully.",
-      "draftDeleted": "Draft deleted successfully."
+      "unarchived": "Document unarchived successfully."
     },
     "errors": {
       "title": "Error",
       "archive": "Failed to archive document",
       "unarchive": "Failed to unarchive document",
-      "deleteDraft": "Failed to delete draft",
       "generatePdf": "Failed to generate PDF"
     },
     "confirmations": {
-      "archive": "This will archive the document \"{{title}}\". It will no longer be editable.",
-      "deleteDraft": "This will delete the current draft and revert to the last published version."
+      "archive": "This will archive the document \"{{title}}\". It will no longer be editable."
     },
     "actions": {
       "downloadPdf": "Download PDF",
-      "deleteDraft": "Delete draft",
       "archive": "Archive",
       "archiveDocument": "Archive document",
       "unarchiveDocument": "Unarchive document",
@@ -293,7 +301,7 @@
   },
   "documentVersionsDropdown": { "title": "Version history" },
   "documentVersionsDropdownItem": {
-    "status": { "draft": "Draft", "pendingApproval": "Pending approval" }
+    "status": { "pendingApproval": "Pending approval", "rejected": "Rejected", "voided": "Voided" }
   },
   "publishDialog": {
     "title": "Publish document",
@@ -320,6 +328,7 @@
     "actions": { "request": "Request signatures", "showMore": "Show {{count}} more" }
   },
   "documentApprovalsPage": {
+    "empty": "No approval request for this document.",
     "previousRequests": "Previous approval requests",
     "status": { "approved": "Approved", "rejected": "Rejected", "voided": "Voided", "pending": "Pending" }
   },
@@ -335,8 +344,9 @@
     "actions": { "review": "Review" }
   },
   "documentDescriptionPage": {
+    "loading": "Loading document...",
     "messages": { "successTitle": "Success", "saved": "Content saved" },
-    "errors": { "title": "Error", "save": "Content not saved", "loadPdf": "Failed to load PDF preview" },
+    "errors": { "title": "Error", "save": "Content not saved", "open": "Document could not be opened", "loadPdf": "Failed to load PDF preview" },
     "googleDrive": {
       "syncedWithDrive": "Synced with Google Drive",
       "readOnly": "Read only",
@@ -346,9 +356,100 @@
       "syncSuccess": "Document synced with Google Drive",
       "syncError": "Failed to sync document with Google Drive",
       "retry": "Retry"
+    },
+    "history": {
+      "open": "History",
+      "title": "Version history",
+      "close": "Close",
+      "restore": "Restore this version",
+      "empty": "No edits yet",
+      "loading": "Loading history...",
+      "loadMore": "Load more",
+      "unknownAuthor": "Unknown",
+      "restoreFailed": "Could not restore this version",
+      "today": "Today",
+      "yesterday": "Yesterday"
+    },
+    "presence": {
+      "label": "People editing this document",
+      "anonymous": "Collaborator",
+      "inactive": "{{name}} (inactive)",
+      "overflow": "{{count}} more people"
+    },
+    "review": {
+      "viewing": "Viewing",
+      "editing": "Editing",
+      "suggesting": "Suggesting",
+      "comment": "Comment",
+      "reply": "Reply",
+      "resolve": "Resolve",
+      "reopen": "Reopen",
+      "accept": "Accept",
+      "reject": "Reject",
+      "edit": "Edit",
+      "delete": "Delete",
+      "save": "Save",
+      "showResolved": "Show resolved",
+      "cancel": "Cancel",
+      "history": "Comments",
+      "resolvedEmpty": "No resolved comments",
+      "detached": "Detached from the text",
+      "commentPlaceholder": "Add a comment",
+      "replyPlaceholder": "Reply",
+      "suggestionBy": "Suggestion by {{name}}",
+      "commentFailed": "Could not add the comment",
+      "suggestionFailed": "Could not start the suggestion",
+      "suggestionUntracked": "This change cannot be suggested. Switch to editing to make it.",
+      "selectComment": "Select comment by {{name}}",
+      "selectSuggestion": "Select suggestion by {{name}}",
+      "addText": "Add: \"{{text}}\"",
+      "deleteText": "Delete: \"{{text}}\"",
+      "addRow": "Add row",
+      "addRowWithText": "Add row: with text \"{{text}}\"",
+      "addColumn": "Add column",
+      "addColumnWithText": "Add column: with text \"{{text}}\"",
+      "addTable": "Add table",
+      "addTableWithText": "Add table: with text \"{{text}}\"",
+      "deleteRow": "Delete row",
+      "deleteRowWithText": "Delete row: with text \"{{text}}\"",
+      "deleteColumn": "Delete column",
+      "deleteColumnWithText": "Delete column: with text \"{{text}}\"",
+      "deleteTable": "Delete table",
+      "deleteTableWithText": "Delete table: with text \"{{text}}\"",
+      "format": "Format: {{styles}}",
+      "formatRemove": "Format: remove {{styles}}",
+      "styleBold": "bold",
+      "styleItalic": "italic",
+      "styleUnderline": "underline",
+      "styleStrike": "strikethrough",
+      "styleCode": "code",
+      "styleLink": "link",
+      "formatHeading": "Format: Heading {{level}}",
+      "formatParagraph": "Format: normal text",
+      "formatQuote": "Format: quote",
+      "formatCode": "Format: code",
+      "listAdd": "Format list: add to list",
+      "listRemove": "Format list: remove from list",
+      "listNest": "Format list: nest",
+      "listUnnest": "Format list: unnest",
+      "checkTask": "Check task",
+      "uncheckTask": "Uncheck task",
+      "addDivider": "Add divider",
+      "deleteDivider": "Delete divider",
+      "addImage": "Add image",
+      "deleteImage": "Delete image",
+      "addFile": "Add file",
+      "addFileNamed": "Add file: \"{{name}}\"",
+      "deleteFile": "Delete file",
+      "deleteFileNamed": "Delete file: \"{{name}}\"",
+      "addMention": "Add mention",
+      "addMentionNamed": "Add mention: \"{{name}}\"",
+      "deleteMention": "Delete mention",
+      "deleteMentionNamed": "Delete mention: \"{{name}}\""
     }
   },
   "documentSignaturesPage": {
+    "empty": "This document has not been published.",
     "filter": { "label": "Filter by state:" },
     "states": { "requested": "Requested", "signed": "Signed" }
   },
@@ -637,6 +738,10 @@
     "empty": "No people available",
     "remove": "Remove {{name}}"
   },
+  "peopleMenu": {
+    "searchPlaceholder": "Search by name or email",
+    "empty": "No users"
+  },
   "userSelect": {
     "loadMore": "Load more"
   },
@@ -696,7 +801,7 @@
   },
   "linkedInternalControlsCard": {
     "title": "Internal controls",
-    "columns": { "name": "Name", "state": "State" },
+    "columns": { "name": "Name", "state": "Status" },
     "empty": "No internal controls linked",
     "actions": {
       "link": "Link internal control",
@@ -764,22 +869,9 @@
     "actions": { "showMore": "Show more" }
   },
   "tasksCard": {
-    "states": { "all": "All", "backlog": "Backlog", "todo": "To do", "inProgress": "In progress", "done": "Done", "canceled": "Canceled", "duplicate": "Duplicate" },
-    "empty": "No tasks",
-    "noResults": "No tasks match your filters",
-    "searchPlaceholder": "Search tasks",
-    "filters": { "status": "Status", "allStatuses": "All statuses", "user": "User", "allUsers": "All users" },
-    "error": { "title": "Error", "reorder": "Failed to reorder task." },
-    "dragInstructions": {
-      "all": "Drag and drop to reorder tasks or move them between states",
-      "state": "Drag and drop to reorder tasks"
-    },
-    "deleteConfirmation": "Are you sure you want to delete this task?",
-    "actions": { "moveToTodo": "Move to To do", "moveToInProgress": "Move to In progress", "moveToDone": "Move to Done", "edit": "Edit", "delete": "Delete" },
-    "metadata": { "timeEstimate": "Time estimate", "deadline": "Deadline", "overdue": "Overdue" },
-    "recurringBadge": {
-      "tooltip": "Repeats every {{interval}}"
-    }
+    "states": { "backlog": "Backlog", "todo": "To do", "inProgress": "In progress", "done": "Done", "canceled": "Canceled", "duplicate": "Duplicate" },
+    "filters": { "user": "User", "allUsers": "All users", "notAssigned": "Not assigned", "internalControl": "Internal control", "allInternalControls": "All internal controls", "searchInternalControls": "Search internal controls", "noInternalControls": "No internal controls" },
+    "error": { "title": "Error", "reorder": "Failed to reorder task." }
   },
   "deleteTrustCenterReferenceDialog": {
     "title": "Delete Reference",
@@ -820,7 +912,7 @@
     "errors": {
       "delete": "Failed to delete audit",
       "createOrganizationRequired": "Failed to create audit: organization is required",
-      "createFrameworkRequired": "Failed to create audit: framework is required",
+      "createFrameworkRequired": "Failed to create audit: at least one framework is required",
       "updateIdRequired": "Failed to update audit: audit ID is required",
       "uploadReport": "Failed to upload audit report",
       "uploadReportIdRequired": "Failed to upload report: audit ID is required",
@@ -965,7 +1057,7 @@
       "template": "Template",
       "statementOfApplicability": "Statement of Applicability"
     },
-    "documentWriteMode": { "authored": "Authored", "generated": "Generated" },
+    "documentWriteMode": { "authored": "Authored", "generated": "Generated", "googleDrive": "Google Drive" },
     "documentClassification": {
       "public": "Public",
       "internal": "Internal",
@@ -1060,7 +1152,7 @@
         "4": { "1": "Unlikely", "2": "Possible", "3": "Likely", "4": "Almost certain" }
       }
     },
-    "riskSeverity": { "critical": "Critical", "high": "High", "low": "Low" },
+    "riskSeverity": { "critical": "Critical", "high": "High", "medium": "Medium", "low": "Low" },
     "trackerType": {
       "cookie": "Cookie",
       "localStorage": "localStorage",
@@ -1087,6 +1179,23 @@
         "generic": "Something went wrong"
       }
     },
+    "richEditor": {
+      "file": "File",
+      "imageUnavailable": "Image unavailable",
+      "resizeImage": "Resize image",
+      "enlargeImage": "Enlarge image",
+      "enlargeImageNamed": "Enlarge {{name}}",
+      "closeImage": "Close image",
+      "uploading": "Uploading {{fileName}}…",
+      "uploadFailed": "Upload failed",
+      "couldNotUpload": "Could not upload {{fileName}}",
+      "tooLarge": "{{fileName}} is too large",
+      "unsupported": "{{fileName}} is not a supported file",
+      "attachFiles": "Attach files",
+      "mentionMembers": "Mention a member",
+      "mentionLoading": "Searching…",
+      "mentionNoResults": "No members found"
+    },
     "documentClassification": {
       "public": "Public",
       "internal": "Internal",
@@ -1108,7 +1217,9 @@
     "documentVersionBadge": {
       "draft": "Draft",
       "pendingApproval": "Pending approval",
-      "published": "Published"
+      "published": "Published",
+      "rejected": "Rejected",
+      "voided": "Voided"
     },
     "measureState": {
       "implemented": "Implemented",
@@ -1124,7 +1235,8 @@
       "not_applicable": "Not Applicable",
       "not_started": "Not Started",
       "unknown": "Unknown",
-      "not_implemented": "Not Implemented"
+      "not_implemented": "Not Implemented",
+      "operating": "Operating"
     },
     "confirmDialog": { "defaultTitle": "Are you sure?" },
     "durationPicker": {
@@ -1263,16 +1375,6 @@
       "v1:webhook": "Manage webhooks"
     }
   },
-  "createPasswordPage": {
-    "pageTitle": "Create Password",
-    "title": "Create a password",
-    "description": "Set a password for your account, with at least 8 characters",
-    "alreadyHaveAccount": "Already have an account?",
-    "messages": { "created": "Account created successfully" },
-    "errors": { "creationFailed": "Password creation failed", "missingToken": "Please use the password setup link from your email" },
-    "fields": { "password": "Password" },
-    "actions": { "save": "Save", "logIn": "Log in here" }
-  },
   "deviceActivationPage": {
     "pageTitle": "Device Activation",
     "title": "Device Activation",
@@ -1382,14 +1484,23 @@
     "errors": { "requestFailed": "Request failed", "cannotSignOut": "Cannot sign out" },
     "actions": { "signOut": "Sign out" }
   },
-  "invitingOrganizationCard": { "checkEmail": "Check your email" },
+  "redirectToEmployeePortal": {
+    "missing": {
+      "title": "Employee portal unavailable",
+      "description": "This organization does not have an employee portal yet. Ask an administrator to create one."
+    }
+  },
+  "invitingOrganizationCard": {
+    "actions": { "join": "Join" },
+    "errors": { "joinFailed": "Could not join this organization" }
+  },
   "membershipCard": {
     "status": { "authenticated": "Authenticated", "sessionExpired": "Session expired", "authenticationRequired": "Authentication required" },
     "actions": { "open": "Open", "continue": "Continue" }
   },
   "viewerDropdown": {
     "errors": { "requestFailed": "Request failed", "cannotSignOut": "Cannot sign out" },
-    "actions": { "oauthTokens": "OAuth tokens", "help": "Help", "logout": "Logout" }
+    "actions": { "notifications": "Notifications", "oauthTokens": "OAuth tokens", "help": "Help", "logout": "Logout" }
   },
   "editAvatar": {
     "title": "Profile photo",
@@ -1406,7 +1517,7 @@
     "messages": { "created": "OAuth token created successfully." },
     "errors": { "create": "Failed to create OAuth token" },
     "fields": { "name": "Name", "expiration": "Expiration", "scopes": "Scopes" },
-    "expirations": { "month_one": "{{count}} month", "month_other": "{{count}} months", "year_one": "{{count}} year", "year_other": "{{count}} years" },
+    "expirations": { "day_one": "{{count}} day", "day_other": "{{count}} days" },
     "actions": { "create": "Create token", "selectAll": "Select all", "deselectAll": "Deselect all", "cancel": "Cancel" }
   },
   "oauthTokensPage": {
@@ -1468,12 +1579,14 @@
       "riskManagement": "Risk Management",
       "registries": "Registries",
       "compliancePortal": "Compliance Portal",
+      "employeePortal": "Employee Portal",
       "accessReview": "Access Review",
       "settings": "Settings"
     },
     "context": "Context",
     "webhooks": "Webhooks",
     "slackBot": "SlackBot",
+    "taskSynchronization": "Task synchronization",
     "integrations": "INTEGRATIONS",
     "tasks": "Tasks",
     "internalControls": "Internal controls",
@@ -1514,7 +1627,10 @@
     "statementsOfApplicability": "SoA",
     "rightsRequests": "Rights Requests",
     "campaigns": "Campaigns",
-    "connections": "Connections",
+    "connections": "Connectors",
+    "sources": "Sources",
+    "employeePortalSettings": "Settings",
+    "employeePortalDocuments": "Documents",
     "compliancePortals": "Compliance Portals",
     "compliancePortalsSettings": "Settings",
     "compliancePortalsHosting": "Hosting",
@@ -1525,13 +1641,15 @@
     "compliancePortalsDocuments": "Documents",
     "compliancePortalsSubprocessors": "Subprocessors",
     "compliancePortalsUpdates": "Updates",
-    "compliancePortalsRightRequests": "Right Requests",
+    "compliancePortalsRightRequests": "Privacy Requests",
     "cookieBanners": "Cookie Banners",
+    "cookieBannersOverview": "Overview",
+    "cookieBannersSettings": "Settings",
     "cookieBannersInstall": "Install",
-    "cookieBannersConfigure": "Configure",
     "cookieBannersTranslations": "Translations",
     "cookieBannersTrackers": "Trackers",
     "cookieBannersResources": "Resources",
+    "cookieBannersScans": "Scans",
     "cookieBannersTrail": "Trail",
     "cookieBannersTCF": "TCF",
     "workspaceSettings": "Workspace",
@@ -1686,6 +1804,7 @@
     "connectionTitle": "Slack",
     "emptyDescription": "Install the Probo Slack app to receive notifications",
     "installed": "The Probo Slack app is installed",
+    "installedIn": "Installed in {{workspace}}",
     "uninstallConfirmation": "Uninstall the Probo Slack app? Probo will stop receiving Slack events and sending notifications to this workspace.",
     "messages": { "uninstalled": "The Probo Slack app was uninstalled" },
     "errors": { "uninstall": "Failed to uninstall the Probo Slack app" },
@@ -1846,11 +1965,10 @@
     "actions": { "back": "Back", "create": "Create" }
   },
   "accessReviewSourceRow": {
-    "sources": { "csv": "CSV" },
     "errors": { "delete": "Failed to delete access source", "configure": "Failed to configure source" },
-    "messages": { "error": "Error", "success": "Success", "organizationUpdated": "Organization updated." },
+    "messages": { "error": "Error", "success": "Success", "deleted": "Access source deleted successfully.", "organizationUpdated": "Organization updated." },
     "deleteConfirmation": "This will permanently delete \"{{name}}\". This action cannot be undone.",
-    "actions": { "reconnect": "Reconnect", "delete": "Delete" },
+    "actions": { "reconnect": "Reconnect", "delete": "Delete", "cancel": "Cancel" },
     "loading": "Loading...",
     "selectOrganization": "Select organization",
     "organizationSlugPlaceholder": "org-slug",
@@ -1901,7 +2019,7 @@
     }
   },
   "campaignDetailPage": {
-    "errors": { "start": "Failed to start campaign", "delete": "Failed to delete campaign", "complete": "Failed to complete campaign", "recordDecisions_one": "Failed to record decisions for {{count}} entry.", "recordDecisions_other": "Failed to record decisions for {{count}} entries.", "updateFlags_one": "Failed to update flags for {{count}} entry.", "updateFlags_other": "Failed to update flags for {{count}} entries." },
+    "errors": { "start": "Failed to start campaign", "delete": "Failed to delete campaign", "complete": "Failed to complete campaign", "retryFetch": "Failed to retry the fetch", "recordDecisions_one": "Failed to record decisions for {{count}} entry.", "recordDecisions_other": "Failed to record decisions for {{count}} entries.", "updateFlags_one": "Failed to update flags for {{count}} entry.", "updateFlags_other": "Failed to update flags for {{count}} entries.", "pendingCountRefresh": "Could not refresh the pending entries count. Reload the page." },
     "messages": { "error": "Error", "success": "Success", "started": "Campaign started. Sources are being fetched.", "deleted": "Campaign deleted successfully.", "completed": "Campaign completed successfully.", "decisionsRecorded": "Decisions recorded successfully.", "flagsUpdated": "Flags updated for selected entries." },
     "deleteConfirmation": "This will permanently delete \"{{name}}\". This action cannot be undone.",
     "completeConfirmation": "Are you sure you want to complete this campaign? This action cannot be undone. All decisions will be finalized.",
@@ -1912,14 +2030,14 @@
     "authMethod": { "sso": "SSO", "password": "Password", "api_key": "API key", "oauth2": "OAuth2", "ssh": "SSH", "service_account": "Service account", "unknown": "Unknown" },
     "decisions": { "pending": "Pending", "approved": "Approved", "revoke": "Revoked", "defer": "Modified", "escalate": "Escalated" },
     "flags": { "orphaned": "Orphan account", "dormant": "Dormant", "terminated_user": "Terminated user", "contractor_expired": "Contractor expired", "excessive": "Excessive privileges", "sod_conflict": "SoD conflict", "privileged_access": "Privileged access", "role_creep": "Role creep", "no_business_justification": "No justification", "out_of_department": "Out of department", "shared_account": "Shared account", "inactive": "Inactive", "role_mismatch": "Role mismatch", "new": "New", "none": "None" },
-    "actions": { "delete": "Delete", "complete": "Complete", "completing": "Completing...", "completeCampaign": "Complete campaign", "deleting": "Deleting...", "addSource": "Add source", "starting": "Starting...", "startCampaign": "Start campaign", "clearSelection": "Clear", "selectAll": "Select all", "selectAllLoaded": "Select all loaded ({{loaded}})", "approve": "Approve", "revoke": "Revoke", "modify": "Modify", "escalate": "Escalate", "noDecision": "No decision", "confirm": "Confirm", "submit": "Submit" },
+    "actions": { "delete": "Delete", "complete": "Complete", "completing": "Completing...", "completeCampaign": "Complete campaign", "deleting": "Deleting...", "addSource": "Add source", "retryFetch": "Retry", "starting": "Starting...", "startCampaign": "Start campaign", "clearSelection": "Clear", "selectAll": "Select all", "selectAllLoaded": "Select all loaded ({{loaded}})", "approve": "Approve", "revoke": "Revoke", "modify": "Modify", "escalate": "Escalate", "noDecision": "No decision", "confirm": "Confirm", "submit": "Submit" },
     "emptySources": "No sources configured for this campaign.",
     "emptyFiltered": "No entries match the current filters.",
     "fetchFailed": "Fetch failed",
     "emptyEntries": "No entries found for this source.",
     "filters": {
       "searchEmail": "Search email...",
-      "allConnectors": "All connectors",
+      "allProviders": "All providers",
       "allMfa": "All MFA",
       "allAuthMethods": "All auth methods",
       "allAdmin": "All admins",
@@ -1940,7 +2058,7 @@
     "note": { "title": "Decision note", "description": "Please provide a reason for this decision.", "label": "Note" }
   },
   "addAccessReviewSourceDialog": {
-    "actions": { "connectWithOAuth": "OAuth", "connectWithGitHubApp": "GitHub App", "connectWithApiKey": "API Key", "connectWithClientCredentials": "Client Credentials", "connectWithWorkloadIdentity": "Workload Identity", "connectWithAppInstall": "App Install", "connectWithServiceAccount": "Service Account", "chooseAnotherMethod": "Choose another connection method", "open": "Open" },
+    "actions": { "open": "Open" },
     "csv": { "title": "CSV", "description": "Upload CSV data directly as an access source." }
   },
   "addCampaignSourceDialog": {
@@ -1959,89 +2077,31 @@
     "fields": { "name": "Name", "description": "Description", "sources": "Sources" },
     "loadingSources": "Loading sources...",
     "actions": { "create": "Create" },
-    "emptySources": "No connections available. Add connections on the Connections page first."
+    "emptySources": "No sources available. Add sources on the Sources page first."
   },
   "postHogDeploymentField": {
     "deployment": { "label": "Deployment", "placeholder": "Select a deployment", "usCloud": "PostHog Cloud (US)", "euCloud": "PostHog Cloud (EU)", "selfHosted": "Self-hosted" },
     "instanceUrl": "Instance URL"
   },
-  "apiKeyConnectorDialog": {
-    "title": "Connect provider",
-    "titleWithProvider": "Connect {{provider}}",
-    "managedDescription": "Connect {{provider}} as an access source. Provide the details below to finish.",
-    "apiKeyDescription": "Enter the API key for {{provider}} to connect it as an access source.",
-    "apiKey": "API Key",
-    "messages": { "connectionFailed": "Connection failed" },
-    "errors": { "managedConnect": "Failed to connect provider. Please check your settings and try again.", "apiKeyConnect": "Failed to connect provider. Please check your API key and try again.", "apiKeyFormat": "This does not look like the expected key. Expected form: {{example}}", "rejected": { "better_stack_team_not_found": "Better Stack has no team with this name for this API token. Team names are case-sensitive: copy the exact name from Settings > Teams in Better Stack, or use a team-based API token.", "supabase_organization_not_found": "Supabase has no organization with this slug. Copy it from the organization URL in the Supabase dashboard (supabase.com/dashboard/org/<slug>).", "supabase_organization_not_accessible": "This access token cannot read the members of this organization. Create a token with Organization resource access that includes this organization, and Organization Members set to Read." } },
-    "actions": { "connect": "Connect", "connecting": "Connecting..." }
-  },
-  "clientCredentialsConnectorDialog": {
-    "title": "Connect provider",
-    "titleWithProvider": "Connect {{provider}}",
-    "description": "Enter the client credentials for {{provider}} to connect it as an access source.",
-    "messages": { "connectionFailed": "Connection failed" },
-    "errors": { "connect": "Failed to connect provider. Please check your credentials and try again." },
-    "fields": { "clientId": "Client ID", "clientSecret": "Client Secret", "tokenUrl": "Token URL", "scope": "Scope" },
-    "region": { "placeholder": "Select a region", "us": "United States (US)", "ca": "Canada (CA)", "eu": "Europe (EU)" },
-    "actions": { "connect": "Connect", "connecting": "Connecting..." }
-  },
-  "createAwsAccessReviewSourcePage": {
-    "pageTitle": "Connect AWS",
-    "title": "Connect AWS",
-    "description": "Deploy the audit role. Then enter its ARN.",
+  "newAccessReviewSourcePage": {
+    "title": "Add sources",
+    "description": "Add a source from an account already connected in Settings.",
     "permissionDenied": "You do not have permission to create access sources.",
-    "fields": {
-      "roleArn": "Role ARN",
-      "issuer": "Issuer",
-      "audience": "Audience",
-      "subject": "Subject",
-      "roleArnHelp": "e.g. arn:aws:iam::123456789012:role/ProboAudit"
-    },
-    "messages": {
-      "copyFailed": "Copy failed",
-      "copied": "Copied to clipboard",
-      "copiedIssuer": "Issuer copied.",
-      "copiedAudience": "Audience copied.",
-      "copiedSubject": "Subject copied.",
-      "copiedTerraform": "Terraform snippet copied.",
-      "error": "Error",
-      "success": "Success",
-      "created": "Access source created successfully."
-    },
-    "errors": {
-      "roleArn": "Enter a valid IAM role ARN.",
-      "create": "Could not create the connector. Check the role ARN and try again.",
-      "disconnected": "Probo could not assume the audit role. Confirm the stack is deployed in this account and that the issuer and subject match the values shown during setup.",
-      "delete": "Could not delete the connector. Try again.",
-      "source": "Failed to create access source",
-      "copy": "Copy the value manually."
-    },
-    "actions": {
-      "copy": "Copy",
-      "connect": "Connect",
-      "back": "Back",
-      "installViaCloudFormation": "Install via CloudFormation",
-      "installViaTerraform": "Install via Terraform",
-      "chooseAnotherInstallMethod": "Choose another install method"
-    }
+    "searchPlaceholder": "Search connectors",
+    "actions": { "new": "New", "add": "Add", "addCount": "Add ({{count}})", "select": "Select {{name}}" }
   },
-  "oauthExtraDialog": {
-    "actions": { "continue": "Continue" },
-    "datadog": { "title": "Connect Datadog", "description": "Select your Datadog site, then continue to authorize access.", "siteLabel": "Datadog site", "sitePlaceholder": "Select a site" },
-    "zendesk": { "title": "Connect Zendesk", "description": "Enter your Zendesk subdomain, then continue to authorize access.", "subdomainLabel": "Zendesk subdomain", "subdomainPlaceholder": "acme", "subdomainHelp": "The <subdomain> part of <subdomain>.zendesk.com" }
-  },
-  "useCreateAccessReviewSource": {
-    "errors": { "create": "Failed to create access source" },
-    "messages": { "error": "Error", "success": "Success", "created": "Access source created successfully." }
-  },
-  "accessReviewConnectionsPage": {
-    "title": "Connections",
-    "description": "Connect the systems whose access you want to review.",
+  "accessReviewSourcesPage": {
+    "title": "Sources",
+    "description": "Sources used in access reviews.",
     "errors": { "create": "Failed to create access source" },
     "messages": { "error": "Error", "success": "Success", "created": "Access source created successfully." },
-    "actions": { "loading": "Loading...", "loadMore": "Load more", "retry": "Retry" },
-    "sections": { "connected": "Connected", "available": "Available" },
-    "searchPlaceholder": "Search sources and providers...",
+    "actions": { "loading": "Loading...", "loadMore": "Load more", "retry": "Retry", "more": "More actions", "addAll": "Add all", "edit": "Edit", "addSources": "Add sources" },
+    "accountCount_one": "{{count}} account",
+    "accountCount_other": "{{count}} accounts",
+    "sections": { "connected": "Sources" },
+    "needsOrganization": "Pick an organization in Settings first.",
+    "emptyAccounts": "No account is ready. Connect a vendor in Settings first.",
+    "searchPlaceholder": "Search sources",
     "emptyConnected": "No access sources are connected yet.",
     "emptyConnectedSearch": "No connected sources match your search.",
     "searchLoadFailed": "Some sources could not be loaded, so the search is incomplete. Retry to search them all.",
@@ -2264,6 +2324,7 @@
     "deleteReportConfirmation": "This will permanently delete the audit report \"{{name}}\". This action cannot be undone.",
     "states": { "to_book": "To book", "audit_booked": "Audit booked", "not_started": "Not Started", "in_progress": "In Progress", "completed": "Completed", "rejected": "Rejected", "outdated": "Outdated" },
     "fields": { "name": "Name", "namePlaceholder": "Audit name", "firm": "Audit firm", "firmPlaceholder": "Audit firm", "state": "State", "validFrom": "Valid From", "validUntil": "Valid Until", "auditStartDate": "Audit Start Date", "auditEndDate": "Audit End Date" },
+    "frameworks": { "title": "Frameworks", "empty": "No frameworks linked.", "addPlaceholder": "Link a framework", "unlink": "Unlink", "linked": "Framework linked", "unlinked": "Framework unlinked", "linkError": "Failed to link framework", "unlinkError": "Failed to unlink framework", "retry": "Retry" },
     "actions": { "delete": "Delete", "update": "Update", "updating": "Updating...", "download": "Download" },
     "report": { "title": "Audit Report", "uploaded": "Uploaded {{date}}", "uploadDescription": "Upload the final audit report document (PDF recommended)", "dropzoneDescription": "Only PDF up to 25MB are allowed" }
   },
@@ -2275,7 +2336,7 @@
     },
     "dropzoneOverlay": "Drop a PDF to create an audit with a report",
     "actions": { "addAudit": "Add audit", "delete": "Delete" },
-    "columns": { "name": "Name", "framework": "Framework", "state": "State", "auditPeriod": "Audit period", "validityPeriod": "Validity period", "report": "Report" },
+    "columns": { "name": "Name", "framework": "Frameworks", "state": "State", "auditPeriod": "Audit period", "validityPeriod": "Validity period", "report": "Report" },
     "states": { "to_book": "To book", "audit_booked": "Audit booked", "not_started": "Not Started", "in_progress": "In Progress", "completed": "Completed", "rejected": "Rejected", "outdated": "Outdated" },
     "row": {
       "untitled": "Untitled",
@@ -2291,14 +2352,14 @@
   },
   "createAuditDialog": {
     "breadcrumb": { "audits": "Audits", "newAudit": "New Audit" },
-    "validation": { "frameworkRequired": "Framework is required" },
+    "validation": { "frameworkRequired": "At least one framework is required" },
     "messages": { "success": "Success", "error": "Error", "created": "Audit created successfully", "createdWithReport": "Audit created and report uploaded successfully" },
     "errors": { "create": "Failed to create audit" },
     "fileSize": "{{value}} MB",
     "loading": "Loading...",
-    "fields": { "framework": "Framework", "frameworkPlaceholder": "Select a framework", "name": "Name", "namePlaceholder": "Audit name", "firm": "Audit firm", "firmPlaceholder": "Audit firm", "state": "State", "validFrom": "Valid From", "validUntil": "Valid Until", "auditStartDate": "Audit Start Date", "auditEndDate": "Audit End Date" },
+    "fields": { "framework": "Frameworks", "frameworkPlaceholder": "Select frameworks", "name": "Name", "namePlaceholder": "Audit name", "firm": "Audit firm", "firmPlaceholder": "Audit firm", "state": "State", "validFrom": "Valid From", "validUntil": "Valid Until", "auditStartDate": "Audit Start Date", "auditEndDate": "Audit End Date" },
     "states": { "to_book": "To book", "audit_booked": "Audit booked", "not_started": "Not Started", "in_progress": "In Progress", "completed": "Completed", "rejected": "Rejected", "outdated": "Outdated" },
-    "actions": { "create": "Create" }
+    "actions": { "create": "Create", "remove": "Remove {{name}}", "retry": "Retry" }
   },
   "context": {
     "title": "Context",
@@ -2355,7 +2416,7 @@
     "deleteConfirmation": "This will permanently delete the internal control \"{{name}}\". This action cannot be undone.",
     "fields": { "selectState": "Select status", "code": "Code", "owner": "Owner", "reviewer": "Reviewer", "operatingFrequency": "Operating frequency", "evidenceCadence": "Evidence cadence", "testingCadence": "Testing cadence", "nextEvidenceDue": "Evidence due", "nextTestDue": "Test due" },
     "operatingModes": { "continuous": "Continuous", "event": "On event" },
-    "actions": { "edit": "Edit", "delete": "Delete" },
+    "actions": { "back": "Internal controls", "edit": "Edit", "delete": "Delete" },
     "states": { "implemented": "Implemented", "in_progress": "In Progress", "not_applicable": "Not Applicable", "not_started": "Not Started", "unknown": "Unknown", "not_implemented": "Not Implemented" },
     "implementationStatuses": { "not_implemented": "Not implemented", "in_progress": "In progress", "implemented": "Implemented", "operating": "Operating" },
     "tabs": { "evidences": "Evidences", "tasks": "Tasks", "controls": "Controls", "risks": "Risks", "documents": "Documents", "thirdParties": "Third parties" }
@@ -2367,9 +2428,9 @@
     "errors": { "import": "Failed to import internal controls", "delete": "Failed to delete internal control" },
     "deleteConfirmation": "This will permanently delete the internal control \"{{name}}\". This action cannot be undone.",
     "actions": { "import": "Import", "newInternalControl": "New internal control", "loading": "Loading...", "loadMore": "Load more", "edit": "Edit", "delete": "Delete" },
-    "filters": { "searchPlaceholder": "Search internal controls...", "allStates": "All states", "allCategories": "All categories" },
-    "states": { "implemented": "Implemented", "in_progress": "In Progress", "not_applicable": "Not Applicable", "not_started": "Not Started" },
-    "columns": { "internalControl": "Internal control", "code": "Code", "category": "Category", "state": "State", "status": "Status" },
+    "filters": { "searchPlaceholder": "Search internal controls...", "allStatuses": "All statuses", "allCategories": "All categories" },
+    "statuses": { "not_implemented": "Not implemented", "in_progress": "In progress", "implemented": "Implemented", "operating": "Operating" },
+    "columns": { "internalControl": "Internal control", "code": "Code", "category": "Category", "status": "Status" },
     "empty": { "title": "No internal controls yet", "description": "Create your first internal control to get started." }
   },
   "linkedThirdPartiesCard": {
@@ -2420,7 +2481,7 @@
     "messages": { "created": "Internal control created successfully." },
     "errors": { "create": "Failed to create internal control" },
     "validation": { "nameRequired": "Name is required", "categoryRequired": "Category is required", "reviewerDistinct": "Reviewer must be a different person from the owner", "operatingIntervalRequired": "Enter how often the control runs" },
-    "fields": { "name": "Name", "namePlaceholder": "Control title", "description": "Description", "descriptionPlaceholder": "Add description", "category": "Category", "categoryPlaceholder": "Select category", "state": "State", "statePlaceholder": "Select state", "code": "Code", "codePlaceholder": "IC-ACCESS-01", "notSet": "Not set", "controlType": "Type", "nature": "Nature", "operatingFrequency": "Operating frequency", "operatingEvent": "Event", "operatingEventPlaceholder": "when someone leaves", "evidenceCadence": "Evidence cadence", "testingCadence": "Testing cadence", "implementationStatus": "Implementation status", "owner": "Owner", "reviewer": "Reviewer" },
+    "fields": { "name": "Name", "namePlaceholder": "Control title", "description": "Description", "descriptionPlaceholder": "Add description", "category": "Category", "categoryPlaceholder": "Select or create a category", "createCategory": "Create \"{{name}}\"", "state": "State", "statePlaceholder": "Select state", "code": "Code", "codePlaceholder": "IC-ACCESS-01", "notSet": "Not set", "controlType": "Type", "nature": "Nature", "operatingFrequency": "Operating frequency", "operatingEvent": "Event", "operatingEventPlaceholder": "when someone leaves", "evidenceCadence": "Evidence cadence", "testingCadence": "Testing cadence", "implementationStatus": "Status", "owner": "Owner", "reviewer": "Reviewer" },
     "properties": "Properties",
     "states": { "implemented": "Implemented", "in_progress": "In Progress", "not_applicable": "Not Applicable", "not_started": "Not Started", "unknown": "Unknown", "not_implemented": "Not Implemented" },
     "controlTypes": { "preventive": "Preventive", "detective": "Detective", "corrective": "Corrective" },
@@ -2439,7 +2500,10 @@
     "actions": { "add": "Add evidence", "download": "Download", "delete": "Delete" }
   },
   "internalControlTasksTab": {
-    "actions": { "newTask": "New task" }
+    "empty": "No tasks",
+    "columns": { "name": "Name", "state": "State" },
+    "actions": { "newTask": "New task", "link": "Link task", "unlink": "Unlink", "retry": "Retry", "showMore": "Show {{count}} more" },
+    "dialog": { "title": "Link tasks", "searchPlaceholder": "Search tasks", "empty": "No tasks", "actions": { "close": "Close", "link": "Link", "unlink": "Unlink" } }
   },
   "obligationDetailsPage": {
     "title": "Obligation",
@@ -2711,6 +2775,17 @@
     "validation": { "required": "This field is required" },
     "placeholders": { "sourceNode": "Select source node", "targetNode": "Select target node", "name": "e.g. User → API" },
     "actions": { "add": "Add" }
+  },
+  "scoreLevels": {
+    "field": "Levels",
+    "minimum": "Minimum",
+    "minScore": "{{level}} minimum score",
+    "validation": {
+      "atLeastTwo": "Include at least two levels",
+      "startAtOne": "The first included level must start at 1",
+      "increasing": "Each level must start above the previous one",
+      "withinMatrix": "Each minimum score must be between 1 and the matrix maximum"
+    }
   },
   "createRiskAnalysisDialog": {
     "title": "New Risk Analysis",
@@ -3374,40 +3449,6 @@
     "magicLinkAlreadyUsed": { "title": "Link Already Used", "description": "This magic link has already been used. Please request a new one." },
     "invalidLink": { "title": "Invalid link", "description": "This magic link is invalid. Please request a new one." },
     "default": { "title": "Authentication failed", "description": "We could not complete your sign-in. Please try again." }
-  },
-  "accessReviewSource": {
-    "documentation": "Documentation",
-    "regions": { "label": "Region", "placeholder": "Select a region", "unitedStates": "United States", "europe": "Europe" }
-  },
-  "devices": {
-    "title": "Devices",
-    "description": "Manage computers enrolled with the Probo posture agent.",
-    "empty": "No devices enrolled yet",
-    "actions": { "add": "Add device", "new": "New device", "reassign": "Re-assign", "revoke": "Revoke", "delete": "Delete" },
-    "fields": { "organization": "Organization", "hostname": "Hostname", "owner": "Owner", "state": "State", "platform": "Platform", "osVersion": "OS version", "hardwareUuid": "Hardware UUID", "serialNumber": "Serial number", "agentVersion": "Agent version", "enrolledAt": "Enrolled at", "lastSeen": "Last seen" },
-    "values": { "pending": "(pending)", "never": "Never", "unassigned": "Unassigned" },
-    "messages": { "ownerUpdated": "Device owner updated", "revoked": "Device revoked", "deleted": "Device deleted" },
-    "errors": { "create": "Failed to create device", "reassign": "Failed to re-assign device", "revoke": "Failed to revoke device", "delete": "Failed to delete device" },
-    "confirmations": { "revoke": "Revoke device \"{{hostname}}\"? The agent on the device will stop reporting and must be re-enrolled.", "delete": "Delete device \"{{hostname}}\"? This removes it from the inventory." },
-    "postures": {
-      "currentTitle": "Current postures",
-      "empty": "No posture checks recorded",
-      "values": { "on": "On", "off": "Off", "immediate": "Immediate", "seconds": "{{seconds}}s", "minPasswordLength": "Min length {{length}}", "configured": "Configured", "none": "None", "unknown": "Unknown" },
-      "checks": { "diskEncryption": "Disk encryption", "screenLock": "Screen lock", "firewallEnabled": "Firewall enabled", "timeSync": "Time sync", "osVersion": "OS version", "autoUpdate": "Auto update", "passwordPolicy": "Password policy", "remoteLogin": "Remote login", "malwareProtection": "Malware protection" }
-    },
-    "history": {
-      "title": "Report history",
-      "empty": "No posture reports yet",
-      "checkCount_one": "{{count}} check reported",
-      "checkCount_other": "{{count}} checks reported",
-      "columns": { "time": "Time", "checks": "Checks", "correlationId": "Correlation ID" },
-      "actions": { "copyCorrelationId": "Copy correlation ID", "correlationIdCopied": "Correlation ID copied" }
-    }
-  },
-  "deviceEnrollment": {
-    "token": { "title": "Enrollment token generated", "description": "Share this enrollment token only with the device owner through a secure channel. It can be used once and expires after seven days.", "manualInstall": "Manual install (CLI / MDM)", "releaseListHint": "Browse <link>probo-agent releases on GitHub</link> (tags probo-agent/v*), then pick the archive for your OS and architecture (for example probo-agent_Darwin_arm64.tar.gz, probo-agent_Linux_x86_64.tar.gz, or probo-agent_Windows_x86_64.zip). Replace vX.Y.Z, OS, and ARCH in the download command with the values from the asset you chose.", "installUnix": "Install on macOS or Linux (run from a shell with sudo access)", "installWindows": "Install on Windows (run from an elevated PowerShell session)", "downloadStep": "Download and place the binary", "enrollStep": "Configure the device and start the agent", "securityNotice": "The token is passed as a CLI flag (not via curl-piped-to-shell or sudo env vars). Once installed, the agent self-updates from GitHub Releases with cosign signature verification." },
-    "messages": { "created": "Device created. Copy the enrollment token now — it will not be shown again." },
-    "errors": { "copyToClipboard": "Failed to copy to clipboard" }
   },
   "thirdPartyRiskAssessmentRow": {
     "expired": "Expired",

@@ -24,6 +24,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"go.gearno.de/kit/pg"
@@ -316,12 +317,126 @@ func (s *Service) syncCampaignSources(
 		return fmt.Errorf("cannot load access sources: %w", err)
 	}
 
+	named, err := snapshotSourceNames(ctx, conn, scope, sources)
+	if err != nil {
+		return err
+	}
+
 	var campaignSources coredata.AccessReviewCampaignSources
-	if err := campaignSources.MergeByCampaignID(ctx, conn, scope, campaign.ID, sources); err != nil {
+	if err := campaignSources.MergeByCampaignID(ctx, conn, scope, campaign.ID, named); err != nil {
 		return fmt.Errorf("cannot merge campaign sources: %w", err)
 	}
 
 	return nil
+}
+
+// snapshotSourceNames copies each source and replaces the name with the
+// connector account name, the same value upsertCampaignSource stores. The
+// live access_review_sources row is left unchanged.
+func snapshotSourceNames(
+	ctx context.Context,
+	conn pg.Tx,
+	scope coredata.Scoper,
+	sources coredata.AccessReviewSources,
+) (coredata.AccessReviewSources, error) {
+	accountIDs := make([]gid.GID, 0, len(sources))
+	for _, source := range sources {
+		if source.ConnectorAccountID != nil {
+			accountIDs = append(accountIDs, *source.ConnectorAccountID)
+		}
+	}
+
+	var accounts coredata.ConnectorAccounts
+	if err := accounts.LoadByIDs(ctx, conn, scope, accountIDs); err != nil {
+		return nil, fmt.Errorf("cannot load connector accounts: %w", err)
+	}
+
+	names := make(map[gid.GID]string, len(accounts))
+	for _, account := range accounts {
+		names[account.ID] = account.Name
+	}
+
+	snapshotted := make(coredata.AccessReviewSources, 0, len(sources))
+	for _, source := range sources {
+		copied := *source
+		if source.ConnectorAccountID != nil {
+			name, ok := names[*source.ConnectorAccountID]
+			if !ok {
+				return nil, fmt.Errorf("cannot load connector account: %w", coredata.ErrResourceNotFound)
+			}
+
+			copied.Name = name
+		}
+
+		snapshotted = append(snapshotted, &copied)
+	}
+
+	return snapshotted, nil
+}
+
+// unconfiguredCampaignSources resolves each connector from the live source,
+// as the fetch does, not from the campaign source snapshot.
+func unconfiguredCampaignSources(
+	ctx context.Context,
+	conn pg.Querier,
+	scope coredata.Scoper,
+	campaignSources coredata.AccessReviewCampaignSources,
+) (coredata.AccessReviewCampaignSources, error) {
+	sourceIDs := make([]gid.GID, 0, len(campaignSources))
+	for _, campaignSource := range campaignSources {
+		if campaignSource.AccessReviewSourceID != nil {
+			sourceIDs = append(sourceIDs, *campaignSource.AccessReviewSourceID)
+		}
+	}
+
+	var sources coredata.AccessReviewSources
+	if err := sources.LoadByIDs(ctx, conn, scope, sourceIDs); err != nil {
+		return nil, fmt.Errorf("cannot load access sources: %w", err)
+	}
+
+	accountIDsBySourceID := make(map[gid.GID]gid.GID, len(sources))
+	accountIDs := make([]gid.GID, 0, len(sources))
+
+	for _, source := range sources {
+		if source.ConnectorAccountID != nil {
+			accountIDsBySourceID[source.ID] = *source.ConnectorAccountID
+			accountIDs = append(accountIDs, *source.ConnectorAccountID)
+		}
+	}
+
+	connectorIDsByAccountID, err := coredata.ConnectorIDsByAccountIDs(ctx, conn, scope, accountIDs)
+	if err != nil {
+		return nil, fmt.Errorf("cannot load connector ids: %w", err)
+	}
+
+	var notConfigured coredata.AccessReviewCampaignSources
+
+	for _, campaignSource := range campaignSources {
+		if campaignSource.AccessReviewSourceID == nil {
+			continue
+		}
+
+		accountID, ok := accountIDsBySourceID[*campaignSource.AccessReviewSourceID]
+		if !ok {
+			continue
+		}
+
+		connectorID, ok := connectorIDsByAccountID[accountID]
+		if !ok {
+			return nil, fmt.Errorf("cannot load connector account %s: %w", accountID, coredata.ErrResourceNotFound)
+		}
+
+		dbConnector := &coredata.Connector{}
+		if err := dbConnector.LoadMetadataByID(ctx, conn, scope, connectorID); err != nil {
+			return nil, fmt.Errorf("cannot load connector %s: %w", connectorID, err)
+		}
+
+		if connectorNeedsConfiguration(dbConnector) && !providerOrgConfigs[dbConnector.Provider].SelectionOptional {
+			notConfigured = append(notConfigured, campaignSource)
+		}
+	}
+
+	return notConfigured, nil
 }
 
 func (s *Service) StartCampaign(
@@ -353,6 +468,15 @@ func (s *Service) StartCampaign(
 
 			if len(campaignSources) == 0 {
 				return NewCampaignMissingSourcesError(campaign.ID)
+			}
+
+			notConfigured, err := unconfiguredCampaignSources(ctx, conn, scope, campaignSources)
+			if err != nil {
+				return fmt.Errorf("cannot check campaign sources configuration: %w", err)
+			}
+
+			if len(notConfigured) > 0 {
+				return NewCampaignSourceNotConfiguredError(campaign.ID, notConfigured)
 			}
 
 			now := time.Now()
@@ -400,6 +524,33 @@ func (s *Service) CloseCampaign(
 				return NewCampaignNotPendingActionsError(campaign.ID)
 			}
 
+			var latest coredata.AccessReviewCampaignSourceFetchAttempts
+			if err := latest.LoadLatestByCampaignID(ctx, conn, scope, campaignID); err != nil {
+				return fmt.Errorf("cannot load latest fetch attempts: %w", err)
+			}
+
+			notFetchedIDs := map[gid.GID]bool{}
+
+			for _, attempt := range latest {
+				if attempt.Status != coredata.AccessReviewCampaignSourceFetchStatusSuccess {
+					notFetchedIDs[attempt.AccessReviewCampaignSourceID] = true
+				}
+			}
+
+			if len(notFetchedIDs) > 0 {
+				var campaignSources coredata.AccessReviewCampaignSources
+				if err := campaignSources.LoadByCampaignID(ctx, conn, scope, campaignID); err != nil {
+					return fmt.Errorf("cannot load campaign sources: %w", err)
+				}
+
+				notFetched := slices.DeleteFunc(
+					campaignSources,
+					func(cs *coredata.AccessReviewCampaignSource) bool { return !notFetchedIDs[cs.ID] },
+				)
+
+				return NewCampaignSourceNotFetchedError(campaign.ID, notFetched)
+			}
+
 			entries := coredata.AccessReviewEntries{}
 			filter := &coredata.AccessReviewEntryFilter{
 				Decision: new(coredata.AccessReviewEntryDecisionPending),
@@ -439,6 +590,90 @@ func (s *Service) CloseCampaign(
 	return campaign, nil
 }
 
+// RetryCampaignSourceFetch queues a new fetch attempt for a campaign source
+// whose latest attempt failed. The campaign goes back to IN_PROGRESS until the
+// fetch worker settles every source again.
+func (s *Service) RetryCampaignSourceFetch(
+	ctx context.Context,
+	scope coredata.Scoper,
+	req RetryCampaignSourceFetchRequest,
+) (*coredata.AccessReviewCampaign, error) {
+	campaign := &coredata.AccessReviewCampaign{}
+
+	err := s.pg.WithTx(
+		ctx,
+		func(ctx context.Context, conn pg.Tx) error {
+			if err := lockCampaignForUpdate(ctx, conn, scope, req.CampaignID); err != nil {
+				return fmt.Errorf("cannot lock campaign: %w", err)
+			}
+
+			if err := campaign.LoadByID(ctx, conn, scope, req.CampaignID); err != nil {
+				return fmt.Errorf("cannot load campaign: %w", err)
+			}
+
+			switch campaign.Status {
+			case coredata.AccessReviewCampaignStatusCompleted:
+				return NewCampaignCompletedError(campaign.ID)
+			case coredata.AccessReviewCampaignStatusCancelled:
+				return NewCampaignCancelledError(campaign.ID)
+			}
+
+			var campaignSources coredata.AccessReviewCampaignSources
+			if err := campaignSources.LoadByCampaignID(ctx, conn, scope, campaign.ID); err != nil {
+				return fmt.Errorf("cannot load campaign sources: %w", err)
+			}
+
+			i := slices.IndexFunc(
+				campaignSources,
+				func(cs *coredata.AccessReviewCampaignSource) bool {
+					return cs.AccessReviewSourceID != nil && *cs.AccessReviewSourceID == req.AccessReviewSourceID
+				},
+			)
+			if i < 0 {
+				return coredata.ErrResourceNotFound
+			}
+
+			campaignSource := campaignSources[i]
+
+			var latest coredata.AccessReviewCampaignSourceFetchAttempts
+			if err := latest.LoadLatestByCampaignID(ctx, conn, scope, campaign.ID); err != nil {
+				return fmt.Errorf("cannot load latest fetch attempts: %w", err)
+			}
+
+			failed := slices.ContainsFunc(
+				latest,
+				func(a *coredata.AccessReviewCampaignSourceFetchAttempt) bool {
+					return a.AccessReviewCampaignSourceID == campaignSource.ID &&
+						a.Status == coredata.AccessReviewCampaignSourceFetchStatusFailed
+				},
+			)
+			if !failed {
+				return NewCampaignSourceFetchNotFailedError(req.AccessReviewSourceID)
+			}
+
+			if campaign.Status != coredata.AccessReviewCampaignStatusInProgress {
+				campaign.Status = coredata.AccessReviewCampaignStatusInProgress
+				campaign.UpdatedAt = time.Now()
+
+				if err := campaign.Update(ctx, conn, scope); err != nil {
+					return fmt.Errorf("cannot update campaign: %w", err)
+				}
+			}
+
+			if err := s.enqueueSourceFetches(ctx, conn, scope, coredata.AccessReviewCampaignSources{campaignSource}); err != nil {
+				return fmt.Errorf("cannot queue source fetch: %w", err)
+			}
+
+			return nil
+		},
+	)
+	if err != nil {
+		return nil, err
+	}
+
+	return campaign, nil
+}
+
 func lockCampaignForUpdate(ctx context.Context, tx pg.Tx, scope coredata.Scoper, campaignID gid.GID) error {
 	c := &coredata.AccessReviewCampaign{ID: campaignID}
 	if err := c.LockForUpdate(ctx, tx, scope); err != nil {
@@ -460,9 +695,18 @@ func (s *Service) upsertCampaignSource(
 	now := time.Now()
 	sourceID := source.ID
 
-	connectorID, err := accountConnectorID(ctx, tx, scope, source.ConnectorAccountID)
-	if err != nil {
-		return err
+	name := source.Name
+
+	var connectorID *gid.GID
+
+	if source.ConnectorAccountID != nil {
+		account := &coredata.ConnectorAccount{}
+		if err := account.LoadByID(ctx, tx, scope, *source.ConnectorAccountID); err != nil {
+			return fmt.Errorf("cannot load connector account: %w", err)
+		}
+
+		name = account.Name
+		connectorID = &account.ConnectorID
 	}
 
 	campaignSource := &coredata.AccessReviewCampaignSource{
@@ -470,7 +714,7 @@ func (s *Service) upsertCampaignSource(
 		OrganizationID:         source.OrganizationID,
 		AccessReviewCampaignID: campaignID,
 		AccessReviewSourceID:   &sourceID,
-		Name:                   source.Name,
+		Name:                   name,
 		ConnectorID:            connectorID,
 		ConnectorAccountID:     source.ConnectorAccountID,
 		CreatedAt:              now,
@@ -542,6 +786,11 @@ func (s *Service) CancelCampaign(
 
 			if err := campaign.Update(ctx, conn, scope); err != nil {
 				return fmt.Errorf("cannot update campaign: %w", err)
+			}
+
+			var attempts coredata.AccessReviewCampaignSourceFetchAttempts
+			if err := attempts.FailQueuedByCampaignID(ctx, conn, scope, campaign.ID, campaignNotInProgressFetchMessage, now); err != nil {
+				return fmt.Errorf("cannot cancel queued fetch attempts: %w", err)
 			}
 
 			return nil

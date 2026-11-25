@@ -21,7 +21,6 @@
 package list
 
 import (
-	"encoding/json"
 	"fmt"
 
 	"github.com/spf13/cobra"
@@ -30,7 +29,7 @@ import (
 )
 
 const listQuery = `
-query($id: ID!, $first: Int, $after: CursorKey) {
+query TrackerResourceList($id: ID!, $first: Int, $after: CursorKey) {
   node(id: $id) {
     __typename
     ... on CookieCategory {
@@ -44,7 +43,6 @@ query($id: ID!, $first: Int, $after: CursorKey) {
             path
             displayName
             excluded
-            lastDetectedAt
           }
         }
         pageInfo {
@@ -58,19 +56,19 @@ query($id: ID!, $first: Int, $after: CursorKey) {
 `
 
 type trackerResource struct {
-	ID             string  `json:"id"`
-	Type           string  `json:"type"`
-	Origin         string  `json:"origin"`
-	Path           string  `json:"path"`
-	DisplayName    string  `json:"displayName"`
-	Excluded       bool    `json:"excluded"`
-	LastDetectedAt *string `json:"lastDetectedAt"`
+	ID          string `json:"id"`
+	Type        string `json:"type"`
+	Origin      string `json:"origin"`
+	Path        string `json:"path"`
+	DisplayName string `json:"displayName"`
+	Excluded    bool   `json:"excluded"`
 }
 
 func NewCmdList(f *cmdutil.Factory) *cobra.Command {
 	var (
 		flagCategoryID string
 		flagLimit      int
+		flagAfter      string
 		flagOutput     *string
 	)
 
@@ -84,95 +82,56 @@ func NewCmdList(f *cmdutil.Factory) *cobra.Command {
 				return err
 			}
 
-			cfg, err := f.Config()
-			if err != nil {
+			if err := cmdutil.ValidateLimit(flagLimit); err != nil {
 				return err
 			}
 
-			host, hc, err := cfg.DefaultHost()
+			client, _, err := f.GraphQLClient(cmdutil.ConsoleEndpoint)
 			if err != nil {
 				return err
 			}
-
-			client := api.NewClient(
-				host,
-				hc.Token,
-				"/api/console/v1/graphql",
-				cfg.HTTPTimeoutDuration(),
-				cmdutil.TokenRefreshOption(cfg, host, hc),
-			)
 
 			variables := map[string]any{"id": flagCategoryID}
 
-			resources, totalCount, err := api.Paginate(
+			resources, totalCount, nextCursor, err := api.Paginate(
 				client,
 				listQuery,
 				variables,
 				flagLimit,
-				func(data json.RawMessage) (*api.Connection[trackerResource], error) {
-					var resp struct {
-						Node *struct {
-							Typename         string                          `json:"__typename"`
-							TrackerResources api.Connection[trackerResource] `json:"trackerResources"`
-						} `json:"node"`
-					}
-					if err := json.Unmarshal(data, &resp); err != nil {
-						return nil, err
-					}
-
-					if resp.Node == nil {
-						return nil, fmt.Errorf("cookie category %s not found", flagCategoryID)
-					}
-
-					if resp.Node.Typename != "CookieCategory" {
-						return nil, fmt.Errorf("expected CookieCategory node, got %s", resp.Node.Typename)
-					}
-
-					return &resp.Node.TrackerResources, nil
-				},
+				flagAfter,
+				api.NodeConnection[trackerResource]("trackerResources", "CookieCategory", fmt.Sprintf("cookie category %s not found", flagCategoryID)),
 			)
 			if err != nil {
 				return err
 			}
 
-			if *flagOutput == cmdutil.OutputJSON {
-				return cmdutil.PrintJSON(f.IOStreams.Out, resources)
-			}
+			return cmdutil.PrintList(
+				f.IOStreams,
+				*flagOutput,
+				resources,
+				totalCount,
+				cmdutil.ListView[trackerResource]{
+					Empty:      "No tracker resources found.",
+					Noun:       "tracker resources",
+					NextCursor: nextCursor,
+					Headers:    []string{"ID", "TYPE", "ORIGIN", "PATH", "DISPLAY NAME", "EXCLUDED"},
+					Row: func(r trackerResource) ([]string, error) {
+						excluded := ""
+						if r.Excluded {
+							excluded = "yes"
+						}
 
-			if len(resources) == 0 {
-				_, _ = fmt.Fprintln(f.IOStreams.Out, "No tracker resources found.")
-				return nil
-			}
-
-			rows := make([][]string, 0, len(resources))
-			for _, r := range resources {
-				excluded := ""
-				if r.Excluded {
-					excluded = "yes"
-				}
-
-				lastDetected := ""
-				if r.LastDetectedAt != nil {
-					lastDetected = cmdutil.FormatTime(*r.LastDetectedAt)
-				}
-
-				rows = append(rows, []string{r.ID, r.Type, r.Origin, r.Path, r.DisplayName, excluded, lastDetected})
-			}
-
-			t := cmdutil.NewTable("ID", "TYPE", "ORIGIN", "PATH", "DISPLAY NAME", "EXCLUDED", "LAST DETECTED").Rows(rows...)
-			_, _ = fmt.Fprintln(f.IOStreams.Out, t)
-
-			if totalCount > len(resources) {
-				_, _ = fmt.Fprintf(f.IOStreams.ErrOut, "\nShowing %d of %d tracker resources\n", len(resources), totalCount)
-			}
-
-			return nil
+						return []string{r.ID, r.Type, r.Origin, r.Path, r.DisplayName, excluded}, nil
+					},
+				},
+			)
 		},
 	}
 
 	cmd.Flags().StringVar(&flagCategoryID, "category-id", "", "Cookie category ID (required)")
 	_ = cmd.MarkFlagRequired("category-id")
 	cmd.Flags().IntVarP(&flagLimit, "limit", "L", 30, "Maximum number of items")
+	cmdutil.AddAfterFlag(cmd, &flagAfter)
 	flagOutput = cmdutil.AddOutputFlag(cmd)
 
 	return cmd

@@ -18,7 +18,13 @@
 // OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 // SOFTWARE.
 
-import { ArrowSquareOutIcon, FileIcon, FilePdfIcon, FileTextIcon, MagnifyingGlassIcon } from "@phosphor-icons/react";
+import {
+  ArrowSquareOutIcon,
+  FileIcon,
+  FilePdfIcon,
+  FileTextIcon,
+  MagnifyingGlassIcon,
+} from "@phosphor-icons/react";
 import { formatError } from "@probo/helpers";
 import { dateFormat } from "@probo/i18n";
 import {
@@ -37,9 +43,9 @@ import {
   Select,
   Spinner,
   useDialogRef,
-  useToast,
 } from "@probo/ui";
-import { Suspense, useState, type ReactNode } from "react";
+import useToast from "@probo/ui/src/v2/Toaster/useToast";
+import { type ReactNode, Suspense, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useLazyLoadQuery, useMutation } from "react-relay";
 import { useNavigate } from "react-router";
@@ -56,6 +62,7 @@ import { PeopleMultiSelectField } from "#/components/form/PeopleMultiSelectField
 import { useFormWithSchema } from "#/hooks/useFormWithSchema";
 import { useOrganizationId } from "#/hooks/useOrganizationId";
 import { z } from "#/lib/zod";
+import { connectVendorPath } from "#/pages/organizations/settings/integrations/_lib/integrationPath";
 
 type LinkGoogleDriveDocumentDialogProps = {
   trigger?: ReactNode;
@@ -70,6 +77,7 @@ const connectorsQuery = graphql`
         id
         connectors {
           id
+          name
           provider
           displayName
         }
@@ -128,7 +136,10 @@ type GoogleDriveFileItem = {
   size?: number | string | null;
 };
 
-export function LinkGoogleDriveDocumentDialog({ trigger, connection }: LinkGoogleDriveDocumentDialogProps) {
+export function LinkGoogleDriveDocumentDialog({
+  trigger,
+  connection,
+}: LinkGoogleDriveDocumentDialogProps) {
   const { t } = useTranslation();
   const dialogRef = useDialogRef();
 
@@ -198,8 +209,8 @@ function LinkGoogleDriveContent({
         <Button
           variant="primary"
           onClick={() => {
-            const continueUrl = encodeURIComponent(window.location.href);
-            window.location.href = `/api/console/v1/connectors/initiate?provider=GOOGLE_DRIVE&organization_id=${organizationId}&continue=${continueUrl}&continue_url=${continueUrl}`;
+            onClose();
+            void navigate(connectVendorPath(organizationId, "GOOGLE_DRIVE"));
           }}
         >
           {t("linkGoogleDriveDocumentDialog.notConnected.connectAction")}
@@ -217,7 +228,7 @@ function LinkGoogleDriveContent({
       onSuccess={(newDocId) => {
         onClose();
         if (newDocId) {
-          navigate(`/organizations/${organizationId}/governance/documents/${newDocId}/description`);
+          void navigate(`/organizations/${organizationId}/governance/documents/${newDocId}/description`);
         }
       }}
     />
@@ -231,14 +242,14 @@ function LinkGoogleDriveForm({
   onClose,
   onSuccess,
 }: {
-  googleDriveConnectors: Array<{ id: string; displayName: string }>;
+  googleDriveConnectors: Array<{ id: string; name: string; displayName: string }>;
   organizationId: string;
   connection: string;
   onClose: () => void;
   onSuccess: (id?: string) => void;
 }) {
   const { t } = useTranslation();
-  const { toast } = useToast();
+  const toast = useToast();
   const [selectedConnectorId, setSelectedConnectorId] = useState(googleDriveConnectors[0].id);
   const [searchQuery, setSearchQuery] = useState("");
   const [debouncedQuery, setDebouncedQuery] = useState("");
@@ -260,6 +271,7 @@ function LinkGoogleDriveForm({
       "RECORD",
       "REPORT",
       "TEMPLATE",
+      "STATEMENT_OF_APPLICABILITY",
     ]),
     classification: z.enum(["PUBLIC", "INTERNAL", "CONFIDENTIAL", "SECRET"]),
     defaultApproverIds: z.array(z.string()),
@@ -288,10 +300,10 @@ function LinkGoogleDriveForm({
 
   const onSubmit = (formData: z.infer<typeof documentSchema>) => {
     if (!selectedFile) {
-      toast({
+      toast.add({
         title: t("linkGoogleDriveDocumentDialog.errors.title"),
         description: t("linkGoogleDriveDocumentDialog.validation.fileRequired"),
-        variant: "error",
+        type: "error",
       });
       return;
     }
@@ -303,30 +315,33 @@ function LinkGoogleDriveForm({
           connectorId: selectedConnectorId,
           fileId: selectedFile.id,
           title: formData.title,
+          documentType: formData.documentType,
+          classification: formData.classification,
+          defaultApproverIds: formData.defaultApproverIds,
         },
         connections: [connection],
       },
       onCompleted(response, mutationErrors) {
         if (mutationErrors?.length) {
-          toast({
+          toast.add({
             title: t("linkGoogleDriveDocumentDialog.errors.title"),
             description: formatError(t("linkGoogleDriveDocumentDialog.errors.link"), mutationErrors),
-            variant: "error",
+            type: "error",
           });
           return;
         }
-        toast({
+        toast.add({
           title: t("linkGoogleDriveDocumentDialog.messages.successTitle"),
           description: t("linkGoogleDriveDocumentDialog.messages.linked"),
-          variant: "success",
+          type: "success",
         });
         onSuccess(response.linkGoogleDriveDocument?.document?.id);
       },
       onError(err) {
-        toast({
+        toast.add({
           title: t("linkGoogleDriveDocumentDialog.errors.title"),
           description: err.message,
-          variant: "error",
+          type: "error",
         });
       },
     });
@@ -342,14 +357,14 @@ function LinkGoogleDriveForm({
               <Label>{t("linkGoogleDriveDocumentDialog.fields.connector")}</Label>
               <Select
                 value={selectedConnectorId}
-                onValueChange={v => {
+                onValueChange={(v) => {
                   setSelectedConnectorId(v);
                   setSelectedFile(null);
                 }}
               >
                 {googleDriveConnectors.map(c => (
                   <Option key={c.id} value={c.id}>
-                    {c.displayName}
+                    {c.name || c.displayName}
                   </Option>
                 ))}
               </Select>
@@ -362,7 +377,7 @@ function LinkGoogleDriveForm({
               icon={MagnifyingGlassIcon}
               placeholder={t("linkGoogleDriveDocumentDialog.fields.searchPlaceholder")}
               value={searchQuery}
-              onValueChange={val => {
+              onValueChange={(val) => {
                 setSearchQuery(val);
                 handleSearchChange(val);
               }}
@@ -498,7 +513,7 @@ function DriveFileList({
 
   return (
     <div className="space-y-1">
-      {files.map(file => {
+      {files.map((file) => {
         const isSelected = file.id === selectedFileId;
         const isPdf = file.mimeType.toLowerCase().includes("pdf");
         const isDoc = file.mimeType.toLowerCase().includes("document");
@@ -509,7 +524,7 @@ function DriveFileList({
             role="button"
             tabIndex={0}
             onClick={() => onSelect(file)}
-            onKeyDown={e => {
+            onKeyDown={(e) => {
               if (e.key === "Enter" || e.key === " ") {
                 onSelect(file);
               }
@@ -521,13 +536,17 @@ function DriveFileList({
             }`}
           >
             <div className="shrink-0">
-              {isPdf ? (
-                <FilePdfIcon className="size-5 text-red-500" />
-              ) : isDoc ? (
-                <FileTextIcon className="size-5 text-blue-500" />
-              ) : (
-                <FileIcon className="size-5 text-txt-secondary" />
-              )}
+              {isPdf
+                ? (
+                    <FilePdfIcon className="size-5 text-red-500" />
+                  )
+                : isDoc
+                  ? (
+                      <FileTextIcon className="size-5 text-blue-500" />
+                    )
+                  : (
+                      <FileIcon className="size-5 text-txt-secondary" />
+                    )}
             </div>
             <div className="flex-1 min-w-0">
               <p className="text-sm font-medium text-txt-primary truncate">{file.name}</p>

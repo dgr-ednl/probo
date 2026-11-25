@@ -20,36 +20,46 @@
 
 import { CheckCircleIcon, CopyIcon, WarningIcon } from "@phosphor-icons/react";
 import { usePageTitle } from "@probo/hooks";
-import { useToast } from "@probo/ui";
 import { Button } from "@probo/ui/src/v2/Button/Button";
 import { IconButton } from "@probo/ui/src/v2/IconButton/IconButton";
+import useToast from "@probo/ui/src/v2/Toaster/useToast";
 import { Heading } from "@probo/ui/src/v2/typography/Heading";
 import { Text } from "@probo/ui/src/v2/typography/Text";
+import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import { type PreloadedQuery, usePreloadedQuery } from "react-relay";
+import { type PreloadedQuery, useFragment, usePreloadedQuery } from "react-relay";
 import { Outlet } from "react-router";
 import { graphql } from "relay-runtime";
 
+import type { CookieBannerConfigLayout_cookieBanner$key } from "#/__generated__/core/CookieBannerConfigLayout_cookieBanner.graphql";
 import type { CookieBannerConfigLayoutPublishMutation } from "#/__generated__/core/CookieBannerConfigLayoutPublishMutation.graphql";
 import type { CookieBannerConfigLayoutQuery } from "#/__generated__/core/CookieBannerConfigLayoutQuery.graphql";
 import { TonedCard } from "#/components/TonedCard/TonedCard";
+import type { TonedCardTone } from "#/components/TonedCard/variants";
+import { NotFoundError } from "#/lib/relay/errors";
 import { useMutation } from "#/lib/relay/useMutation";
 
 import { cookieBannerConfigLayout } from "../variants";
+
+const cookieBannerFragment = graphql`
+  fragment CookieBannerConfigLayout_cookieBanner on CookieBanner {
+    id
+    name
+    state
+    latestVersion {
+      id
+      version
+      state
+    }
+  }
+`;
 
 export const cookieBannerConfigLayoutQuery = graphql`
   query CookieBannerConfigLayoutQuery($cookieBannerId: ID!) {
     node(id: $cookieBannerId) {
       __typename
       ... on CookieBanner {
-        id
-        name
-        state
-        latestVersion {
-          id
-          version
-          state
-        }
+        ...CookieBannerConfigLayout_cookieBanner
       }
     }
   }
@@ -64,12 +74,7 @@ const publishMutation = graphql`
         state
       }
       cookieBanner {
-        id
-        latestVersion {
-          id
-          version
-          state
-        }
+        ...CookieBannerConfigLayout_cookieBanner
         publishedVersion {
           id
           gvlVendorCount
@@ -88,18 +93,28 @@ export function CookieBannerConfigLayout({
   queryRef,
 }: CookieBannerConfigLayoutProps) {
   const { t } = useTranslation("organizations/cookie-banners");
-  const { toast } = useToast();
-  const { root, lead, title, meta, id, version: versionClass } = cookieBannerConfigLayout();
+  const toast = useToast();
+  const {
+    root,
+    lead,
+    title,
+    meta,
+    id,
+    version: versionClass,
+    body,
+  } = cookieBannerConfigLayout();
 
   const data = usePreloadedQuery<CookieBannerConfigLayoutQuery>(
     cookieBannerConfigLayoutQuery,
     queryRef,
   );
-  if (data.node.__typename !== "CookieBanner") {
-    throw new Error("invalid type for node");
+  const banner = useFragment<CookieBannerConfigLayout_cookieBanner$key>(
+    cookieBannerFragment,
+    data.node.__typename === "CookieBanner" ? data.node : null,
+  );
+  if (banner == null) {
+    throw new NotFoundError("Cookie banner not found");
   }
-
-  const banner = data.node;
   usePageTitle(banner.name);
 
   const [publish, isPublishing] = useMutation<CookieBannerConfigLayoutPublishMutation>(
@@ -109,7 +124,6 @@ export function CookieBannerConfigLayout({
       errorToast: t("configLayout.errors.publish"),
     },
   );
-
   const hasDraft = banner.latestVersion?.state === "DRAFT";
   const isDeactivated = banner.state !== "ACTIVE";
   const version = banner.latestVersion?.version;
@@ -120,32 +134,42 @@ export function CookieBannerConfigLayout({
   } else if (isDeactivated) {
     message = t("configLayout.callout.deactivated");
   } else if (hasDraft && version != null) {
-    message = t("configLayout.callout.draft", { version });
+    message = t("configLayout.callout.draft");
   } else if (version != null) {
-    message = t("configLayout.callout.published", { version });
+    message = t("configLayout.callout.published");
   } else {
-    message = t("configLayout.callout.publishedUnknown");
+    message = t("configLayout.callout.unpublished");
   }
 
-  const tone = isDeactivated || hasDraft ? "amber" : "green";
-  const icon = isDeactivated || hasDraft
-    ? <WarningIcon size={24} weight="duotone" />
-    : <CheckCircleIcon size={24} weight="duotone" />;
+  let tone: TonedCardTone;
+  let icon: ReactNode;
+  if (isDeactivated) {
+    tone = "amber";
+    icon = <WarningIcon size={24} weight="duotone" />;
+  } else if (hasDraft) {
+    tone = "amber";
+    icon = <WarningIcon size={24} weight="duotone" />;
+  } else {
+    tone = "green";
+    icon = <CheckCircleIcon size={24} weight="duotone" />;
+  }
+
+  const bannerId = banner.id;
 
   function handleCopyId() {
-    void navigator.clipboard.writeText(banner.id).then(
+    void navigator.clipboard.writeText(bannerId).then(
       () => {
-        toast({
+        toast.add({
           title: t("configLayout.messages.copiedTitle"),
           description: t("configLayout.messages.idCopied"),
-          variant: "success",
+          type: "success",
         });
       },
       () => {
-        toast({
+        toast.add({
           title: t("configLayout.errors.title"),
           description: t("configLayout.errors.copy"),
-          variant: "error",
+          type: "error",
         });
       },
     );
@@ -207,9 +231,11 @@ export function CookieBannerConfigLayout({
                 {t("configLayout.actions.publish")}
               </Button>
             )
-          : undefined}
+          : null}
       >
-        <Text size={2} color="neutral">{message}</Text>
+        <div className={body()}>
+          <Text size={2} color="neutral">{message}</Text>
+        </div>
       </TonedCard>
       <Outlet />
     </div>

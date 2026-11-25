@@ -31,7 +31,7 @@ import (
 )
 
 const trustCenterQuery = `
-query($id: ID!) {
+query CompliancePortalCommitmentGroupCreateTrustCenter($id: ID!) {
   node(id: $id) {
     __typename
     ... on Organization {
@@ -44,7 +44,7 @@ query($id: ID!) {
 `
 
 const createMutation = `
-mutation($input: CreateCompliancePortalCommitmentGroupInput!) {
+mutation CompliancePortalCommitmentGroupCreate($input: CreateCompliancePortalCommitmentGroupInput!) {
   createCompliancePortalCommitmentGroup(input: $input) {
     compliancePortalCommitmentGroupEdge {
       node {
@@ -114,12 +114,9 @@ func NewCmdCreate(f *cmdutil.Factory) *cobra.Command {
 				cmdutil.TokenRefreshOption(cfg, host, hc),
 			)
 
-			if flagOrg == "" {
-				flagOrg = hc.Organization
-			}
-
-			if flagOrg == "" {
-				return fmt.Errorf("organization is required; pass --org or set a default with 'prb auth login'")
+			flagOrg, err = cmdutil.ResolveOrganization(flagOrg, hc.Organization)
+			if err != nil {
+				return err
 			}
 
 			data, err := client.Do(
@@ -208,7 +205,7 @@ func NewCmdCreate(f *cmdutil.Factory) *cobra.Command {
 		},
 	}
 
-	cmd.Flags().StringVar(&flagOrg, "org", "", "Organization ID")
+	cmdutil.AddOrganizationFlag(cmd, &flagOrg, "Organization ID")
 	cmd.Flags().StringVar(&flagTitle, "title", "", "Group title (required)")
 	cmd.Flags().StringVar(&flagDescription, "description", "", "Group description (required)")
 

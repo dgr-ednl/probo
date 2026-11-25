@@ -43,7 +43,7 @@ func TestLoadResources_SkipsReportAndFileFromOtherPortal(t *testing.T) {
 	client := test.PGClient(t)
 	tenantID := gid.NewTenantID()
 	organizationID := gid.New(tenantID, coredata.OrganizationEntityType)
-	scope := coredata.NewScope(tenantID)
+	scope := coredata.NewScope(tenantID, gid.Nil)
 	now := time.Now()
 
 	var (
@@ -259,7 +259,7 @@ func TestResolveAccessResourceIDs_MapsPortalIDsAndDropsForeignRows(t *testing.T)
 	client := test.PGClient(t)
 	tenantID := gid.NewTenantID()
 	organizationID := gid.New(tenantID, coredata.OrganizationEntityType)
-	scope := coredata.NewScope(tenantID)
+	scope := coredata.NewScope(tenantID, gid.Nil)
 	now := time.Now()
 
 	var (
@@ -611,13 +611,22 @@ func insertTestReport(
 	audit := coredata.Audit{
 		ID:             gid.New(organizationID.TenantID(), coredata.AuditEntityType),
 		OrganizationID: organizationID,
-		FrameworkID:    framework.ID,
 		ReportFileID:   &reportFileID,
 		State:          coredata.AuditStateCompleted,
 		CreatedAt:      now,
 		UpdatedAt:      now,
 	}
 	if err := audit.Insert(ctx, tx, scope); err != nil {
+		return gid.Nil, gid.Nil, err
+	}
+
+	link := coredata.AuditFramework{
+		AuditID:        audit.ID,
+		FrameworkID:    framework.ID,
+		OrganizationID: organizationID,
+		CreatedAt:      now,
+	}
+	if err := link.Insert(ctx, tx, scope); err != nil {
 		return gid.Nil, gid.Nil, err
 	}
 

@@ -28,7 +28,6 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgconn"
 	"go.gearno.de/kit/pg"
 	"go.probo.inc/probo/pkg/gid"
 	"go.probo.inc/probo/pkg/iam/policy"
@@ -38,21 +37,20 @@ import (
 
 type (
 	Task struct {
-		ID                gid.GID            `db:"id"`
-		OrganizationID    gid.GID            `db:"organization_id"`
-		InternalControlID *gid.GID           `db:"internal_control_id"`
-		Name              string             `db:"name"`
-		Content           string             `db:"content"`
-		State             TaskState          `db:"state"`
-		Priority          TaskPriority       `db:"priority"`
-		ReferenceID       string             `db:"reference_id"`
-		TimeEstimate      *timespan.TimeSpan `db:"time_estimate"`
-		AssignedToID      *gid.GID           `db:"assigned_to_profile_id"`
-		Deadline          *time.Time         `db:"deadline"`
-		Recurrence        *timespan.TimeSpan `db:"recurrence"`
-		Rank              int                `db:"rank"`
-		CreatedAt         time.Time          `db:"created_at"`
-		UpdatedAt         time.Time          `db:"updated_at"`
+		ID             gid.GID            `db:"id"`
+		OrganizationID gid.GID            `db:"organization_id"`
+		Name           string             `db:"name"`
+		Content        string             `db:"content"`
+		State          TaskState          `db:"state"`
+		Priority       TaskPriority       `db:"priority"`
+		ReferenceID    string             `db:"reference_id"`
+		TimeEstimate   *timespan.TimeSpan `db:"time_estimate"`
+		AssignedToID   *gid.GID           `db:"assigned_to_profile_id"`
+		Deadline       *time.Time         `db:"deadline"`
+		Recurrence     *timespan.TimeSpan `db:"recurrence"`
+		Rank           int                `db:"rank"`
+		CreatedAt      time.Time          `db:"created_at"`
+		UpdatedAt      time.Time          `db:"updated_at"`
 
 		// ordering only
 		PriorityRank int `db:"priority_rank"`
@@ -77,7 +75,7 @@ func (t *Task) AuthorizationAttributes(
 	conn pg.Querier,
 	resourceIDs []gid.GID,
 ) (policy.AttributesByID, error) {
-	q := `SELECT id, organization_id FROM tasks WHERE id = ANY(@resource_ids::text[])`
+	q := `SELECT id, organization_id, assigned_to_profile_id FROM tasks WHERE id = ANY(@resource_ids::text[])`
 
 	args := pgx.StrictNamedArgs{
 		"resource_ids": resourceIDs,
@@ -93,15 +91,24 @@ func (t *Task) AuthorizationAttributes(
 	attrsByID := make(policy.AttributesByID)
 
 	for rows.Next() {
-		var id, organizationID gid.GID
+		var (
+			id             gid.GID
+			organizationID gid.GID
+			assignedToID   *gid.GID
+		)
 
-		if err := rows.Scan(&id, &organizationID); err != nil {
+		if err := rows.Scan(&id, &organizationID, &assignedToID); err != nil {
 			return nil, fmt.Errorf("cannot scan authorization attributes: %w", err)
 		}
 
-		attrsByID[id] = policy.Attributes{
+		attrs := policy.Attributes{
 			"organization_id": organizationID.String(),
 		}
+		if assignedToID != nil {
+			attrs["assigned_to_profile_id"] = assignedToID.String()
+		}
+
+		attrsByID[id] = attrs
 	}
 
 	if err := rows.Err(); err != nil {
@@ -109,6 +116,69 @@ func (t *Task) AuthorizationAttributes(
 	}
 
 	return attrsByID, nil
+}
+
+func LoadAssignedToByIDs(
+	ctx context.Context,
+	conn pg.Querier,
+	taskIDs []gid.GID,
+) (map[gid.GID]*gid.GID, error) {
+	assignedByID := make(map[gid.GID]*gid.GID, len(taskIDs))
+	if len(taskIDs) == 0 {
+		return assignedByID, nil
+	}
+
+	q := `SELECT id, assigned_to_profile_id FROM tasks WHERE id = ANY(@task_ids)`
+
+	rows, err := conn.Query(ctx, q, pgx.StrictNamedArgs{"task_ids": taskIDs})
+	if err != nil {
+		return nil, fmt.Errorf("cannot query task assignees: %w", err)
+	}
+
+	defer rows.Close()
+
+	for rows.Next() {
+		var (
+			id           gid.GID
+			assignedToID *gid.GID
+		)
+
+		if err := rows.Scan(&id, &assignedToID); err != nil {
+			return nil, fmt.Errorf("cannot scan task assignee: %w", err)
+		}
+
+		assignedByID[id] = assignedToID
+	}
+
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("cannot iterate task assignees: %w", err)
+	}
+
+	return assignedByID, nil
+}
+
+func applyTaskAssigneeAttribute(
+	ctx context.Context,
+	conn pg.Querier,
+	attrsByID policy.AttributesByID,
+	taskIDByResource map[gid.GID]gid.GID,
+	taskIDs []gid.GID,
+) error {
+	assignedByTask, err := LoadAssignedToByIDs(ctx, conn, taskIDs)
+	if err != nil {
+		return err
+	}
+
+	for resourceID, taskID := range taskIDByResource {
+		assignedToID := assignedByTask[taskID]
+		if assignedToID == nil {
+			continue
+		}
+
+		attrsByID[resourceID]["assigned_to_profile_id"] = assignedToID.String()
+	}
+
+	return nil
 }
 
 func (t *Task) LoadByID(
@@ -121,7 +191,6 @@ func (t *Task) LoadByID(
 SELECT
     id,
 	organization_id,
-    internal_control_id,
     name,
     content,
     state,
@@ -175,10 +244,35 @@ func (t *Task) LoadByInternalControlIDAndReferenceID(
 	referenceID string,
 ) error {
 	q := `
+WITH linked AS (
+    SELECT
+        t.id,
+        t.organization_id,
+        t.name,
+        t.content,
+        t.state,
+        t.priority,
+        t.reference_id,
+        t.time_estimate,
+        t.assigned_to_profile_id,
+        t.deadline,
+        t.recurrence,
+        t.rank,
+        t.priority_rank,
+        t.created_at,
+        t.updated_at,
+        t.tenant_id
+    FROM
+        tasks t
+    INNER JOIN
+        internal_controls_tasks ict ON ict.task_id = t.id
+    WHERE
+        ict.internal_control_id = @internal_control_id
+        AND t.reference_id = @reference_id
+)
 SELECT
     id,
-	organization_id,
-    internal_control_id,
+    organization_id,
     name,
     content,
     state,
@@ -193,11 +287,9 @@ SELECT
     created_at,
     updated_at
 FROM
-    tasks
+    linked
 WHERE
     %s
-    AND internal_control_id = @internal_control_id
-    AND reference_id = @reference_id
 LIMIT 1;
 `
 
@@ -228,8 +320,6 @@ LIMIT 1;
 	return nil
 }
 
-// LoadByIDForUpdate is LoadByID under FOR UPDATE so concurrent updates of
-// the same task cannot overwrite each other.
 func (t *Task) LoadByIDForUpdate(
 	ctx context.Context,
 	conn pg.Tx,
@@ -240,7 +330,6 @@ func (t *Task) LoadByIDForUpdate(
 SELECT
     id,
 	organization_id,
-    internal_control_id,
     name,
     content,
     state,
@@ -299,7 +388,6 @@ func (t *Task) LoadNextDueRecurringForUpdateSkipLocked(
 SELECT
     id,
 	organization_id,
-    internal_control_id,
     name,
     content,
     state,
@@ -357,7 +445,6 @@ func (t *Tasks) LoadByIDs(
 SELECT
     id,
     organization_id,
-    internal_control_id,
     name,
     content,
     state,
@@ -448,7 +535,6 @@ INSERT INTO
         tenant_id,
         id,
 		organization_id,
-        internal_control_id,
         name,
         content,
         reference_id,
@@ -466,7 +552,6 @@ VALUES (
     @tenant_id,
     @task_id,
 	@organization_id,
-    @internal_control_id,
     @name,
     @content,
     @reference_id,
@@ -487,7 +572,6 @@ RETURNING rank, priority_rank;
 		"tenant_id":              scope.GetTenantID(),
 		"task_id":                t.ID,
 		"organization_id":        t.OrganizationID,
-		"internal_control_id":    t.InternalControlID,
 		"name":                   t.Name,
 		"content":                t.Content,
 		"reference_id":           t.ReferenceID,
@@ -503,123 +587,8 @@ RETURNING rank, priority_rank;
 
 	err := conn.QueryRow(ctx, q, args).Scan(&t.Rank, &t.PriorityRank)
 	if err != nil {
-		if pgErr, ok := errors.AsType[*pgconn.PgError](err); ok {
-			if pgErr.Code == "23505" && pgErr.ConstraintName == "tasks_reference_id_unique" {
-				return ErrResourceAlreadyExists
-			}
-		}
-
 		return fmt.Errorf("cannot insert task: %w", err)
 	}
-
-	return nil
-}
-
-func (t *Task) Upsert(
-	ctx context.Context,
-	conn pg.Querier,
-	scope Scoper,
-) error {
-	if err := lockTaskRank(ctx, conn, t.OrganizationID, t.State, t.Priority); err != nil {
-		return fmt.Errorf("cannot upsert task: %w", err)
-	}
-
-	q := `
-WITH next_rank AS (
-    SELECT COALESCE(MAX(rank), 0) + 1 AS value
-    FROM tasks
-    WHERE organization_id = @organization_id AND state = @state AND priority = @priority
-)
-INSERT INTO
-    tasks (
-        tenant_id,
-        id,
-		organization_id,
-        internal_control_id,
-        name,
-        content,
-        reference_id,
-        state,
-        priority,
-        time_estimate,
-        assigned_to_profile_id,
-        deadline,
-        recurrence,
-        rank,
-        created_at,
-        updated_at
-    )
-VALUES (
-    @tenant_id,
-    @task_id,
-	@organization_id,
-    @internal_control_id,
-    @name,
-    @content,
-    @reference_id,
-    @state,
-    @priority,
-    @time_estimate,
-    @assigned_to_profile_id,
-    @deadline,
-    @recurrence,
-    (SELECT value FROM next_rank),
-    @created_at,
-    @updated_at
-)
-ON CONFLICT (internal_control_id, reference_id) DO UPDATE SET
-    name = @name,
-    content = @content,
-    updated_at = @updated_at,
-    deadline = @deadline
-RETURNING
-    id,
-    organization_id,
-    internal_control_id,
-    name,
-    content,
-    reference_id,
-    state,
-    priority,
-    time_estimate,
-    assigned_to_profile_id,
-    deadline,
-    recurrence,
-    rank,
-    priority_rank,
-    created_at,
-    updated_at
-`
-
-	args := pgx.StrictNamedArgs{
-		"tenant_id":              scope.GetTenantID(),
-		"task_id":                t.ID,
-		"organization_id":        t.OrganizationID,
-		"internal_control_id":    t.InternalControlID,
-		"name":                   t.Name,
-		"content":                t.Content,
-		"reference_id":           t.ReferenceID,
-		"state":                  t.State,
-		"priority":               t.Priority,
-		"time_estimate":          t.TimeEstimate,
-		"assigned_to_profile_id": t.AssignedToID,
-		"deadline":               t.Deadline,
-		"recurrence":             t.Recurrence,
-		"created_at":             t.CreatedAt,
-		"updated_at":             t.UpdatedAt,
-	}
-
-	rows, err := conn.Query(ctx, q, args)
-	if err != nil {
-		return fmt.Errorf("cannot upsert task: %w", err)
-	}
-
-	task, err := pgx.CollectExactlyOneRow(rows, pgx.RowToStructByName[Task])
-	if err != nil {
-		return fmt.Errorf("cannot collect tasks: %w", err)
-	}
-
-	*t = task
 
 	return nil
 }
@@ -671,7 +640,6 @@ func (t *Tasks) LoadByOrganizationID(
 	q := `
 	SELECT
 		id,
-		internal_control_id,
 		organization_id,
 		name,
 		content,
@@ -724,13 +692,27 @@ func (t *Tasks) CountByInternalControlID(
 	filter *TaskFilter,
 ) (int, error) {
 	q := `
+WITH linked_tasks AS (
+    SELECT
+        t.id,
+        t.tenant_id,
+        t.name,
+        t.state,
+        t.assigned_to_profile_id,
+        t.deadline
+    FROM
+        tasks t
+    INNER JOIN
+        internal_controls_tasks ict ON ict.task_id = t.id
+    WHERE
+        ict.internal_control_id = @internal_control_id
+)
 SELECT
     COUNT(id)
 FROM
-    tasks
+    linked_tasks
 WHERE
     %s
-    AND internal_control_id = @internal_control_id
     AND %s
 `
 
@@ -761,10 +743,34 @@ func (t *Tasks) LoadByInternalControlID(
 	filter *TaskFilter,
 ) error {
 	q := `
+WITH linked_tasks AS (
+    SELECT
+        t.id,
+        t.organization_id,
+        t.name,
+        t.content,
+        t.state,
+        t.priority,
+        t.reference_id,
+        t.time_estimate,
+        t.assigned_to_profile_id,
+        t.deadline,
+        t.recurrence,
+        t.rank,
+        t.priority_rank,
+        t.created_at,
+        t.updated_at,
+        t.tenant_id
+    FROM
+        tasks t
+    INNER JOIN
+        internal_controls_tasks ict ON ict.task_id = t.id
+    WHERE
+        ict.internal_control_id = @internal_control_id
+)
 SELECT
     id,
-    internal_control_id,
-	organization_id,
+    organization_id,
     name,
     content,
     state,
@@ -779,10 +785,9 @@ SELECT
     created_at,
     updated_at
 FROM
-    tasks
+    linked_tasks
 WHERE
     %s
-    AND internal_control_id = @internal_control_id
     AND %s
     AND %s
 `
@@ -808,6 +813,135 @@ WHERE
 	return nil
 }
 
+func (t *Tasks) CountByFindingID(
+	ctx context.Context,
+	conn pg.Querier,
+	scope Scoper,
+	findingID gid.GID,
+	filter *TaskFilter,
+) (int, error) {
+	q := `
+WITH linked_tasks AS (
+    SELECT
+        t.id,
+        t.tenant_id,
+        t.name,
+        t.state,
+        t.assigned_to_profile_id,
+        t.deadline
+    FROM
+        tasks t
+    INNER JOIN
+        findings_tasks ft ON ft.task_id = t.id
+    WHERE
+        ft.finding_id = @finding_id
+)
+SELECT
+    COUNT(id)
+FROM
+    linked_tasks
+WHERE
+    %s
+    AND %s
+`
+
+	q = fmt.Sprintf(q, scope.SQLFragment(), filter.SQLFragment())
+
+	args := pgx.StrictNamedArgs{"finding_id": findingID}
+	maps.Copy(args, scope.SQLArguments())
+	maps.Copy(args, filter.SQLArguments())
+
+	row := conn.QueryRow(ctx, q, args)
+
+	var count int
+
+	err := row.Scan(&count)
+	if err != nil {
+		return 0, fmt.Errorf("cannot count finding tasks: %w", err)
+	}
+
+	return count, nil
+}
+
+func (t *Tasks) LoadByFindingID(
+	ctx context.Context,
+	conn pg.Querier,
+	scope Scoper,
+	findingID gid.GID,
+	cursor *page.Cursor[TaskOrderField],
+	filter *TaskFilter,
+) error {
+	q := `
+WITH linked_tasks AS (
+    SELECT
+        t.id,
+        t.organization_id,
+        t.name,
+        t.content,
+        t.state,
+        t.priority,
+        t.reference_id,
+        t.time_estimate,
+        t.assigned_to_profile_id,
+        t.deadline,
+        t.recurrence,
+        t.rank,
+        t.priority_rank,
+        t.created_at,
+        t.updated_at,
+        t.tenant_id
+    FROM
+        tasks t
+    INNER JOIN
+        findings_tasks ft ON ft.task_id = t.id
+    WHERE
+        ft.finding_id = @finding_id
+)
+SELECT
+    id,
+    organization_id,
+    name,
+    content,
+    state,
+    priority,
+    reference_id,
+    time_estimate,
+    assigned_to_profile_id,
+    deadline,
+    recurrence,
+    rank,
+    priority_rank,
+    created_at,
+    updated_at
+FROM
+    linked_tasks
+WHERE
+    %s
+    AND %s
+    AND %s
+`
+	q = fmt.Sprintf(q, scope.SQLFragment(), filter.SQLFragment(), cursor.SQLFragment())
+
+	args := pgx.StrictNamedArgs{"finding_id": findingID}
+	maps.Copy(args, scope.SQLArguments())
+	maps.Copy(args, filter.SQLArguments())
+	maps.Copy(args, cursor.SQLArguments())
+
+	rows, err := conn.Query(ctx, q, args)
+	if err != nil {
+		return fmt.Errorf("cannot query finding tasks: %w", err)
+	}
+
+	tasks, err := pgx.CollectRows(rows, pgx.RowToAddrOfStructByName[Task])
+	if err != nil {
+		return fmt.Errorf("cannot collect finding tasks: %w", err)
+	}
+
+	*t = tasks
+
+	return nil
+}
+
 func (t *Task) Update(
 	ctx context.Context,
 	conn pg.Tx,
@@ -825,7 +959,6 @@ SET
   updated_at = @updated_at,
   assigned_to_profile_id = @assigned_to_profile_id,
   deadline = @deadline,
-  internal_control_id = @internal_control_id,
   recurrence = @recurrence
 WHERE %s
     AND id = @task_id
@@ -843,7 +976,6 @@ WHERE %s
 		"updated_at":             t.UpdatedAt,
 		"assigned_to_profile_id": t.AssignedToID,
 		"deadline":               t.Deadline,
-		"internal_control_id":    t.InternalControlID,
 		"recurrence":             t.Recurrence,
 	}
 
@@ -852,6 +984,40 @@ WHERE %s
 	_, err := conn.Exec(ctx, q, args)
 
 	return err
+}
+
+func (t *Task) UpdateNameAndContent(
+	ctx context.Context,
+	conn pg.Tx,
+	scope Scoper,
+) error {
+	q := `
+UPDATE
+    tasks
+SET
+    name = @name,
+    content = @content,
+    updated_at = @updated_at
+WHERE
+    %s
+    AND id = @task_id
+`
+
+	q = fmt.Sprintf(q, scope.SQLFragment())
+
+	args := pgx.StrictNamedArgs{
+		"task_id":    t.ID,
+		"name":       t.Name,
+		"content":    t.Content,
+		"updated_at": t.UpdatedAt,
+	}
+	maps.Copy(args, scope.SQLArguments())
+
+	if _, err := conn.Exec(ctx, q, args); err != nil {
+		return fmt.Errorf("cannot update task name and content: %w", err)
+	}
+
+	return nil
 }
 
 func (t *Task) NextRankForStatePriority(
@@ -975,6 +1141,69 @@ WHERE %s
 	if err != nil {
 		return fmt.Errorf("cannot delete task: %w", err)
 	}
+
+	return nil
+}
+
+func (t *Tasks) LoadByStateAndAssignee(
+	ctx context.Context,
+	conn pg.Querier,
+	scope Scoper,
+	assigneeID gid.GID,
+	states []TaskState,
+	cursor *page.Cursor[TaskOrderField],
+) error {
+	q := `
+SELECT
+    id,
+    organization_id,
+    name,
+    content,
+    state,
+    priority,
+    reference_id,
+    time_estimate,
+    assigned_to_profile_id,
+    deadline,
+    recurrence,
+    rank,
+    priority_rank,
+    created_at,
+    updated_at
+FROM
+    tasks
+WHERE
+    %s
+    AND assigned_to_profile_id = @assignee_id
+    AND state::text = ANY(@states::text[])
+    AND %s
+`
+
+	q = fmt.Sprintf(q, scope.SQLFragment(), cursor.SQLFragment())
+
+	stateValues := make([]string, len(states))
+	for i, state := range states {
+		stateValues[i] = state.String()
+	}
+
+	args := pgx.StrictNamedArgs{
+		"assignee_id": assigneeID,
+		"states":      stateValues,
+	}
+	maps.Copy(args, scope.SQLArguments())
+	maps.Copy(args, cursor.SQLArguments())
+
+	rows, err := conn.Query(ctx, q, args)
+	if err != nil {
+		return fmt.Errorf("cannot query tasks by state and assignee: %w", err)
+	}
+
+	tasks, err := pgx.CollectRows(rows, pgx.RowToAddrOfStructByName[Task])
+	if err != nil {
+		return fmt.Errorf("cannot collect tasks by state and assignee: %w", err)
+	}
+
+	*t = tasks
 
 	return nil
 }

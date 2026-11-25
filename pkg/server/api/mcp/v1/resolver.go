@@ -36,9 +36,11 @@ import (
 	cloudaws "go.probo.inc/probo/pkg/cloud/aws"
 	cloudazure "go.probo.inc/probo/pkg/cloud/azure"
 	cloudgcp "go.probo.inc/probo/pkg/cloud/gcp"
+	"go.probo.inc/probo/pkg/collaboration"
 	"go.probo.inc/probo/pkg/complianceportal/management"
 	"go.probo.inc/probo/pkg/cookiebanner"
 	"go.probo.inc/probo/pkg/coredata"
+	employeeportalmgmt "go.probo.inc/probo/pkg/employeeportal/management"
 	"go.probo.inc/probo/pkg/filemanager"
 	"go.probo.inc/probo/pkg/gid"
 	"go.probo.inc/probo/pkg/iam"
@@ -46,8 +48,10 @@ import (
 	"go.probo.inc/probo/pkg/itam"
 	"go.probo.inc/probo/pkg/mailman"
 	"go.probo.inc/probo/pkg/probo"
-	"go.probo.inc/probo/pkg/prosemirror"
+	"go.probo.inc/probo/pkg/probot"
+	slackchannel "go.probo.inc/probo/pkg/probot/channel/slack"
 	"go.probo.inc/probo/pkg/resourcealias"
+	"go.probo.inc/probo/pkg/richtext"
 	"go.probo.inc/probo/pkg/riskmanagement"
 	"go.probo.inc/probo/pkg/server/api/authn"
 	"go.probo.inc/probo/pkg/server/api/authz"
@@ -60,6 +64,16 @@ import (
 // resolver runs one posture query per returned device.
 const maxDeviceListSize = 100
 
+// SlackDestinations reads the Slack channel bound to a delivery target.
+type SlackDestinations interface {
+	GetDestination(
+		ctx context.Context,
+		scope coredata.Scoper,
+		organizationID gid.GID,
+		target probot.DeliveryTarget,
+	) (*coredata.BotDeliveryDestination, error)
+}
+
 type Resolver struct {
 	proboSvc              *probo.Service
 	management            *management.Service
@@ -69,6 +83,7 @@ type Resolver struct {
 	iamSvc                *iam.Service
 	accessReview          *accessreview.Service
 	cookieBanner          *cookiebanner.Service
+	employeePortal        *employeeportalmgmt.Service
 	riskManagement        *riskmanagement.Service
 	itamSvc               *itam.Service
 	task                  *task.Service
@@ -80,10 +95,13 @@ type Resolver struct {
 	awsConnectorInstall   cloudaws.ConnectorInstallConfig
 	gcpConnectorInstall   cloudgcp.ConnectorInstallConfig
 	azureConnectorInstall cloudazure.ConnectorInstallConfig
+	customDomainCname     string
+	slackbotInstallations *slackchannel.InstallationService
+	slackDestinations     SlackDestinations
 }
 
 func markdownToProseMirrorJSON(markdown string) (string, error) {
-	node, err := prosemirror.ParseMarkdown(markdown)
+	node, err := richtext.ParseMarkdown(markdown)
 	if err != nil {
 		return "", fmt.Errorf("cannot parse markdown: %w", err)
 	}
@@ -216,6 +234,19 @@ func (r *Resolver) AuthorizeBatch(ctx context.Context, entityIDs []gid.GID, acti
 	return nil, fmt.Errorf("internal server error")
 }
 
+func authorizationDenied(err error) bool {
+	if err == nil {
+		return false
+	}
+
+	switch err.Error() {
+	case "permission denied", "insufficient scope", "assumption required":
+		return true
+	default:
+		return false
+	}
+}
+
 func (r *Resolver) compliancePortalAccessWithIdentity(
 	ctx context.Context,
 	access *coredata.CompliancePortalAccess,
@@ -253,4 +284,37 @@ func (r *Resolver) fillSourceConnectorIDs(
 	types.ApplySourceConnectorIDs(mapped, rows, connectorIDs)
 
 	return nil
+}
+
+func validateMCPDocumentContent(content string) error {
+	if err := richtext.DocumentSchema.ValidateJSON(content); err != nil {
+		return fmt.Errorf("invalid document content: %w", err)
+	}
+
+	if strings.TrimSpace(content) == "" {
+		return fmt.Errorf("invalid document content: empty")
+	}
+
+	return nil
+}
+
+func (r *Resolver) documentWithHeads(
+	ctx context.Context,
+	scope *coredata.Scope,
+	document *coredata.Document,
+) (*types.Document, error) {
+	heads, err := r.proboSvc.Documents.CollaborationHeads(ctx, scope, document.ID)
+	if err != nil {
+		if errors.Is(err, coredata.ErrResourceNotFound) ||
+			errors.Is(err, collaboration.ErrDocumentCollaborationNotFound) {
+			return types.NewDocument(document), nil
+		}
+
+		return nil, fmt.Errorf("cannot load document collaboration heads: %w", err)
+	}
+
+	return types.NewDocumentWithHeads(
+		document,
+		collaboration.EncodeAutomergeHashes(heads),
+	), nil
 }

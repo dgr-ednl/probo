@@ -33,20 +33,24 @@ import (
 	"google.golang.org/api/googleapi"
 
 	"go.probo.inc/probo/pkg/accessreview/drivers"
-	"go.probo.inc/probo/pkg/connector/provider"
+	"go.probo.inc/probo/pkg/connectorprotocol/provider"
 	"go.probo.inc/probo/pkg/coredata"
 	"go.probo.inc/probo/pkg/gid"
 )
 
 var (
-	ErrNoConnectorAccount        = errors.New("connector has no account; discover and enable accounts on the connector")
-	ErrCampaignMissingSources    = errors.New("access review campaign missing scope sources")
-	ErrCampaignNotDraft          = errors.New("access review campaign not draft")
-	ErrCampaignNotDeletable      = errors.New("access review campaign not deletable")
-	ErrCampaignNotPendingActions = errors.New("access review campaign not pending actions")
-	ErrCampaignCompleted         = errors.New("access review campaign completed")
-	ErrCampaignCancelled         = errors.New("access review campaign cancelled")
-	ErrMissingOAuthScopes        = errors.New("missing required OAuth scopes")
+	ErrNoConnectorAccount            = errors.New("connector has no account; discover and enable accounts on the connector")
+	ErrOrganizationPickerUnsupported = errors.New("connector does not support organization picking")
+	ErrCampaignMissingSources        = errors.New("access review campaign missing scope sources")
+	ErrCampaignNotDraft              = errors.New("access review campaign not draft")
+	ErrCampaignNotDeletable          = errors.New("access review campaign not deletable")
+	ErrCampaignNotPendingActions     = errors.New("access review campaign not pending actions")
+	ErrCampaignCompleted             = errors.New("access review campaign completed")
+	ErrCampaignCancelled             = errors.New("access review campaign cancelled")
+	ErrCampaignSourceNotFetched      = errors.New("access review campaign source not fetched")
+	ErrCampaignSourceFetchNotFailed  = errors.New("access review campaign source fetch not failed")
+	ErrCampaignSourceNotConfigured   = errors.New("access review campaign source not configured")
+	ErrMissingOAuthScopes            = errors.New("missing required OAuth scopes")
 )
 
 type (
@@ -72,6 +76,20 @@ type (
 
 	CampaignCancelledError struct {
 		CampaignID gid.GID
+	}
+
+	CampaignSourceNotFetchedError struct {
+		CampaignID gid.GID
+		Sources    coredata.AccessReviewCampaignSources
+	}
+
+	CampaignSourceNotConfiguredError struct {
+		CampaignID gid.GID
+		Sources    coredata.AccessReviewCampaignSources
+	}
+
+	CampaignSourceFetchNotFailedError struct {
+		AccessReviewSourceID gid.GID
 	}
 
 	MissingOAuthScopesError struct {
@@ -134,7 +152,7 @@ func NewCampaignNotPendingActionsError(campaignID gid.GID) error {
 
 func (e *CampaignNotPendingActionsError) Error() string {
 	return fmt.Sprintf(
-		"access review campaign %q cannot be closed unless it is pending actions",
+		"access review campaign %q is not pending actions",
 		e.CampaignID,
 	)
 }
@@ -165,6 +183,66 @@ func (e *CampaignCancelledError) Error() string {
 
 func (e *CampaignCancelledError) Is(target error) bool {
 	return target == ErrCampaignCancelled
+}
+
+func NewCampaignSourceNotFetchedError(campaignID gid.GID, sources coredata.AccessReviewCampaignSources) error {
+	return &CampaignSourceNotFetchedError{CampaignID: campaignID, Sources: sources}
+}
+
+func (e *CampaignSourceNotFetchedError) Error() string {
+	return fmt.Sprintf(
+		"access review campaign %q cannot be closed while these sources have not been fetched: %s: retry the fetch or cancel the campaign",
+		e.CampaignID,
+		campaignSourceNames(e.Sources),
+	)
+}
+
+func (e *CampaignSourceNotFetchedError) Is(target error) bool {
+	return target == ErrCampaignSourceNotFetched
+}
+
+func NewCampaignSourceNotConfiguredError(campaignID gid.GID, sources coredata.AccessReviewCampaignSources) error {
+	return &CampaignSourceNotConfiguredError{CampaignID: campaignID, Sources: sources}
+}
+
+func (e *CampaignSourceNotConfiguredError) Error() string {
+	return fmt.Sprintf(
+		"access review campaign %q cannot be started while these sources have no organization selected on their connector: %s: select the organization on each source; if none is listed, have an owner of that organization grant Probo access, then reconnect the connector",
+		e.CampaignID,
+		campaignSourceNames(e.Sources),
+	)
+}
+
+func (e *CampaignSourceNotConfiguredError) Is(target error) bool {
+	return target == ErrCampaignSourceNotConfigured
+}
+
+func campaignSourceNames(sources coredata.AccessReviewCampaignSources) string {
+	names := make([]string, 0, len(sources))
+	for _, s := range sources {
+		if s.AccessReviewSourceID == nil {
+			names = append(names, fmt.Sprintf("%q (source deleted)", s.Name))
+		} else {
+			names = append(names, fmt.Sprintf("%q (%s)", s.Name, *s.AccessReviewSourceID))
+		}
+	}
+
+	return strings.Join(names, ", ")
+}
+
+func NewCampaignSourceFetchNotFailedError(accessReviewSourceID gid.GID) error {
+	return &CampaignSourceFetchNotFailedError{AccessReviewSourceID: accessReviewSourceID}
+}
+
+func (e *CampaignSourceFetchNotFailedError) Error() string {
+	return fmt.Sprintf(
+		"access source %q cannot be retried in this campaign: its last fetch did not fail",
+		e.AccessReviewSourceID,
+	)
+}
+
+func (e *CampaignSourceFetchNotFailedError) Is(target error) bool {
+	return target == ErrCampaignSourceFetchNotFailed
 }
 
 func NewMissingOAuthScopesError(scopes []string) error {

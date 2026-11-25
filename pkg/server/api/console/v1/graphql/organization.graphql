@@ -203,12 +203,30 @@ type Organization implements Node {
     connectors(filter: ConnectorFilter): [Connector!]! @goField(forceResolver: true)
     linearTeams(first: Int, after: String, query: String): LinearTeamConnection!
         @goField(forceResolver: true)
+    linearSettings: LinearSettings! @goField(forceResolver: true)
     linearIssues(
         teamId: String!
         first: Int
         after: String
         query: String
     ): LinearIssueConnection! @goField(forceResolver: true)
+    asanaTeams(first: Int, after: String, query: String): AsanaTeamConnection!
+        @goField(forceResolver: true)
+    asanaProjects(
+        teamId: String
+        first: Int
+        after: String
+        query: String
+    ): AsanaProjectConnection! @goField(forceResolver: true)
+    asanaTasks(
+        projectId: String!
+        first: Int
+        after: String
+        query: String
+    ): AsanaTaskConnection! @goField(forceResolver: true)
+    asanaProjectSetup(projectId: String!): AsanaProjectSetup
+        @goField(forceResolver: true)
+    asanaSettings: AsanaSettings! @goField(forceResolver: true)
     slackbotAvailable: Boolean! @goField(forceResolver: true)
     slackbotInstallation: SlackbotInstallation @goField(forceResolver: true)
     slackbotChannels(cursor: String): SlackbotChannelPage!
@@ -389,6 +407,14 @@ type Organization implements Node {
         orderBy: CompliancePortalOrder
     ): CompliancePortalConnection! @goField(forceResolver: true)
 
+    employeePortals(
+        first: Int
+        after: CursorKey
+        last: Int
+        before: CursorKey
+        orderBy: EmployeePortalOrder
+    ): EmployeePortalConnection @goField(forceResolver: true)
+
     cookieBanners(
         first: Int
         after: CursorKey
@@ -408,12 +434,15 @@ type Organization implements Node {
 
     thirdPartiesDocument: Document @goField(forceResolver: true)
 
+    deviceAgentVersions: [String!]! @goField(forceResolver: true)
+
     devices(
         first: Int
         after: CursorKey
         last: Int
         before: CursorKey
         orderBy: DeviceOrder
+        filter: DeviceFilter
     ): DeviceConnection! @goField(forceResolver: true)
 
     webhookSubscriptions(

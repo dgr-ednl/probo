@@ -18,6 +18,7 @@
 // OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 // SOFTWARE.
 
+import { CaretLeftIcon } from "@phosphor-icons/react";
 import {
   internalControlImplementationStatuses,
 } from "@probo/helpers";
@@ -25,7 +26,6 @@ import { usePageTitle } from "@probo/hooks";
 import { dateFormat, formatDuration } from "@probo/i18n";
 import {
   ActionDropdown,
-  Badge,
   Button,
   DropdownItem,
   IconCheckmark1,
@@ -45,6 +45,7 @@ import {
   useConfirm,
 } from "@probo/ui";
 import { InternalControlBadge } from "@probo/ui/src/Molecules/Badge/InternalControlBadge";
+import { Link } from "@probo/ui/src/v2/Link/Link";
 import { Suspense } from "react";
 import { useTranslation } from "react-i18next";
 import {
@@ -54,7 +55,7 @@ import {
   useLazyLoadQuery,
   usePreloadedQuery,
 } from "react-relay";
-import { Outlet, useNavigate, useParams } from "react-router";
+import { Outlet, useLocation, useNavigate, useParams } from "react-router";
 
 import type { InternalControlDetailPageNodeQuery } from "#/__generated__/core/InternalControlDetailPageNodeQuery.graphql";
 import type { InternalControlDetailPageTasksCountQuery } from "#/__generated__/core/InternalControlDetailPageTasksCountQuery.graphql";
@@ -85,7 +86,6 @@ export const internalControlNodeQuery = graphql`
       ... on InternalControl {
         name
         description
-        state
         code
         implementationStatus
         operatingFrequency {
@@ -154,30 +154,15 @@ function TasksCountBadge({ internalControlId }: { internalControlId: string }) {
 }
 
 function ReadOnlyImplementationStatus({
-  state,
   implementationStatus,
 }: {
-  state?: string | null;
   implementationStatus?: string | null;
 }) {
-  const { t } = useTranslation();
-
-  if (state === "NOT_STARTED" || state === "NOT_APPLICABLE" || state === "UNKNOWN") {
-    return <InternalControlBadge state={state} />;
-  }
-
-  if (implementationStatus === "OPERATING") {
-    return (
-      <Badge variant="success">
-        {t("internalControlDetailPage.implementationStatuses.operating")}
-      </Badge>
-    );
-  }
-
   if (
     implementationStatus === "NOT_IMPLEMENTED"
     || implementationStatus === "IN_PROGRESS"
     || implementationStatus === "IMPLEMENTED"
+    || implementationStatus === "OPERATING"
   ) {
     return <InternalControlBadge state={implementationStatus} />;
   }
@@ -198,6 +183,11 @@ export default function InternalControlDetailPage(props: Props) {
   usePageTitle(internalControl.name ?? "");
   const [deleteInternalControl] = useDeleteInternalControlMutation();
   const navigate = useNavigate();
+  const location = useLocation();
+  const listTo = {
+    pathname: `/organizations/${organizationId}/governance/internal-controls`,
+    search: location.search,
+  };
   const confirm = useConfirm();
   const [updateInternalControl, isUpdating] = useUpdateInternalControl();
   if (!internalControlId) {
@@ -226,7 +216,13 @@ export default function InternalControlDetailPage(props: Props) {
               connections: [connectionId],
             },
             onSuccess() {
-              void navigate(`/organizations/${organizationId}/governance/internal-controls`);
+              // The cursor may point at the deleted row or leave an empty
+              // page, so return to the first page with the same filters.
+              const search = new URLSearchParams(location.search);
+              search.delete("after");
+              search.delete("before");
+              search.delete("page");
+              void navigate({ pathname: listTo.pathname, search: search.toString() });
               resolve();
             },
           });
@@ -260,10 +256,18 @@ export default function InternalControlDetailPage(props: Props) {
 
   return (
     <div className="space-y-6">
+      <Link
+        to={listTo}
+        size={2}
+        color="neutral"
+        underline={false}
+        iconStart={<CaretLeftIcon />}
+      >
+        {t("internalControlDetailPage.actions.back")}
+      </Link>
       <PageHeader title={internalControl.name} description={internalControl.description}>
         {!internalControl.canUpdate && (
           <ReadOnlyImplementationStatus
-            state={internalControl.state}
             implementationStatus={internalControl.implementationStatus}
           />
         )}
@@ -367,7 +371,10 @@ export default function InternalControlDetailPage(props: Props) {
 
       <Tabs>
         <TabLink
-          to={`/organizations/${organizationId}/governance/internal-controls/${internalControlId}/evidences`}
+          to={{
+            pathname: `/organizations/${organizationId}/governance/internal-controls/${internalControlId}/evidences`,
+            search: location.search,
+          }}
         >
           <IconPageCheck size={20} />
           {t("internalControlDetailPage.tabs.evidences")}
@@ -375,7 +382,10 @@ export default function InternalControlDetailPage(props: Props) {
         </TabLink>
         {internalControl.canListTasks && (
           <TabLink
-            to={`/organizations/${organizationId}/governance/internal-controls/${internalControlId}/tasks`}
+            to={{
+              pathname: `/organizations/${organizationId}/governance/internal-controls/${internalControlId}/tasks`,
+              search: location.search,
+            }}
           >
             <IconCheckmark1 size={20} />
             {t("internalControlDetailPage.tabs.tasks")}
@@ -385,28 +395,40 @@ export default function InternalControlDetailPage(props: Props) {
           </TabLink>
         )}
         <TabLink
-          to={`/organizations/${organizationId}/governance/internal-controls/${internalControlId}/controls`}
+          to={{
+            pathname: `/organizations/${organizationId}/governance/internal-controls/${internalControlId}/controls`,
+            search: location.search,
+          }}
         >
           <IconFrame2 size={20} />
           {t("internalControlDetailPage.tabs.controls")}
           <TabBadge>{controlsCount}</TabBadge>
         </TabLink>
         <TabLink
-          to={`/organizations/${organizationId}/governance/internal-controls/${internalControlId}/risks`}
+          to={{
+            pathname: `/organizations/${organizationId}/governance/internal-controls/${internalControlId}/risks`,
+            search: location.search,
+          }}
         >
           <IconWarning size={20} />
           {t("internalControlDetailPage.tabs.risks")}
           <TabBadge>{risksCount}</TabBadge>
         </TabLink>
         <TabLink
-          to={`/organizations/${organizationId}/governance/internal-controls/${internalControlId}/documents`}
+          to={{
+            pathname: `/organizations/${organizationId}/governance/internal-controls/${internalControlId}/documents`,
+            search: location.search,
+          }}
         >
           <IconPageTextLine size={20} />
           {t("internalControlDetailPage.tabs.documents")}
           <TabBadge>{documentsCount}</TabBadge>
         </TabLink>
         <TabLink
-          to={`/organizations/${organizationId}/governance/internal-controls/${internalControlId}/third-parties`}
+          to={{
+            pathname: `/organizations/${organizationId}/governance/internal-controls/${internalControlId}/third-parties`,
+            search: location.search,
+          }}
         >
           <IconStore size={20} />
           {t("internalControlDetailPage.tabs.thirdParties")}

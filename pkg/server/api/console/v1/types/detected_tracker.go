@@ -29,13 +29,19 @@ import (
 type (
 	DetectedTrackerOrderBy OrderBy[coredata.DetectedTrackerOrderField]
 
+	DetectedTrackerFilter struct {
+		TrackerTypes []coredata.TrackerType
+	}
+
 	DetectedTrackerConnection struct {
 		TotalCount int
 		Edges      []*DetectedTrackerEdge
 		PageInfo   PageInfo
 
-		Resolver any
-		ParentID gid.GID
+		Resolver     any
+		ParentID     gid.GID
+		ForScan      bool
+		TrackerTypes []coredata.TrackerType
 	}
 )
 
@@ -59,6 +65,19 @@ func NewDetectedTrackerConnection(
 	}
 }
 
+func NewDetectedTrackerScanConnection(
+	p *page.Page[*coredata.DetectedTracker, coredata.DetectedTrackerOrderField],
+	parentType any,
+	scanID gid.GID,
+	trackerTypes []coredata.TrackerType,
+) *DetectedTrackerConnection {
+	conn := NewDetectedTrackerConnection(p, parentType, scanID)
+	conn.ForScan = true
+	conn.TrackerTypes = trackerTypes
+
+	return conn
+}
+
 func NewDetectedTrackerEdge(
 	dt *coredata.DetectedTracker,
 	orderBy coredata.DetectedTrackerOrderField,
@@ -71,14 +90,20 @@ func NewDetectedTrackerEdge(
 
 func NewDetectedTrackerNode(dt *coredata.DetectedTracker) *DetectedTracker {
 	return &DetectedTracker{
-		ID:             dt.ID,
-		Identifier:     dt.Identifier,
-		InitiatorURL:   dt.InitiatorURL,
-		CookieDomain:   dt.CookieDomain,
-		HostOnly:       dt.HostOnly,
-		MaxAgeSeconds:  dt.MaxAgeSeconds,
-		Source:         dt.Source,
-		LastDetectedAt: dt.LastDetectedAt,
-		CreatedAt:      dt.CreatedAt,
+		ID:            dt.ID,
+		Identifier:    dt.Identifier,
+		InitiatorURL:  dt.InitiatorURL,
+		CookieDomain:  dt.CookieDomain,
+		HostOnly:      dt.HostOnly,
+		MaxAgeSeconds: dt.MaxAgeSeconds,
+		Source:        dt.Source,
+		ObservedBy:    dt.ObservedBy,
+		ValueSize:     dt.ValueSize,
+		HTTPOnly:      dt.HTTPOnly,
+		Secure:        dt.Secure,
+		SameSite:      dt.SameSite,
+		Partitioned:   dt.Partitioned,
+		SetByURL:      dt.SetByURL,
+		CreatedAt:     dt.CreatedAt,
 	}
 }

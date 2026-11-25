@@ -21,7 +21,6 @@
 package list
 
 import (
-	"encoding/json"
 	"fmt"
 
 	"github.com/spf13/cobra"
@@ -30,7 +29,7 @@ import (
 )
 
 const listQuery = `
-query($id: ID!, $first: Int, $after: CursorKey, $orderBy: TaskOrder, $filter: TaskFilter) {
+query TaskList($id: ID!, $first: Int, $after: CursorKey, $orderBy: TaskOrder, $filter: TaskFilter) {
   node(id: $id) {
     __typename
     ... on Organization {
@@ -67,6 +66,7 @@ func NewCmdList(f *cmdutil.Factory) *cobra.Command {
 	var (
 		flagOrg        string
 		flagLimit      int
+		flagAfter      string
 		flagOrderBy    string
 		flagOrderDir   string
 		flagQuery      string
@@ -96,30 +96,18 @@ func NewCmdList(f *cmdutil.Factory) *cobra.Command {
 				return err
 			}
 
-			cfg, err := f.Config()
+			if err := cmdutil.ValidateLimit(flagLimit); err != nil {
+				return err
+			}
+
+			client, hc, err := f.GraphQLClient(cmdutil.ConsoleEndpoint)
 			if err != nil {
 				return err
 			}
 
-			host, hc, err := cfg.DefaultHost()
+			flagOrg, err = cmdutil.ResolveOrganization(flagOrg, hc.Organization)
 			if err != nil {
 				return err
-			}
-
-			client := api.NewClient(
-				host,
-				hc.Token,
-				"/api/console/v1/graphql",
-				cfg.HTTPTimeoutDuration(),
-				cmdutil.TokenRefreshOption(cfg, host, hc),
-			)
-
-			if flagOrg == "" {
-				flagOrg = hc.Organization
-			}
-
-			if flagOrg == "" {
-				return fmt.Errorf("organization is required; pass --org or set a default with 'prb auth login'")
 			}
 
 			variables := map[string]any{
@@ -162,83 +150,52 @@ func NewCmdList(f *cmdutil.Factory) *cobra.Command {
 				variables["filter"] = filter
 			}
 
-			tasks, totalCount, err := api.Paginate(
+			tasks, totalCount, nextCursor, err := api.Paginate(
 				client,
 				listQuery,
 				variables,
 				flagLimit,
-				func(data json.RawMessage) (*api.Connection[task], error) {
-					var resp struct {
-						Node *struct {
-							Typename string               `json:"__typename"`
-							Tasks    api.Connection[task] `json:"tasks"`
-						} `json:"node"`
-					}
-					if err := json.Unmarshal(data, &resp); err != nil {
-						return nil, err
-					}
-
-					if resp.Node == nil {
-						return nil, fmt.Errorf("organization %s not found", flagOrg)
-					}
-
-					if resp.Node.Typename != "Organization" {
-						return nil, fmt.Errorf("expected Organization node, got %s", resp.Node.Typename)
-					}
-
-					return &resp.Node.Tasks, nil
-				},
+				flagAfter,
+				api.NodeConnection[task]("tasks", "Organization", fmt.Sprintf("organization %s not found", flagOrg)),
 			)
 			if err != nil {
 				return err
 			}
 
-			if *flagOutput == cmdutil.OutputJSON {
-				return cmdutil.PrintJSON(f.IOStreams.Out, tasks)
-			}
+			return cmdutil.PrintList(
+				f.IOStreams,
+				*flagOutput,
+				tasks,
+				totalCount,
+				cmdutil.ListView[task]{
+					Empty:      "No tasks found.",
+					Noun:       "tasks",
+					NextCursor: nextCursor,
+					Headers:    []string{"ID", "NAME", "STATE", "PRIORITY", "DEADLINE"},
+					Row: func(t task) ([]string, error) {
+						deadline := ""
+						if t.Deadline != nil {
+							deadline = *t.Deadline
+						}
 
-			if len(tasks) == 0 {
-				_, _ = fmt.Fprintln(f.IOStreams.Out, "No tasks found.")
-				return nil
-			}
-
-			rows := make([][]string, 0, len(tasks))
-			for _, t := range tasks {
-				deadline := ""
-				if t.Deadline != nil {
-					deadline = *t.Deadline
-				}
-
-				rows = append(rows, []string{
-					t.ID,
-					t.Name,
-					t.State,
-					t.Priority,
-					deadline,
-				})
-			}
-
-			t := cmdutil.NewTable("ID", "NAME", "STATE", "PRIORITY", "DEADLINE").Rows(rows...)
-
-			_, _ = fmt.Fprintln(f.IOStreams.Out, t)
-
-			if totalCount > len(tasks) {
-				_, _ = fmt.Fprintf(
-					f.IOStreams.ErrOut,
-					"\nShowing %d of %d tasks\n",
-					len(tasks),
-					totalCount,
-				)
-			}
-
-			return nil
+						return []string{
+							t.ID,
+							t.Name,
+							t.State,
+							t.Priority,
+							deadline,
+						}, nil
+					},
+				},
+			)
 		},
 	}
 
-	cmd.Flags().StringVar(&flagOrg, "org", "", "Organization ID")
+	cmdutil.AddOrganizationFlag(cmd, &flagOrg, "Organization ID")
 	cmd.Flags().IntVarP(&flagLimit, "limit", "L", 30, "Maximum number of tasks to list")
+	cmdutil.AddAfterFlag(cmd, &flagAfter)
 	cmd.Flags().StringVar(&flagOrderBy, "order-by", "", "Order by field (PRIORITY_RANK, CREATED_AT)")
-	cmd.Flags().StringVar(&flagOrderDir, "order-direction", "DESC", "Sort direction (ASC, DESC)")
+	cmdutil.AddOrderDirectionFlag(cmd, &flagOrderDir, "DESC")
 	cmd.Flags().StringVarP(&flagQuery, "query", "q", "", "Search tasks by name")
 	cmd.Flags().StringVar(&flagState, "state", "", "Filter by state (BACKLOG, TODO, IN_PROGRESS, DONE, CANCELED, DUPLICATE)")
 	cmd.Flags().StringVar(&flagAssignedTo, "assigned-to", "", "Filter by assigned profile ID")

@@ -40,7 +40,6 @@ type (
 		OrganizationID               gid.GID                      `db:"organization_id"`
 		AccessReviewCampaignID       gid.GID                      `db:"access_review_campaign_id"`
 		AccessReviewCampaignSourceID gid.GID                      `db:"access_review_campaign_source_id"`
-		IdentityID                   *gid.GID                     `db:"identity_id"`
 		Email                        string                       `db:"email"`
 		FullName                     string                       `db:"full_name"`
 		Roles                        []string                     `db:"roles"`
@@ -127,7 +126,6 @@ SELECT
     organization_id,
     access_review_campaign_id,
     access_review_campaign_source_id,
-    identity_id,
     email,
     full_name,
     roles,
@@ -180,109 +178,37 @@ LIMIT 1;
 	return nil
 }
 
-func (e *AccessReviewEntry) Insert(
+func AccessReviewCampaignIDsByEntryIDs(
 	ctx context.Context,
-	conn pg.Tx,
+	conn pg.Querier,
 	scope Scoper,
-) error {
+	entryIDs []gid.GID,
+) ([]gid.GID, error) {
 	q := `
-INSERT INTO
-    access_review_entries (
-        id,
-        tenant_id,
-        organization_id,
-        access_review_campaign_id,
-        access_review_campaign_source_id,
-        identity_id,
-        email,
-        full_name,
-        roles,
-        job_title,
-        is_admin,
-        mfa_status,
-        auth_method,
-        account_type,
-        active,
-        last_login,
-        account_created_at,
-        external_id,
-        account_key,
-        flags,
-        flag_reasons,
-        decision,
-        decision_note,
-        decided_by,
-        decided_at,
-        created_at,
-        updated_at
-    )
-VALUES (
-    @id,
-    @tenant_id,
-    @organization_id,
-    @access_review_campaign_id,
-    @access_review_campaign_source_id,
-    @identity_id,
-    @email,
-    @full_name,
-    COALESCE(@roles, '{}'::TEXT[]),
-    @job_title,
-    @is_admin,
-    @mfa_status,
-    @auth_method,
-    @account_type,
-    COALESCE(@active, TRUE),
-    @last_login,
-    @account_created_at,
-    @external_id,
-    @account_key,
-    @flags,
-    @flag_reasons,
-    @decision,
-    @decision_note,
-    @decided_by,
-    @decided_at,
-    @created_at,
-    @updated_at
-);
+SELECT DISTINCT
+    access_review_campaign_id
+FROM
+    access_review_entries
+WHERE
+    %s
+    AND id = ANY(@ids::text[])
 `
+	q = fmt.Sprintf(q, scope.SQLFragment())
 
-	args := pgx.StrictNamedArgs{
-		"id":                               e.ID,
-		"tenant_id":                        scope.GetTenantID(),
-		"organization_id":                  e.OrganizationID,
-		"access_review_campaign_id":        e.AccessReviewCampaignID,
-		"access_review_campaign_source_id": e.AccessReviewCampaignSourceID,
-		"identity_id":                      e.IdentityID,
-		"email":                            e.Email,
-		"full_name":                        e.FullName,
-		"roles":                            e.Roles,
-		"job_title":                        e.JobTitle,
-		"is_admin":                         e.IsAdmin,
-		"mfa_status":                       e.MFAStatus,
-		"auth_method":                      e.AuthMethod,
-		"account_type":                     e.AccountType,
-		"active":                           e.Active,
-		"last_login":                       e.LastLogin,
-		"account_created_at":               e.AccountCreatedAt,
-		"external_id":                      e.ExternalID,
-		"account_key":                      e.AccountKey,
-		"flags":                            e.Flags,
-		"flag_reasons":                     e.FlagReasons,
-		"decision":                         e.Decision,
-		"decision_note":                    e.DecisionNote,
-		"decided_by":                       e.DecidedBy,
-		"decided_at":                       e.DecidedAt,
-		"created_at":                       e.CreatedAt,
-		"updated_at":                       e.UpdatedAt,
-	}
+	args := pgx.StrictNamedArgs{"ids": entryIDs}
+	maps.Copy(args, scope.SQLArguments())
 
-	_, err := conn.Exec(ctx, q, args)
+	rows, err := conn.Query(ctx, q, args)
 	if err != nil {
-		return fmt.Errorf("cannot insert access_entry: %w", err)
+		return nil, fmt.Errorf("cannot query access_review_entries: %w", err)
 	}
 
-	return nil
+	campaignIDs, err := pgx.CollectRows(rows, pgx.RowTo[gid.GID])
+	if err != nil {
+		return nil, fmt.Errorf("cannot collect campaign ids: %w", err)
+	}
+
+	return campaignIDs, nil
 }
 
 func (e *AccessReviewEntry) Update(
@@ -344,7 +270,6 @@ SELECT
     organization_id,
     access_review_campaign_id,
     access_review_campaign_source_id,
-    identity_id,
     email,
     full_name,
     roles,
@@ -411,7 +336,6 @@ SELECT
     organization_id,
     access_review_campaign_id,
     access_review_campaign_source_id,
-    identity_id,
     email,
     full_name,
     roles,
@@ -524,25 +448,6 @@ WHERE
 	return count, nil
 }
 
-func (e *AccessReviewEntry) LoadOrganizationID(
-	ctx context.Context,
-	conn pg.Querier,
-	entryID gid.GID,
-) (gid.GID, error) {
-	q := `SELECT organization_id FROM access_review_entries WHERE id = $1 LIMIT 1;`
-
-	var organizationID gid.GID
-	if err := conn.QueryRow(ctx, q, entryID).Scan(&organizationID); err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
-			return gid.GID{}, ErrResourceNotFound
-		}
-
-		return gid.GID{}, fmt.Errorf("cannot load organization id for access entry: %w", err)
-	}
-
-	return organizationID, nil
-}
-
 func (e *AccessReviewEntry) UpdateFlags(
 	ctx context.Context,
 	conn pg.Tx,
@@ -599,7 +504,6 @@ INSERT INTO access_review_entries (
     organization_id,
     access_review_campaign_id,
     access_review_campaign_source_id,
-    identity_id,
     email,
     full_name,
     roles,
@@ -627,7 +531,6 @@ INSERT INTO access_review_entries (
     @organization_id,
     @access_review_campaign_id,
     @access_review_campaign_source_id,
-    @identity_id,
     @email,
     @full_name,
     COALESCE(@roles, '{}'::TEXT[]),
@@ -672,7 +575,6 @@ ON CONFLICT (access_review_campaign_source_id, account_key) DO UPDATE SET
 		"organization_id":                  e.OrganizationID,
 		"access_review_campaign_id":        e.AccessReviewCampaignID,
 		"access_review_campaign_source_id": e.AccessReviewCampaignSourceID,
-		"identity_id":                      e.IdentityID,
 		"email":                            e.Email,
 		"full_name":                        e.FullName,
 		"roles":                            e.Roles,
@@ -701,71 +603,4 @@ ON CONFLICT (access_review_campaign_source_id, account_key) DO UPDATE SET
 	}
 
 	return nil
-}
-
-// LoadMembershipAccountsByOrganizationID loads IAM membership accounts for the
-// given organization.
-type MembershipAccount struct {
-	ID        gid.GID
-	Email     string
-	FullName  string
-	State     string
-	Role      string
-	CreatedAt time.Time
-}
-
-func LoadMembershipAccountsByOrganizationID(
-	ctx context.Context,
-	conn pg.Querier,
-	scope Scoper,
-	organizationID gid.GID,
-) ([]MembershipAccount, error) {
-	q := `
-SELECT
-    m.id,
-    i.email_address,
-    i.full_name,
-    m.state,
-    m.role,
-    m.created_at
-FROM
-    iam_memberships m
-JOIN
-    identities i ON i.id = m.identity_id
-WHERE
-    m.%s
-    AND m.organization_id = @organization_id
-    AND m.state = 'ACTIVE'
-ORDER BY
-    i.email_address ASC
-`
-	q = fmt.Sprintf(q, scope.SQLFragment())
-
-	args := pgx.StrictNamedArgs{
-		"organization_id": organizationID,
-	}
-	maps.Copy(args, scope.SQLArguments())
-
-	rows, err := conn.Query(ctx, q, args)
-	if err != nil {
-		return nil, fmt.Errorf("cannot query membership accounts: %w", err)
-	}
-	defer rows.Close()
-
-	var result []MembershipAccount
-
-	for rows.Next() {
-		var account MembershipAccount
-		if err := rows.Scan(&account.ID, &account.Email, &account.FullName, &account.State, &account.Role, &account.CreatedAt); err != nil {
-			return nil, fmt.Errorf("cannot scan membership account: %w", err)
-		}
-
-		result = append(result, account)
-	}
-
-	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("cannot iterate membership accounts: %w", err)
-	}
-
-	return result, nil
 }

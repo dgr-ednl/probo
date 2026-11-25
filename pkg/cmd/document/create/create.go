@@ -31,18 +31,12 @@ import (
 )
 
 const createMutation = `
-mutation($input: CreateDocumentInput!) {
+mutation DocumentCreate($input: CreateDocumentInput!) {
   createDocument(input: $input) {
     documentEdge {
       node {
         id
-      }
-    }
-    documentVersionEdge {
-      node {
         title
-        documentType
-        classification
       }
     }
   }
@@ -53,16 +47,10 @@ type createResponse struct {
 	CreateDocument struct {
 		DocumentEdge struct {
 			Node struct {
-				ID string `json:"id"`
+				ID    string `json:"id"`
+				Title string `json:"title"`
 			} `json:"node"`
 		} `json:"documentEdge"`
-		DocumentVersionEdge struct {
-			Node struct {
-				Title          string `json:"title"`
-				DocumentType   string `json:"documentType"`
-				Classification string `json:"classification"`
-			} `json:"node"`
-		} `json:"documentVersionEdge"`
 	} `json:"createDocument"`
 }
 
@@ -100,14 +88,12 @@ func NewCmdCreate(f *cmdutil.Factory) *cobra.Command {
 				hc.Token,
 				"/api/console/v1/graphql",
 				cfg.HTTPTimeoutDuration(),
+				cmdutil.TokenRefreshOption(cfg, host, hc),
 			)
 
-			if flagOrg == "" {
-				flagOrg = hc.Organization
-			}
-
-			if flagOrg == "" {
-				return fmt.Errorf("organization is required; pass --org or set a default with 'prb auth login'")
+			flagOrg, err = cmdutil.ResolveOrganization(flagOrg, hc.Organization)
+			if err != nil {
+				return err
 			}
 
 			if f.IOStreams.IsInteractive() {
@@ -195,7 +181,12 @@ func NewCmdCreate(f *cmdutil.Factory) *cobra.Command {
 			}
 
 			if flagContent != "" {
-				input["content"] = flagContent
+				content, err := cmdutil.CLIContent(flagContent)
+				if err != nil {
+					return fmt.Errorf("cannot read content: %w", err)
+				}
+
+				input["content"] = content
 			}
 
 			data, err := client.Do(
@@ -212,21 +203,20 @@ func NewCmdCreate(f *cmdutil.Factory) *cobra.Command {
 			}
 
 			doc := resp.CreateDocument.DocumentEdge.Node
-			ver := resp.CreateDocument.DocumentVersionEdge.Node
 			_, _ = fmt.Fprintf(
 				f.IOStreams.Out,
 				"Created document %s (%s)\n",
 				doc.ID,
-				ver.Title,
+				doc.Title,
 			)
 
 			return nil
 		},
 	}
 
-	cmd.Flags().StringVar(&flagOrg, "org", "", "Organization ID")
+	cmdutil.AddOrganizationFlag(cmd, &flagOrg, "Organization ID")
 	cmd.Flags().StringVar(&flagTitle, "title", "", "Document title")
-	cmd.Flags().StringVar(&flagContent, "content", "", "Document content")
+	cmd.Flags().StringVar(&flagContent, "content", "", "Document content as markdown or ProseMirror JSON. Images and links to /api/files/v1/{id} are kept")
 	cmd.Flags().StringVar(&flagDocumentType, "document-type", "", "Document type: OTHER, GOVERNANCE, POLICY, PROCEDURE, PLAN, REGISTER, RECORD, REPORT, TEMPLATE")
 	cmd.Flags().StringVar(&flagClassification, "classification", "", "Classification: PUBLIC, INTERNAL, CONFIDENTIAL, SECRET")
 

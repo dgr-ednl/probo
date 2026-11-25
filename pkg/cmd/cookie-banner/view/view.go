@@ -23,6 +23,7 @@ package view
 import (
 	"encoding/json"
 	"fmt"
+	"strings"
 
 	"github.com/charmbracelet/lipgloss"
 	"github.com/spf13/cobra"
@@ -31,7 +32,7 @@ import (
 )
 
 const viewQuery = `
-query($id: ID!) {
+query CookieBannerView($id: ID!, $days: Int) {
   node(id: $id) {
     __typename
     ... on CookieBanner {
@@ -43,6 +44,7 @@ query($id: ID!) {
       privacyPolicyUrl
       consentExpiryDays
       showBranding
+      forceOptIn
       capabilities {
         resourceReporting
         tcf
@@ -51,6 +53,13 @@ query($id: ID!) {
       defaultLanguage
       publisherCountryCode
       tcfCmpId
+      dailyPageLoads(days: $days) {
+        day
+        pageLoads {
+          family
+          count
+        }
+      }
       createdAt
       updatedAt
     }
@@ -69,6 +78,7 @@ type viewResponse struct {
 		PrivacyPolicyUrl  *string `json:"privacyPolicyUrl"`
 		ConsentExpiryDays int     `json:"consentExpiryDays"`
 		ShowBranding      bool    `json:"showBranding"`
+		ForceOptIn        bool    `json:"forceOptIn"`
 		Capabilities      struct {
 			ResourceReporting bool `json:"resourceReporting"`
 			TCF               bool `json:"tcf"`
@@ -77,13 +87,23 @@ type viewResponse struct {
 		DefaultLanguage      string `json:"defaultLanguage"`
 		PublisherCountryCode string `json:"publisherCountryCode"`
 		TcfCmpId             int    `json:"tcfCmpId"`
-		CreatedAt            string `json:"createdAt"`
-		UpdatedAt            string `json:"updatedAt"`
+		DailyPageLoads       []struct {
+			Day       string `json:"day"`
+			PageLoads []struct {
+				Family string `json:"family"`
+				Count  int    `json:"count"`
+			} `json:"pageLoads"`
+		} `json:"dailyPageLoads"`
+		CreatedAt string `json:"createdAt"`
+		UpdatedAt string `json:"updatedAt"`
 	} `json:"node"`
 }
 
 func NewCmdView(f *cmdutil.Factory) *cobra.Command {
-	var flagOutput *string
+	var (
+		flagDays   int
+		flagOutput *string
+	)
 
 	cmd := &cobra.Command{
 		Use:   "view <id>",
@@ -92,6 +112,10 @@ func NewCmdView(f *cmdutil.Factory) *cobra.Command {
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if err := cmdutil.ValidateOutputFlag(flagOutput); err != nil {
 				return err
+			}
+
+			if flagDays < 1 || flagDays > 90 {
+				return fmt.Errorf("--days must be between 1 and 90")
 			}
 
 			cfg, err := f.Config()
@@ -112,7 +136,13 @@ func NewCmdView(f *cmdutil.Factory) *cobra.Command {
 				cmdutil.TokenRefreshOption(cfg, host, hc),
 			)
 
-			data, err := client.Do(viewQuery, map[string]any{"id": args[0]})
+			data, err := client.Do(
+				viewQuery,
+				map[string]any{
+					"id":   args[0],
+					"days": flagDays,
+				},
+			)
 			if err != nil {
 				return err
 			}
@@ -148,12 +178,32 @@ func NewCmdView(f *cmdutil.Factory) *cobra.Command {
 				_, _ = fmt.Fprintf(out, "%s%d\n", label.Render("TCF CMP ID:"), v.TcfCmpId)
 			}
 
+			_, _ = fmt.Fprintf(out, "%s%t\n", label.Render("Force Opt-In:"), v.ForceOptIn)
 			_, _ = fmt.Fprintf(out, "%s%t\n", label.Render("Resource Reporting:"), v.Capabilities.ResourceReporting)
 			_, _ = fmt.Fprintf(out, "%s%t\n", label.Render("CORSless:"), v.Capabilities.Corsless)
 
 			_, _ = fmt.Fprintf(out, "%s%s\n", label.Render("Cookie Policy:"), v.CookiePolicyUrl)
 			if v.PrivacyPolicyUrl != nil && *v.PrivacyPolicyUrl != "" {
 				_, _ = fmt.Fprintf(out, "%s%s\n", label.Render("Privacy Policy:"), *v.PrivacyPolicyUrl)
+			}
+
+			_, _ = fmt.Fprintf(out, "%s\n", label.Render(fmt.Sprintf("Daily (%d days):", flagDays)))
+
+			for _, day := range v.DailyPageLoads {
+				total := 0
+
+				parts := make([]string, 0, len(day.PageLoads))
+				for _, load := range day.PageLoads {
+					total += load.Count
+					parts = append(parts, fmt.Sprintf("%s %d", load.Family, load.Count))
+				}
+
+				detail := "none"
+				if total > 0 {
+					detail = fmt.Sprintf("%d  %s", total, strings.Join(parts, ", "))
+				}
+
+				_, _ = fmt.Fprintf(out, "%s%s  %s\n", label.Render(""), cmdutil.FormatUTCDay(day.Day), detail)
 			}
 
 			_, _ = fmt.Fprintln(out)
@@ -164,6 +214,7 @@ func NewCmdView(f *cmdutil.Factory) *cobra.Command {
 		},
 	}
 
+	cmd.Flags().IntVar(&flagDays, "days", 7, "Number of UTC days of page loads, today included (at most 90)")
 	flagOutput = cmdutil.AddOutputFlag(cmd)
 
 	return cmd

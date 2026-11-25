@@ -34,6 +34,11 @@ import * as listGVLCatalogOp from './listGVLCatalog.operation';
 import * as listGVLVendorsOp from './listGVLVendors.operation';
 import * as addGVLVendorOp from './addGVLVendor.operation';
 import * as removeGVLVendorOp from './removeGVLVendor.operation';
+import * as getScanOp from './getScan.operation';
+import * as getScansOp from './getScans.operation';
+import * as getScanResourcesOp from './getScanResources.operation';
+import * as getScanTrackersOp from './getScanTrackers.operation';
+import * as requestScanOp from './requestScan.operation';
 
 export const description: INodeProperties[] = [
 	{
@@ -96,6 +101,30 @@ export const description: INodeProperties[] = [
 				action: 'Get many cookie banners',
 			},
 			{
+				name: 'Get Scan',
+				value: 'getScan',
+				description: 'Get a cookie banner scan',
+				action: 'Get a cookie banner scan',
+			},
+			{
+				name: 'Get Scan Resources',
+				value: 'getScanResources',
+				description: 'Get resources stamped on a cookie banner scan',
+				action: 'Get cookie banner scan resources',
+			},
+			{
+				name: 'Get Scan Trackers',
+				value: 'getScanTrackers',
+				description: 'Get detections stamped on a cookie banner scan',
+				action: 'Get cookie banner scan trackers',
+			},
+			{
+				name: 'Get Scans',
+				value: 'getScans',
+				description: 'Get scans for a cookie banner',
+				action: 'Get cookie banner scans',
+			},
+			{
 				name: 'List GVL Catalog',
 				value: 'listGVLCatalog',
 				description: 'List IAB GVL vendors from the global catalog',
@@ -124,6 +153,12 @@ export const description: INodeProperties[] = [
 				value: 'removeGVLVendor',
 				description: 'Remove an IAB GVL vendor from a cookie banner',
 				action: 'Remove a GVL vendor',
+			},
+			{
+				name: 'Request Scan',
+				value: 'requestScan',
+				description: 'Queue a scan for a cookie banner',
+				action: 'Request a cookie banner scan',
 			},
 			{
 				name: 'Translate',
@@ -155,6 +190,11 @@ export const description: INodeProperties[] = [
 	...listGVLVendorsOp.description,
 	...addGVLVendorOp.description,
 	...removeGVLVendorOp.description,
+	...getScanOp.description,
+	...getScansOp.description,
+	...getScanResourcesOp.description,
+	...getScanTrackersOp.description,
+	...requestScanOp.description,
 ];
 
 export {
@@ -173,4 +213,9 @@ export {
 	listGVLVendorsOp as listGVLVendors,
 	addGVLVendorOp as addGVLVendor,
 	removeGVLVendorOp as removeGVLVendor,
+	getScanOp as getScan,
+	getScansOp as getScans,
+	getScanResourcesOp as getScanResources,
+	getScanTrackersOp as getScanTrackers,
+	requestScanOp as requestScan,
 };

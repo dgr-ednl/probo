@@ -20,22 +20,19 @@
 
 import type { INodeProperties, IExecuteFunctions, INodeExecutionData } from 'n8n-workflow';
 import { proboApiRequest } from '../../GenericFunctions';
+import { riskLocator, organizationLocator } from '../../locators';
 
 export const description: INodeProperties[] = [
-	{
-		displayName: 'Risk ID',
-		name: 'riskId',
-		type: 'string',
-		displayOptions: {
-			show: {
-				resource: ['risk'],
-				operation: ['update'],
-			},
-		},
-		default: '',
-		description: 'The ID of the risk to update',
-		required: true,
-	},
+	organizationLocator({
+		resource: ['risk'],
+		operation: ['update'],
+		required: false,
+		description: 'Organization to search in. Leave this empty when entering an ID.',
+	}),
+	riskLocator({
+		resource: ['risk'],
+		operation: ['update'],
+	}),
 	{
 		displayName: 'Name',
 		name: 'name',
@@ -63,38 +60,6 @@ export const description: INodeProperties[] = [
 		description: 'The category of the risk',
 	},
 	{
-		displayName: 'Treatment',
-		name: 'treatment',
-		type: 'options',
-		displayOptions: {
-			show: {
-				resource: ['risk'],
-				operation: ['update'],
-			},
-		},
-		options: [
-			{ name: '(Unchanged)', value: '' },
-			{
-				name: 'Accepted',
-				value: 'ACCEPTED',
-			},
-			{
-				name: 'Avoided',
-				value: 'AVOIDED',
-			},
-			{
-				name: 'Mitigated',
-				value: 'MITIGATED',
-			},
-			{
-				name: 'Transferred',
-				value: 'TRANSFERRED',
-			},
-		],
-		default: '',
-		description: 'The treatment strategy for the risk',
-	},
-	{
 		displayName: 'Additional Fields',
 		name: 'additionalFields',
 		type: 'collection',
@@ -114,16 +79,16 @@ export const description: INodeProperties[] = [
 				options: [
 					{ name: '(Clear)', value: '' },
 					{
+						name: 'Not Applicable',
+						value: 'NOT_APPLICABLE',
+					},
+					{
 						name: 'Primary',
 						value: 'PRIMARY',
 					},
 					{
 						name: 'Secondary',
 						value: 'SECONDARY',
-					},
-					{
-						name: 'Not Applicable',
-						value: 'NOT_APPLICABLE',
 					},
 				],
 				default: '',
@@ -136,16 +101,16 @@ export const description: INodeProperties[] = [
 				options: [
 					{ name: '(Clear)', value: '' },
 					{
+						name: 'Not Applicable',
+						value: 'NOT_APPLICABLE',
+					},
+					{
 						name: 'Primary',
 						value: 'PRIMARY',
 					},
 					{
 						name: 'Secondary',
 						value: 'SECONDARY',
-					},
-					{
-						name: 'Not Applicable',
-						value: 'NOT_APPLICABLE',
 					},
 				],
 				default: '',
@@ -165,6 +130,10 @@ export const description: INodeProperties[] = [
 				options: [
 					{ name: '(Clear)', value: '' },
 					{
+						name: 'Not Applicable',
+						value: 'NOT_APPLICABLE',
+					},
+					{
 						name: 'Primary',
 						value: 'PRIMARY',
 					},
@@ -172,35 +141,9 @@ export const description: INodeProperties[] = [
 						name: 'Secondary',
 						value: 'SECONDARY',
 					},
-					{
-						name: 'Not Applicable',
-						value: 'NOT_APPLICABLE',
-					},
 				],
 				default: '',
 				description: 'The integrity classification for the risk',
-			},
-			{
-				displayName: 'Initial Impact',
-				name: 'inherentImpact',
-				type: 'number',
-				typeOptions: {
-					minValue: 1,
-					maxValue: 5,
-				},
-				default: 1,
-				description: 'The initial impact of the risk (1-5)',
-			},
-			{
-				displayName: 'Initial Likelihood',
-				name: 'inherentLikelihood',
-				type: 'number',
-				typeOptions: {
-					minValue: 1,
-					maxValue: 5,
-				},
-				default: 1,
-				description: 'The initial likelihood of the risk (1-5)',
 			},
 			{
 				displayName: 'Note',
@@ -208,35 +151,6 @@ export const description: INodeProperties[] = [
 				type: 'string',
 				default: '',
 				description: 'Additional notes about the risk',
-			},
-			{
-				displayName: 'Owner ID',
-				name: 'ownerId',
-				type: 'string',
-				default: '',
-				description: 'The ID of the person who owns this risk',
-			},
-			{
-				displayName: 'Residual Impact',
-				name: 'residualImpact',
-				type: 'number',
-				typeOptions: {
-					minValue: 1,
-					maxValue: 5,
-				},
-				default: 1,
-				description: 'The residual impact of the risk (1-5)',
-			},
-			{
-				displayName: 'Residual Likelihood',
-				name: 'residualLikelihood',
-				type: 'number',
-				typeOptions: {
-					minValue: 1,
-					maxValue: 5,
-				},
-				default: 1,
-				description: 'The residual likelihood of the risk (1-5)',
 			},
 		],
 	},
@@ -246,20 +160,14 @@ export async function execute(
 	this: IExecuteFunctions,
 	itemIndex: number,
 ): Promise<INodeExecutionData> {
-	const riskId = this.getNodeParameter('riskId', itemIndex) as string;
+	const riskId = this.getNodeParameter('riskId', itemIndex, '', { extractValue: true }) as string;
 	const name = this.getNodeParameter('name', itemIndex, '') as string;
 	const category = this.getNodeParameter('category', itemIndex, '') as string;
-	const treatment = this.getNodeParameter('treatment', itemIndex, '') as string;
 	const additionalFields = this.getNodeParameter('additionalFields', itemIndex, {}) as {
 		description?: string;
-		ownerId?: string;
 		availability?: string;
 		integrity?: string;
 		confidentiality?: string;
-		inherentLikelihood?: number;
-		inherentImpact?: number;
-		residualLikelihood?: number;
-		residualImpact?: number;
 		note?: string;
 	};
 
@@ -272,16 +180,9 @@ export async function execute(
 					name
 					description
 					category
-					treatment
 					availability
 					integrity
 					confidentiality
-					inherentLikelihood
-					inherentImpact
-					inherentRiskScore
-					residualLikelihood
-					residualImpact
-					residualRiskScore
 					note
 					createdAt
 					updatedAt
@@ -293,16 +194,10 @@ export async function execute(
 	const input: Record<string, unknown> = { id: riskId };
 	if (name) input.name = name;
 	if (category) input.category = category;
-	if (treatment) input.treatment = treatment;
 	if (additionalFields.description !== undefined) input.description = additionalFields.description === '' ? null : additionalFields.description;
-	if (additionalFields.ownerId !== undefined) input.ownerId = additionalFields.ownerId === '' ? null : additionalFields.ownerId;
 	if (additionalFields.availability !== undefined) input.availability = additionalFields.availability === '' ? null : additionalFields.availability;
 	if (additionalFields.integrity !== undefined) input.integrity = additionalFields.integrity === '' ? null : additionalFields.integrity;
 	if (additionalFields.confidentiality !== undefined) input.confidentiality = additionalFields.confidentiality === '' ? null : additionalFields.confidentiality;
-	if (additionalFields.inherentLikelihood !== undefined) input.inherentLikelihood = additionalFields.inherentLikelihood;
-	if (additionalFields.inherentImpact !== undefined) input.inherentImpact = additionalFields.inherentImpact;
-	if (additionalFields.residualLikelihood !== undefined) input.residualLikelihood = additionalFields.residualLikelihood;
-	if (additionalFields.residualImpact !== undefined) input.residualImpact = additionalFields.residualImpact;
 	if (additionalFields.note !== undefined) input.note = additionalFields.note === '' ? null : additionalFields.note;
 
 	const responseData = await proboApiRequest.call(this, query, { input });

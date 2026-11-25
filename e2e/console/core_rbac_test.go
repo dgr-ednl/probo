@@ -211,9 +211,11 @@ const (
 		}`
 
 	createAccessReviewSourceMutation = `
-		mutation CreateAccessReviewSource($input: CreateAccessReviewSourceInput!) {
-			createAccessReviewSource(input: $input) {
-				accessReviewSourceEdge { node { id } }
+		mutation CreateAccessReviewSources($input: CreateAccessReviewSourcesInput!) {
+			createAccessReviewSources(input: $input) {
+				results {
+					accessReviewSourceEdge { node { id } }
+				}
 			}
 		}`
 
@@ -692,10 +694,10 @@ func rbacVariables(
 
 			return map[string]any{
 				"input": map[string]any{
-					"organizationId":    shared.orgID,
-					"internalControlId": internalControlID,
-					"name":              factory.SafeName("Task"),
-					"priority":          "MEDIUM",
+					"organizationId":     shared.orgID,
+					"internalControlIds": []any{internalControlID},
+					"name":               factory.SafeName("Task"),
+					"priority":           "MEDIUM",
 				},
 			}
 		case "update":
@@ -727,12 +729,9 @@ func rbacVariables(
 		case "create":
 			return map[string]any{
 				"input": map[string]any{
-					"organizationId":     shared.orgID,
-					"name":               factory.SafeName("Risk"),
-					"category":           "SECURITY",
-					"treatment":          "MITIGATED",
-					"inherentLikelihood": 2,
-					"inherentImpact":     2,
+					"organizationId": shared.orgID,
+					"name":           factory.SafeName("Risk"),
+					"category":       "SECURITY",
 				},
 			}
 		case "update":
@@ -786,7 +785,9 @@ func rbacVariables(
 			return map[string]any{
 				"input": map[string]any{
 					"organizationId": shared.orgID,
-					"name":           factory.SafeName("AccessReviewSource"),
+					"sources": []any{
+						map[string]any{"name": factory.SafeName("AccessReviewSource")},
+					},
 				},
 			}
 		case "update":

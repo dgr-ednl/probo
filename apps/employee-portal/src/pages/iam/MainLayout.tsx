@@ -22,23 +22,34 @@ import type { PreloadedQuery } from "react-relay";
 import { graphql, useFragment, usePreloadedQuery } from "react-relay";
 import { Outlet } from "react-router";
 
+import type { ConsoleFooter_organization$key } from "#/__generated__/iam/ConsoleFooter_organization.graphql";
 import type { MainLayout_organization$key } from "#/__generated__/iam/MainLayout_organization.graphql";
 import type { MainLayoutQuery } from "#/__generated__/iam/MainLayoutQuery.graphql";
 import type { TopBar_organization$key } from "#/__generated__/iam/TopBar_organization.graphql";
 import { NotFoundError } from "#/lib/relay/errors";
 import { RelayProvider } from "#/lib/relay/RelayProvider";
 import { QueueTopBar } from "#/pages/_components/QueueTopBar";
-import { useDocumentQueueActive } from "#/pages/_lib/DocumentQueueContext";
+import { DocumentQueueProvider, useDocumentQueueActive } from "#/pages/_lib/DocumentQueueContext";
+import { ConsoleFooter } from "#/pages/iam/_components/ConsoleFooter";
 import { TopBar } from "#/pages/iam/_components/TopBar/TopBar";
+import { EmployeePortalRouteProvider } from "#/pages/iam/_lib/EmployeePortalRouteContext";
 import { ViewerIdentityProvider } from "#/pages/iam/_lib/ViewerIdentityContext";
 
 export const mainLayoutQuery = graphql`
-  query MainLayoutQuery($organizationId: ID!) @throwOnFieldError {
-    organization: node(id: $organizationId) {
+  query MainLayoutQuery($employeePortalId: ID!) @throwOnFieldError {
+    employeePortal: node(id: $employeePortalId) {
       __typename
-      ... on Organization {
-        ...TopBar_organization
-        ...MainLayout_organization
+      ... on EmployeePortal {
+        id
+        capabilities {
+          deviceAgent
+        }
+        organization {
+          id
+          ...TopBar_organization
+          ...MainLayout_organization
+          ...ConsoleFooter_organization
+        }
       }
     }
   }
@@ -47,9 +58,7 @@ export const mainLayoutQuery = graphql`
 const mainLayoutFragment = graphql`
   fragment MainLayout_organization on Organization {
     viewer @required(action: THROW) {
-      identity @required(action: THROW) {
-        fullName
-      }
+      fullName
     }
   }
 `;
@@ -61,19 +70,27 @@ interface MainLayoutProps {
 export function MainLayout({ queryRef }: MainLayoutProps) {
   const data = usePreloadedQuery<MainLayoutQuery>(mainLayoutQuery, queryRef);
 
-  if (data.organization == null || data.organization.__typename !== "Organization") {
-    throw new NotFoundError("invalid type for organization node");
+  if (data.employeePortal == null || data.employeePortal.__typename !== "EmployeePortal") {
+    throw new NotFoundError("invalid type for employee portal node");
   }
 
   const organization = useFragment<MainLayout_organization$key>(
     mainLayoutFragment,
-    data.organization,
+    data.employeePortal.organization,
   );
 
   return (
-    <ViewerIdentityProvider fullName={organization.viewer.identity.fullName}>
-      <MainLayoutChrome organizationKey={data.organization} />
-    </ViewerIdentityProvider>
+    <EmployeePortalRouteProvider
+      employeePortalId={data.employeePortal.id}
+      organizationId={data.employeePortal.organization.id}
+      deviceAgent={data.employeePortal.capabilities.deviceAgent}
+    >
+      <ViewerIdentityProvider fullName={organization.viewer.fullName}>
+        <DocumentQueueProvider>
+          <MainLayoutChrome organizationKey={data.employeePortal.organization} />
+        </DocumentQueueProvider>
+      </ViewerIdentityProvider>
+    </EmployeePortalRouteProvider>
   );
 }
 
@@ -82,7 +99,7 @@ export function MainLayout({ queryRef }: MainLayoutProps) {
 function MainLayoutChrome({
   organizationKey,
 }: {
-  organizationKey: TopBar_organization$key;
+  organizationKey: TopBar_organization$key & ConsoleFooter_organization$key;
 }) {
   const queueActive = useDocumentQueueActive();
 
@@ -91,11 +108,12 @@ function MainLayoutChrome({
       {queueActive
         ? <QueueTopBar />
         : <TopBar organizationKey={organizationKey} />}
-      <RelayProvider>
-        <div className="flex min-h-0 flex-1 flex-col overflow-auto overscroll-y-contain">
+      <div className="flex min-h-0 flex-1 flex-col overflow-auto overscroll-y-contain">
+        <RelayProvider>
           <Outlet />
-        </div>
-      </RelayProvider>
+        </RelayProvider>
+        {!queueActive && <ConsoleFooter organizationKey={organizationKey} />}
+      </div>
     </div>
   );
 }

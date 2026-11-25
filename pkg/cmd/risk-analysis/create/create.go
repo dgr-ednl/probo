@@ -28,11 +28,12 @@ import (
 	"github.com/spf13/cobra"
 	"go.probo.inc/probo/pkg/cli/api"
 	"go.probo.inc/probo/pkg/cmd/cmdutil"
-	"go.probo.inc/probo/pkg/prosemirror"
+	"go.probo.inc/probo/pkg/coredata"
+	"go.probo.inc/probo/pkg/riskmanagement/scorelevel"
 )
 
 const createMutation = `
-mutation($input: CreateRiskAnalysisInput!) {
+mutation RiskAnalysisCreate($input: CreateRiskAnalysisInput!) {
   createRiskAnalysis(input: $input) {
     riskAnalysisEdge {
       node {
@@ -46,6 +47,10 @@ mutation($input: CreateRiskAnalysisInput!) {
         matrixSize {
           rows
           cols
+        }
+        scoreLevels {
+          level
+          minScore
         }
         createdAt
         updatedAt
@@ -86,6 +91,7 @@ func NewCmdCreate(f *cmdutil.Factory) *cobra.Command {
 		flagPeriodEnd   string
 		flagMatrixRows  int
 		flagMatrixCols  int
+		flagScoreLevels string
 	)
 
 	cmd := &cobra.Command{
@@ -115,12 +121,9 @@ func NewCmdCreate(f *cmdutil.Factory) *cobra.Command {
 				cmdutil.TokenRefreshOption(cfg, host, hc),
 			)
 
-			if flagOrg == "" {
-				flagOrg = hc.Organization
-			}
-
-			if flagOrg == "" {
-				return fmt.Errorf("organization is required; pass --org or set a default with 'prb auth login'")
+			flagOrg, err = cmdutil.ResolveOrganization(flagOrg, hc.Organization)
+			if err != nil {
+				return err
 			}
 
 			if f.IOStreams.IsInteractive() {
@@ -171,7 +174,12 @@ func NewCmdCreate(f *cmdutil.Factory) *cobra.Command {
 			}
 
 			if flagDescription != "" {
-				input["description"] = prosemirror.FromPlainText(flagDescription)
+				description, err := cmdutil.CLIContent(flagDescription)
+				if err != nil {
+					return fmt.Errorf("cannot read description: %w", err)
+				}
+
+				input["description"] = description
 			}
 
 			if flagPeriodStart != "" || flagPeriodEnd != "" {
@@ -199,9 +207,31 @@ func NewCmdCreate(f *cmdutil.Factory) *cobra.Command {
 				return fmt.Errorf("--matrix-rows and --matrix-cols must match")
 			}
 
+			if f.IOStreams.IsInteractive() && !cmd.Flags().Changed("score-levels") {
+				flagScoreLevels = scorelevel.DefaultScoreLevels(flagMatrixRows, flagMatrixCols).Spec()
+
+				err := huh.NewInput().
+					Title("Score levels").
+					Description("Comma-separated LEVEL=minimum, for example LOW=1,HIGH=10").
+					Value(&flagScoreLevels).
+					Run()
+				if err != nil {
+					return err
+				}
+			}
+
 			input["matrixSize"] = map[string]any{
 				"rows": flagMatrixRows,
 				"cols": flagMatrixCols,
+			}
+
+			if flagScoreLevels != "" {
+				levels, err := coredata.ParseScoreLevels(flagScoreLevels)
+				if err != nil {
+					return fmt.Errorf("invalid --score-levels: %w", err)
+				}
+
+				input["scoreLevels"] = graphqlScoreLevels(levels)
 			}
 
 			data, err := client.Do(
@@ -229,13 +259,26 @@ func NewCmdCreate(f *cmdutil.Factory) *cobra.Command {
 		},
 	}
 
-	cmd.Flags().StringVar(&flagOrg, "org", "", "Organization ID")
+	cmdutil.AddOrganizationFlag(cmd, &flagOrg, "Organization ID")
 	cmd.Flags().StringVar(&flagName, "name", "", "Risk analysis name (required)")
-	cmd.Flags().StringVar(&flagDescription, "description", "", "Risk analysis description")
+	cmd.Flags().StringVar(&flagDescription, "description", "", "Risk analysis description as markdown or ProseMirror JSON. Images and links to /api/files/v1/{id} are kept")
 	cmd.Flags().StringVar(&flagPeriodStart, "period-start", "", "Period start date (e.g. 2026-01-01)")
 	cmd.Flags().StringVar(&flagPeriodEnd, "period-end", "", "Period end date (e.g. 2026-12-31)")
 	cmd.Flags().IntVar(&flagMatrixRows, "matrix-rows", 5, "Matrix rows (3, 4, or 5; default 5)")
 	cmd.Flags().IntVar(&flagMatrixCols, "matrix-cols", 5, "Matrix cols (3, 4, or 5; default 5, must match --matrix-rows)")
+	cmd.Flags().StringVar(&flagScoreLevels, "score-levels", "", "Score levels as LEVEL=minimum, for example LOW=1,MEDIUM=5,HIGH=10,CRITICAL=15. Defaults to the current bands for the matrix size")
 
 	return cmd
+}
+
+func graphqlScoreLevels(levels coredata.ScoreLevels) []map[string]any {
+	items := make([]map[string]any, len(levels))
+	for i, level := range levels {
+		items[i] = map[string]any{
+			"level":    string(level.Level),
+			"minScore": level.MinScore,
+		}
+	}
+
+	return items
 }

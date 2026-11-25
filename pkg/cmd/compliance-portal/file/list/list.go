@@ -21,7 +21,6 @@
 package list
 
 import (
-	"encoding/json"
 	"fmt"
 
 	"github.com/spf13/cobra"
@@ -30,7 +29,7 @@ import (
 )
 
 const listQuery = `
-query($id: ID!, $first: Int, $after: CursorKey, $orderBy: CompliancePortalFileOrder) {
+query CompliancePortalFileList($id: ID!, $first: Int, $after: CursorKey, $orderBy: CompliancePortalFileOrder) {
   node(id: $id) {
     __typename
     ... on CompliancePortal {
@@ -67,6 +66,7 @@ func NewCmdList(f *cmdutil.Factory) *cobra.Command {
 	var (
 		flagPortal   string
 		flagLimit    int
+		flagAfter    string
 		flagOrderBy  string
 		flagOrderDir string
 		flagOutput   *string
@@ -87,27 +87,18 @@ func NewCmdList(f *cmdutil.Factory) *cobra.Command {
 				return err
 			}
 
+			if err := cmdutil.ValidateLimit(flagLimit); err != nil {
+				return err
+			}
+
 			if flagPortal == "" {
 				return fmt.Errorf("compliance portal is required; pass --portal")
 			}
 
-			cfg, err := f.Config()
+			client, _, err := f.GraphQLClient(cmdutil.ConsoleEndpoint)
 			if err != nil {
 				return err
 			}
-
-			host, hc, err := cfg.DefaultHost()
-			if err != nil {
-				return err
-			}
-
-			client := api.NewClient(
-				host,
-				hc.Token,
-				"/api/console/v1/graphql",
-				cfg.HTTPTimeoutDuration(),
-				cmdutil.TokenRefreshOption(cfg, host, hc),
-			)
 
 			variables := map[string]any{
 				"id": flagPortal,
@@ -124,77 +115,46 @@ func NewCmdList(f *cmdutil.Factory) *cobra.Command {
 				}
 			}
 
-			files, totalCount, err := api.Paginate(
+			files, totalCount, nextCursor, err := api.Paginate(
 				client,
 				listQuery,
 				variables,
 				flagLimit,
-				func(data json.RawMessage) (*api.Connection[compliancePortalFile], error) {
-					var resp struct {
-						Node *struct {
-							Typename              string                               `json:"__typename"`
-							CompliancePortalFiles api.Connection[compliancePortalFile] `json:"compliancePortalFiles"`
-						} `json:"node"`
-					}
-					if err := json.Unmarshal(data, &resp); err != nil {
-						return nil, err
-					}
-
-					if resp.Node == nil {
-						return nil, fmt.Errorf("compliance portal %s not found", flagPortal)
-					}
-
-					if resp.Node.Typename != "CompliancePortal" {
-						return nil, fmt.Errorf("expected CompliancePortal node, got %s", resp.Node.Typename)
-					}
-
-					return &resp.Node.CompliancePortalFiles, nil
-				},
+				flagAfter,
+				api.NodeConnection[compliancePortalFile]("compliancePortalFiles", "CompliancePortal", fmt.Sprintf("compliance portal %s not found", flagPortal)),
 			)
 			if err != nil {
 				return err
 			}
 
-			if *flagOutput == cmdutil.OutputJSON {
-				return cmdutil.PrintJSON(f.IOStreams.Out, files)
-			}
-
-			if len(files) == 0 {
-				_, _ = fmt.Fprintln(f.IOStreams.Out, "No files found.")
-				return nil
-			}
-
-			rows := make([][]string, 0, len(files))
-			for _, file := range files {
-				rows = append(rows, []string{
-					file.ID,
-					file.Name,
-					file.Category,
-					file.CompliancePortalVisibility,
-				})
-			}
-
-			t := cmdutil.NewTable("ID", "NAME", "CATEGORY", "VISIBILITY").Rows(rows...)
-
-			_, _ = fmt.Fprintln(f.IOStreams.Out, t)
-
-			if totalCount > len(files) {
-				_, _ = fmt.Fprintf(
-					f.IOStreams.ErrOut,
-					"\nShowing %d of %d files\n",
-					len(files),
-					totalCount,
-				)
-			}
-
-			return nil
+			return cmdutil.PrintList(
+				f.IOStreams,
+				*flagOutput,
+				files,
+				totalCount,
+				cmdutil.ListView[compliancePortalFile]{
+					Empty:      "No files found.",
+					Noun:       "files",
+					NextCursor: nextCursor,
+					Headers:    []string{"ID", "NAME", "CATEGORY", "VISIBILITY"},
+					Row: func(file compliancePortalFile) ([]string, error) {
+						return []string{
+							file.ID,
+							file.Name,
+							file.Category,
+							file.CompliancePortalVisibility,
+						}, nil
+					},
+				},
+			)
 		},
 	}
 
 	cmd.Flags().StringVar(&flagPortal, "portal", "", "Compliance portal ID")
 	cmd.Flags().IntVarP(&flagLimit, "limit", "L", 30, "Maximum number of files to list")
+	cmdutil.AddAfterFlag(cmd, &flagAfter)
 	cmd.Flags().StringVar(&flagOrderBy, "order-by", "", "Order by field (NAME, CREATED_AT, UPDATED_AT)")
-	cmd.Flags().StringVar(&flagOrderDir, "order-direction", "DESC", "Sort direction (ASC, DESC)")
+	cmdutil.AddOrderDirectionFlag(cmd, &flagOrderDir, "DESC")
 	flagOutput = cmdutil.AddOutputFlag(cmd)
 
 	return cmd

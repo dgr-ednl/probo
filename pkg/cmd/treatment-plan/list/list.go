@@ -21,7 +21,6 @@
 package list
 
 import (
-	"encoding/json"
 	"fmt"
 	"time"
 
@@ -31,7 +30,7 @@ import (
 )
 
 const listByOrgQuery = `
-query($id: ID!, $first: Int, $after: CursorKey, $orderBy: TreatmentPlanOrder, $filter: TreatmentPlanFilter) {
+query TreatmentPlanListByOrg($id: ID!, $first: Int, $after: CursorKey, $orderBy: TreatmentPlanOrder, $filter: TreatmentPlanFilter) {
   node(id: $id) {
     __typename
     ... on Organization {
@@ -61,7 +60,7 @@ query($id: ID!, $first: Int, $after: CursorKey, $orderBy: TreatmentPlanOrder, $f
 `
 
 const listByRiskQuery = `
-query($id: ID!, $first: Int, $after: CursorKey, $orderBy: TreatmentPlanOrder, $filter: TreatmentPlanFilter) {
+query TreatmentPlanListByRisk($id: ID!, $first: Int, $after: CursorKey, $orderBy: TreatmentPlanOrder, $filter: TreatmentPlanFilter) {
   node(id: $id) {
     __typename
     ... on Risk {
@@ -91,7 +90,7 @@ query($id: ID!, $first: Int, $after: CursorKey, $orderBy: TreatmentPlanOrder, $f
 `
 
 const listByAnalysisQuery = `
-query($id: ID!, $first: Int, $after: CursorKey, $orderBy: TreatmentPlanOrder, $filter: TreatmentPlanFilter, $asOf: Datetime) {
+query TreatmentPlanListByAnalysis($id: ID!, $first: Int, $after: CursorKey, $orderBy: TreatmentPlanOrder, $filter: TreatmentPlanFilter, $asOf: Datetime) {
   node(id: $id) {
     __typename
     ... on RiskAnalysis {
@@ -146,6 +145,7 @@ func NewCmdList(f *cmdutil.Factory) *cobra.Command {
 		flagRisk         string
 		flagRiskAnalysis string
 		flagLimit        int
+		flagAfter        string
 		flagOrderBy      string
 		flagOrderDir     string
 		flagScoreType    string
@@ -182,28 +182,15 @@ func NewCmdList(f *cmdutil.Factory) *cobra.Command {
 				return fmt.Errorf("--as-of requires --risk-analysis")
 			}
 
-			cfg, err := f.Config()
+			client, hc, err := f.GraphQLClient(cmdutil.ConsoleEndpoint)
 			if err != nil {
 				return err
 			}
-
-			host, hc, err := cfg.DefaultHost()
-			if err != nil {
-				return err
-			}
-
-			client := api.NewClient(
-				host,
-				hc.Token,
-				"/api/console/v1/graphql",
-				cfg.HTTPTimeoutDuration(),
-				cmdutil.TokenRefreshOption(cfg, host, hc),
-			)
 
 			query := listByOrgQuery
 			parentID := flagOrg
 			expectedType := "Organization"
-			missingParent := "organization is required; pass --org or set a default with 'prb auth login'"
+			missingParent := cmdutil.OrganizationRequiredMessage
 
 			if flagRisk != "" {
 				query = listByRiskQuery
@@ -247,14 +234,6 @@ func NewCmdList(f *cmdutil.Factory) *cobra.Command {
 					return err
 				}
 
-				if err := cmdutil.ValidateEnum(
-					"order-direction",
-					flagOrderDir,
-					[]string{"ASC", "DESC"},
-				); err != nil {
-					return err
-				}
-
 				variables["orderBy"] = map[string]any{
 					"field":     flagOrderBy,
 					"direction": flagOrderDir,
@@ -282,77 +261,50 @@ func NewCmdList(f *cmdutil.Factory) *cobra.Command {
 				}
 			}
 
-			plans, totalCount, err := api.Paginate(
+			plans, totalCount, nextCursor, err := api.Paginate(
 				client,
 				query,
 				variables,
 				flagLimit,
-				func(data json.RawMessage) (*api.Connection[treatmentPlan], error) {
-					var resp struct {
-						Node *struct {
-							Typename       string                        `json:"__typename"`
-							TreatmentPlans api.Connection[treatmentPlan] `json:"treatmentPlans"`
-						} `json:"node"`
-					}
-					if err := json.Unmarshal(data, &resp); err != nil {
-						return nil, err
-					}
-
-					if resp.Node == nil || resp.Node.Typename != expectedType {
-						return nil, fmt.Errorf("%s %s not found", expectedType, parentID)
-					}
-
-					return &resp.Node.TreatmentPlans, nil
-				},
+				flagAfter,
+				api.NodeConnectionOrMissing[treatmentPlan]("treatmentPlans", expectedType, fmt.Sprintf("%s %s not found", expectedType, parentID)),
 			)
 			if err != nil {
 				return err
 			}
 
-			if *flagOutput == cmdutil.OutputJSON {
-				return cmdutil.PrintJSON(f.IOStreams.Out, plans)
-			}
-
-			if len(plans) == 0 {
-				_, _ = fmt.Fprintln(f.IOStreams.Out, "No treatment plans found.")
-				return nil
-			}
-
-			rows := make([][]string, 0, len(plans))
-			for _, p := range plans {
-				rows = append(rows, []string{
-					p.ID,
-					p.Treatment,
-					p.tableCategory(),
-					fmt.Sprintf("%d", p.InherentRiskScore),
-					fmt.Sprintf("%d", p.ResidualRiskScore),
-					fmt.Sprintf("%d", p.NetRiskScore),
-				})
-			}
-
-			t := cmdutil.NewTable("ID", "TREATMENT", "CATEGORY", "INHERENT", "RESIDUAL", "NET").Rows(rows...)
-
-			_, _ = fmt.Fprintln(f.IOStreams.Out, t)
-
-			if totalCount > len(plans) {
-				_, _ = fmt.Fprintf(
-					f.IOStreams.ErrOut,
-					"\nShowing %d of %d treatment plans\n",
-					len(plans),
-					totalCount,
-				)
-			}
-
-			return nil
+			return cmdutil.PrintList(
+				f.IOStreams,
+				*flagOutput,
+				plans,
+				totalCount,
+				cmdutil.ListView[treatmentPlan]{
+					Empty:      "No treatment plans found.",
+					Noun:       "treatment plans",
+					NextCursor: nextCursor,
+					Headers:    []string{"ID", "TREATMENT", "CATEGORY", "INHERENT", "RESIDUAL", "NET"},
+					Row: func(p treatmentPlan) ([]string, error) {
+						return []string{
+							p.ID,
+							p.Treatment,
+							p.tableCategory(),
+							fmt.Sprintf("%d", p.InherentRiskScore),
+							fmt.Sprintf("%d", p.ResidualRiskScore),
+							fmt.Sprintf("%d", p.NetRiskScore),
+						}, nil
+					},
+				},
+			)
 		},
 	}
 
-	cmd.Flags().StringVar(&flagOrg, "org", "", "Organization ID")
+	cmdutil.AddOrganizationFlag(cmd, &flagOrg, "Organization ID")
 	cmd.Flags().StringVar(&flagRisk, "risk", "", "List plans for a risk ID")
 	cmd.Flags().StringVar(&flagRiskAnalysis, "risk-analysis", "", "List plans for a risk analysis ID")
 	cmd.Flags().IntVarP(&flagLimit, "limit", "L", 30, "Maximum number of treatment plans to list")
+	cmdutil.AddAfterFlag(cmd, &flagAfter)
 	cmd.Flags().StringVar(&flagOrderBy, "order-by", "", "Order by field (CREATED_AT, TREATMENT, CATEGORY, INHERENT_RISK_SCORE, RESIDUAL_RISK_SCORE)")
-	cmd.Flags().StringVar(&flagOrderDir, "order-direction", "DESC", "Sort direction (ASC, DESC)")
+	cmdutil.AddOrderDirectionFlag(cmd, &flagOrderDir, "DESC")
 	cmd.Flags().StringVar(&flagScoreType, "score-type", "", "Filter by matrix score type (INHERENT, NET, RESIDUAL)")
 	cmd.Flags().IntVar(&flagLikelihood, "likelihood", 0, "Filter by likelihood (with --score-type and --impact)")
 	cmd.Flags().IntVar(&flagImpact, "impact", 0, "Filter by impact (with --score-type and --likelihood)")

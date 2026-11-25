@@ -29,14 +29,17 @@ import (
 	"strconv"
 	"strings"
 
-	"go.probo.inc/probo/pkg/connector"
+	"go.probo.inc/probo/pkg/connectorprotocol"
 	"go.probo.inc/probo/pkg/coredata"
 )
 
-// Vercel path elements joined onto the driver's base URL. The members
-// prefix/suffix pair is concatenated rather than joined because the team ID
-// between them must reach url.URL.String() unescaped; see queryMembers.
 const (
+	// VercelTeamMissing is the code for a connector saved without a team.
+	VercelTeamMissing = "vercel_team_missing"
+
+	// Vercel path elements joined onto the driver's base URL. The members
+	// prefix/suffix pair is concatenated rather than joined because the team
+	// ID between them must reach url.URL.String() unescaped; see queryMembers.
 	vercelTeamMembersPathPrefix = "/v3/teams/"
 	vercelTeamMembersPathSuffix = "/members"
 
@@ -260,7 +263,7 @@ func (r *vercelNameResolver) ResolveInstanceName(ctx context.Context) (string, e
 
 	// Personal-account fallback: /v2/teams/<uid> returns 404, but
 	// /v2/user works with the same Bearer token.
-	user, err := connector.FetchVercelUser(ctx, r.httpClient, r.baseURL)
+	user, err := connectorprotocol.FetchVercelUser(ctx, r.httpClient, r.baseURL)
 	if err != nil {
 		return "", err
 	}

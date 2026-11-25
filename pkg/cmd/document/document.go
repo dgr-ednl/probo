@@ -24,21 +24,26 @@ import (
 	"github.com/spf13/cobra"
 	"go.probo.inc/probo/pkg/cmd/cmdutil"
 	"go.probo.inc/probo/pkg/cmd/document/archive"
+	"go.probo.inc/probo/pkg/cmd/document/change"
+	"go.probo.inc/probo/pkg/cmd/document/comment"
 	"go.probo.inc/probo/pkg/cmd/document/create"
 	"go.probo.inc/probo/pkg/cmd/document/delete"
-	deletedraft "go.probo.inc/probo/pkg/cmd/document/delete-draft"
 	linkgoogledrive "go.probo.inc/probo/pkg/cmd/document/link-google-drive"
 	"go.probo.inc/probo/pkg/cmd/document/list"
 	listapprovaldecisions "go.probo.inc/probo/pkg/cmd/document/list-approval-decisions"
 	listapprovalquorums "go.probo.inc/probo/pkg/cmd/document/list-approval-quorums"
+	listhistory "go.probo.inc/probo/pkg/cmd/document/list-history"
 	listversions "go.probo.inc/probo/pkg/cmd/document/list-versions"
 	"go.probo.inc/probo/pkg/cmd/document/publish"
+	restorehistory "go.probo.inc/probo/pkg/cmd/document/restore-history"
+	"go.probo.inc/probo/pkg/cmd/document/suggestion"
 	syncgoogledrive "go.probo.inc/probo/pkg/cmd/document/sync-google-drive"
 	"go.probo.inc/probo/pkg/cmd/document/unarchive"
 	"go.probo.inc/probo/pkg/cmd/document/update"
 	"go.probo.inc/probo/pkg/cmd/document/view"
 	viewapprovaldecision "go.probo.inc/probo/pkg/cmd/document/view-approval-decision"
 	viewapprovalquorum "go.probo.inc/probo/pkg/cmd/document/view-approval-quorum"
+	viewhistorysnapshot "go.probo.inc/probo/pkg/cmd/document/view-history-snapshot"
 	viewversion "go.probo.inc/probo/pkg/cmd/document/view-version"
 )
 
@@ -58,13 +63,18 @@ func NewCmdDocument(f *cmdutil.Factory) *cobra.Command {
 	cmd.AddCommand(archive.NewCmdArchive(f))
 	cmd.AddCommand(unarchive.NewCmdUnarchive(f))
 	cmd.AddCommand(listversions.NewCmdListVersions(f))
+	cmd.AddCommand(listhistory.NewCmdListHistory(f))
 	cmd.AddCommand(viewversion.NewCmdViewVersion(f))
-	cmd.AddCommand(deletedraft.NewCmdDeleteDraft(f))
+	cmd.AddCommand(viewhistorysnapshot.NewCmdViewHistorySnapshot(f))
+	cmd.AddCommand(restorehistory.NewCmdRestoreHistory(f))
 	cmd.AddCommand(publish.NewCmdPublish(f))
 	cmd.AddCommand(listapprovalquorums.NewCmdListApprovalQuorums(f))
 	cmd.AddCommand(viewapprovalquorum.NewCmdViewApprovalQuorum(f))
 	cmd.AddCommand(listapprovaldecisions.NewCmdListApprovalDecisions(f))
 	cmd.AddCommand(viewapprovaldecision.NewCmdViewApprovalDecision(f))
+	cmd.AddCommand(comment.NewCmdComment(f))
+	cmd.AddCommand(suggestion.NewCmdSuggestion(f))
+	cmd.AddCommand(change.NewCmdChange(f))
 
 	return cmd
 }

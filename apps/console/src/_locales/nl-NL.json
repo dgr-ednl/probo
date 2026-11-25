@@ -1,4 +1,15 @@
 {
+  "notifications": {
+    "label": "Meldingen",
+    "unread": "{{count}} ongelezen",
+    "empty": "Geen meldingen",
+    "documentSignatureRequested": "{{title}} is klaar voor uw handtekening",
+    "documentApprovalRequested": "{{title}} wacht op uw goedkeuring",
+    "taskAssigned": "{{title}} is aan u toegewezen",
+    "taskMentioned": "U bent vermeld in {{title}}",
+    "settings": "Meldingsinstellingen",
+    "markAllRead": "Alles als gelezen markeren"
+  },
   "size": {
     "B": "B",
     "KB": "KB",
@@ -118,7 +129,8 @@
       "published": "Gepubliceerd",
       "pendingApproval": "In afwachting van goedkeuring",
       "draft": "Concept",
-      "rejected": "Afgewezen"
+      "rejected": "Afgewezen",
+      "voided": "Nietig verklaard"
     },
     "tabs": {
       "description": "Beschrijving",
@@ -242,23 +254,19 @@
     "messages": {
       "successTitle": "Succes",
       "archived": "Document succesvol gearchiveerd.",
-      "unarchived": "Document succesvol uit archief gehaald.",
-      "draftDeleted": "Concept succesvol verwijderd."
+      "unarchived": "Document succesvol uit archief gehaald."
     },
     "errors": {
       "title": "Fout",
       "archive": "Archiveren van document mislukt",
       "unarchive": "Uit archief halen van document mislukt",
-      "deleteDraft": "Verwijderen van concept mislukt",
       "generatePdf": "Genereren van PDF mislukt"
     },
     "confirmations": {
-      "archive": "Hiermee wordt het document \"{{title}}\" gearchiveerd. Het is dan niet meer bewerkbaar.",
-      "deleteDraft": "Hiermee wordt het huidige concept verwijderd en teruggezet naar de laatst gepubliceerde versie."
+      "archive": "Hiermee wordt het document \"{{title}}\" gearchiveerd. Het is dan niet meer bewerkbaar."
     },
     "actions": {
       "downloadPdf": "PDF downloaden",
-      "deleteDraft": "Concept verwijderen",
       "archive": "Archiveren",
       "archiveDocument": "Document archiveren",
       "unarchiveDocument": "Document uit archief halen",
@@ -431,8 +439,9 @@
   },
   "documentVersionsDropdownItem": {
     "status": {
-      "draft": "Concept",
-      "pendingApproval": "In afwachting van goedkeuring"
+      "pendingApproval": "In afwachting van goedkeuring",
+      "rejected": "Afgewezen",
+      "voided": "Nietig verklaard"
     }
   },
   "publishDialog": {
@@ -508,6 +517,7 @@
     }
   },
   "documentApprovalsPage": {
+    "empty": "Geen goedkeuringsverzoek voor dit document.",
     "previousRequests": "Eerdere goedkeuringsverzoeken",
     "status": {
       "approved": "Goedgekeurd",
@@ -549,6 +559,7 @@
     }
   },
   "documentDescriptionPage": {
+    "loading": "Document laden...",
     "messages": {
       "successTitle": "Succes",
       "saved": "Inhoud opgeslagen"
@@ -556,6 +567,7 @@
     "errors": {
       "title": "Fout",
       "save": "Inhoud niet opgeslagen",
+      "open": "Document kon niet worden geopend",
       "loadPdf": "Kon PDF-voorbeeld niet laden"
     },
     "googleDrive": {
@@ -567,9 +579,100 @@
       "syncSuccess": "Document gesynchroniseerd met Google Drive",
       "syncError": "Synchroniseren van document met Google Drive mislukt",
       "retry": "Opnieuw proberen"
+    },
+    "history": {
+      "open": "Geschiedenis",
+      "title": "Versiegeschiedenis",
+      "close": "Sluiten",
+      "restore": "Deze versie herstellen",
+      "empty": "Nog geen bewerkingen",
+      "loading": "Geschiedenis laden...",
+      "loadMore": "Meer laden",
+      "unknownAuthor": "Onbekend",
+      "restoreFailed": "Deze versie kon niet worden hersteld",
+      "today": "Vandaag",
+      "yesterday": "Gisteren"
+    },
+    "presence": {
+      "label": "Mensen die dit document bewerken",
+      "anonymous": "Medewerker",
+      "inactive": "{{name}} (inactief)",
+      "overflow": "{{count}} mensen meer"
+    },
+    "review": {
+      "viewing": "Lezen",
+      "editing": "Bewerken",
+      "suggesting": "Voorstellen",
+      "comment": "Opmerking",
+      "reply": "Antwoorden",
+      "resolve": "Oplossen",
+      "reopen": "Heropenen",
+      "accept": "Accepteren",
+      "reject": "Afwijzen",
+      "edit": "Bewerken",
+      "delete": "Verwijderen",
+      "save": "Opslaan",
+      "showResolved": "Opgeloste gesprekken tonen",
+      "cancel": "Annuleren",
+      "history": "Opmerkingen",
+      "resolvedEmpty": "Geen opgeloste opmerkingen",
+      "detached": "Los van de tekst",
+      "commentPlaceholder": "Opmerking toevoegen",
+      "replyPlaceholder": "Antwoorden",
+      "suggestionBy": "Voorstel van {{name}}",
+      "commentFailed": "De opmerking kon niet worden toegevoegd",
+      "suggestionFailed": "Het voorstel kon niet worden gestart",
+      "suggestionUntracked": "Deze wijziging kan niet worden voorgesteld. Schakel over naar bewerken om ze te maken.",
+      "selectComment": "Opmerking van {{name}} selecteren",
+      "selectSuggestion": "Voorstel van {{name}} selecteren",
+      "addText": "Toevoegen: \"{{text}}\"",
+      "deleteText": "Verwijderen: \"{{text}}\"",
+      "addRow": "Rij toevoegen",
+      "addRowWithText": "Rij toevoegen: met tekst \"{{text}}\"",
+      "addColumn": "Kolom toevoegen",
+      "addColumnWithText": "Kolom toevoegen: met tekst \"{{text}}\"",
+      "addTable": "Tabel toevoegen",
+      "addTableWithText": "Tabel toevoegen: met tekst \"{{text}}\"",
+      "deleteRow": "Rij verwijderen",
+      "deleteRowWithText": "Rij verwijderen: met tekst \"{{text}}\"",
+      "deleteColumn": "Kolom verwijderen",
+      "deleteColumnWithText": "Kolom verwijderen: met tekst \"{{text}}\"",
+      "deleteTable": "Tabel verwijderen",
+      "deleteTableWithText": "Tabel verwijderen: met tekst \"{{text}}\"",
+      "format": "Opmaak: {{styles}}",
+      "formatRemove": "Opmaak: {{styles}} verwijderen",
+      "styleBold": "vet",
+      "styleItalic": "cursief",
+      "styleUnderline": "onderstreept",
+      "styleStrike": "doorgehaald",
+      "styleCode": "code",
+      "styleLink": "link",
+      "formatHeading": "Opmaak: kop {{level}}",
+      "formatParagraph": "Opmaak: normale tekst",
+      "formatQuote": "Opmaak: citaat",
+      "formatCode": "Opmaak: code",
+      "listAdd": "Lijstopmaak: aan de lijst toevoegen",
+      "listRemove": "Lijstopmaak: uit de lijst verwijderen",
+      "listNest": "Lijstopmaak: inspringen",
+      "listUnnest": "Lijstopmaak: inspringing verkleinen",
+      "checkTask": "Taak afvinken",
+      "uncheckTask": "Taak uitvinken",
+      "addDivider": "Scheidingslijn toevoegen",
+      "deleteDivider": "Scheidingslijn verwijderen",
+      "addImage": "Afbeelding toevoegen",
+      "deleteImage": "Afbeelding verwijderen",
+      "addFile": "Bestand toevoegen",
+      "addFileNamed": "Bestand toevoegen: \"{{name}}\"",
+      "deleteFile": "Bestand verwijderen",
+      "deleteFileNamed": "Bestand verwijderen: \"{{name}}\"",
+      "addMention": "Vermelding toevoegen",
+      "addMentionNamed": "Vermelding toevoegen: \"{{name}}\"",
+      "deleteMention": "Vermelding verwijderen",
+      "deleteMentionNamed": "Vermelding verwijderen: \"{{name}}\""
     }
   },
   "documentSignaturesPage": {
+    "empty": "Dit document is niet gepubliceerd.",
     "filter": {
       "label": "Filteren op status:"
     },
@@ -1032,6 +1135,10 @@
     "empty": "Geen personen beschikbaar",
     "remove": "{{name}} verwijderen"
   },
+  "peopleMenu": {
+    "searchPlaceholder": "Zoeken op naam of e-mail",
+    "empty": "Geen gebruikers"
+  },
   "userSelect": {
     "loadMore": "Meer laden"
   },
@@ -1186,7 +1293,6 @@
   },
   "tasksCard": {
     "states": {
-      "all": "Alle",
       "todo": "Te doen",
       "inProgress": "In uitvoering",
       "done": "Voltooid",
@@ -1194,38 +1300,18 @@
       "canceled": "Geannuleerd",
       "duplicate": "Duplicaat"
     },
-    "empty": "Geen taken",
-    "noResults": "Geen taken komen overeen met uw filters",
-    "searchPlaceholder": "Taken zoeken",
     "filters": {
-      "status": "Status",
-      "allStatuses": "Alle statussen",
       "user": "Gebruiker",
-      "allUsers": "Alle gebruikers"
+      "allUsers": "Alle gebruikers",
+      "notAssigned": "Niet toegewezen",
+      "internalControl": "Interne controle",
+      "allInternalControls": "Alle interne controles",
+      "searchInternalControls": "Interne controles zoeken",
+      "noInternalControls": "Geen interne controles"
     },
     "error": {
       "title": "Fout",
       "reorder": "Herordenen van taak mislukt."
-    },
-    "dragInstructions": {
-      "all": "Sleep om taken opnieuw te ordenen of te verplaatsen tussen statussen",
-      "state": "Sleep om taken opnieuw te ordenen"
-    },
-    "deleteConfirmation": "Weet u zeker dat u deze taak wilt verwijderen?",
-    "actions": {
-      "moveToTodo": "Verplaatsen naar Te doen",
-      "moveToInProgress": "Verplaatsen naar In uitvoering",
-      "moveToDone": "Verplaatsen naar Voltooid",
-      "edit": "Bewerken",
-      "delete": "Verwijderen"
-    },
-    "metadata": {
-      "timeEstimate": "Tijdsinschatting",
-      "deadline": "Deadline",
-      "overdue": "Te laat"
-    },
-    "recurringBadge": {
-      "tooltip": "Herhaalt elke {{interval}}"
     }
   },
   "deleteTrustCenterReferenceDialog": {
@@ -1291,7 +1377,7 @@
     "errors": {
       "delete": "Verwijderen van audit mislukt",
       "createOrganizationRequired": "Aanmaken van audit mislukt: organisatie is verplicht",
-      "createFrameworkRequired": "Aanmaken van audit mislukt: framework is verplicht",
+      "createFrameworkRequired": "Aanmaken van audit mislukt: minimaal één framework is verplicht",
       "updateIdRequired": "Bijwerken van audit mislukt: audit-ID is verplicht",
       "uploadReport": "Uploaden van auditrapport mislukt",
       "uploadReportIdRequired": "Uploaden van rapport mislukt: audit-ID is verplicht",
@@ -1455,7 +1541,8 @@
     },
     "documentWriteMode": {
       "authored": "Opgesteld",
-      "generated": "Gegenereerd"
+      "generated": "Gegenereerd",
+      "googleDrive": "Google Drive"
     },
     "documentClassification": {
       "public": "Openbaar",
@@ -1581,6 +1668,7 @@
     "riskSeverity": {
       "critical": "Kritiek",
       "high": "Hoog",
+      "medium": "Gemiddeld",
       "low": "Laag"
     },
     "trackerType": {
@@ -1613,6 +1701,23 @@
         "generic": "Er is iets misgegaan"
       }
     },
+    "richEditor": {
+      "file": "Bestand",
+      "imageUnavailable": "Afbeelding niet beschikbaar",
+      "resizeImage": "Afbeelding vergroten of verkleinen",
+      "enlargeImage": "Afbeelding vergroten",
+      "enlargeImageNamed": "{{name}} vergroten",
+      "closeImage": "Afbeelding sluiten",
+      "uploading": "{{fileName}} uploaden…",
+      "uploadFailed": "Uploaden mislukt",
+      "couldNotUpload": "Kan {{fileName}} niet uploaden",
+      "tooLarge": "{{fileName}} is te groot",
+      "unsupported": "{{fileName}} is geen ondersteund bestand",
+      "attachFiles": "Bestanden bijvoegen",
+      "mentionMembers": "Een lid vermelden",
+      "mentionLoading": "Zoeken…",
+      "mentionNoResults": "Geen leden gevonden"
+    },
     "documentClassification": {
       "public": "Openbaar",
       "internal": "Intern",
@@ -1634,7 +1739,9 @@
     "documentVersionBadge": {
       "draft": "Concept",
       "pendingApproval": "In afwachting van goedkeuring",
-      "published": "Gepubliceerd"
+      "published": "Gepubliceerd",
+      "rejected": "Afgewezen",
+      "voided": "Nietig verklaard"
     },
     "measureState": {
       "implemented": "Geïmplementeerd",
@@ -1650,7 +1757,8 @@
       "not_applicable": "Niet van toepassing",
       "not_started": "Niet gestart",
       "unknown": "Onbekend",
-      "not_implemented": "Niet geïmplementeerd"
+      "not_implemented": "Niet geïmplementeerd",
+      "operating": "Operationeel"
     },
     "confirmDialog": {
       "defaultTitle": "Weet u het zeker?"
@@ -1834,26 +1942,6 @@
       "v1:third-party": "Derde partijen beheren",
       "v1:webhook:read": "Webhooks bekijken",
       "v1:webhook": "Webhooks beheren"
-    }
-  },
-  "createPasswordPage": {
-    "pageTitle": "Wachtwoord aanmaken",
-    "title": "Maak een wachtwoord aan",
-    "description": "Stel een wachtwoord in voor uw account, van minimaal 8 tekens",
-    "alreadyHaveAccount": "Heeft u al een account?",
-    "messages": {
-      "created": "Account succesvol aangemaakt"
-    },
-    "errors": {
-      "creationFailed": "Aanmaken van wachtwoord mislukt",
-      "missingToken": "Gebruik de wachtwoordinstellink uit uw e-mail"
-    },
-    "fields": {
-      "password": "Wachtwoord"
-    },
-    "actions": {
-      "save": "Opslaan",
-      "logIn": "Hier inloggen"
     }
   },
   "deviceActivationPage": {
@@ -2099,8 +2187,19 @@
       "signOut": "Uitloggen"
     }
   },
+  "redirectToEmployeePortal": {
+    "missing": {
+      "title": "Medewerkersportaal niet beschikbaar",
+      "description": "Deze organisatie heeft nog geen medewerkersportaal. Vraag een beheerder om er een aan te maken."
+    }
+  },
   "invitingOrganizationCard": {
-    "checkEmail": "Controleer uw e-mail"
+    "actions": {
+      "join": "Deelnemen"
+    },
+    "errors": {
+      "joinFailed": "Kan niet deelnemen aan deze organisatie"
+    }
   },
   "membershipCard": {
     "status": {
@@ -2161,10 +2260,8 @@
       "scopes": "Scopes"
     },
     "expirations": {
-      "month_one": "{{count}} maand",
-      "month_other": "{{count}} maanden",
-      "year_one": "{{count}} jaar",
-      "year_other": "{{count}} jaren"
+      "day_one": "{{count}} dag",
+      "day_other": "{{count}} dagen"
     },
     "actions": {
       "create": "Token aanmaken",
@@ -2279,6 +2376,7 @@
       "riskManagement": "Risicobeheer",
       "registries": "Registers",
       "compliancePortal": "Compliancepagina",
+      "employeePortal": "Medewerkersportaal",
       "accessReview": "Toegangsbeoordeling",
       "settings": "Instellingen"
     },
@@ -2286,6 +2384,7 @@
     "context": "Context",
     "webhooks": "Webhooks",
     "slackBot": "SlackBot",
+    "taskSynchronization": "Takensynchronisatie",
     "integrations": "INTEGRATIES",
     "tasks": "Taken",
     "internalControls": "Interne controles",
@@ -2326,7 +2425,10 @@
     "statementsOfApplicability": "SoA",
     "rightsRequests": "Rechtenverzoeken",
     "campaigns": "Campagnes",
-    "connections": "Verbindingen",
+    "connections": "Connectoren",
+    "sources": "Bronnen",
+    "employeePortalSettings": "Instellingen",
+    "employeePortalDocuments": "Documenten",
     "compliancePortals": "Compliancepagina's",
     "compliancePortalsSettings": "Instellingen",
     "compliancePortalsHosting": "Hosting",
@@ -2337,13 +2439,15 @@
     "compliancePortalsDocuments": "Documenten",
     "compliancePortalsSubprocessors": "Subverwerkers",
     "compliancePortalsUpdates": "Updates",
-    "compliancePortalsRightRequests": "Rechtenverzoeken",
+    "compliancePortalsRightRequests": "Privacyverzoeken",
     "cookieBanners": "Cookiebanners",
+    "cookieBannersOverview": "Overzicht",
+    "cookieBannersSettings": "Instellingen",
     "cookieBannersInstall": "Installeren",
-    "cookieBannersConfigure": "Configureren",
     "cookieBannersTranslations": "Vertalingen",
     "cookieBannersTrackers": "Trackers",
     "cookieBannersResources": "Resources",
+    "cookieBannersScans": "Scans",
     "cookieBannersTrail": "Logboek",
     "cookieBannersTCF": "TCF",
     "cookieBannerSwitcher": {
@@ -2572,6 +2676,7 @@
     "connectionTitle": "Slack",
     "emptyDescription": "Installeer de Probo Slack-app om meldingen te ontvangen",
     "installed": "De Probo Slack-app is geïnstalleerd",
+    "installedIn": "Geïnstalleerd in {{workspace}}",
     "uninstallConfirmation": "De Probo Slack-app verwijderen? Probo ontvangt dan geen Slack-gebeurtenissen meer en stuurt geen meldingen meer naar deze werkruimte.",
     "messages": {
       "uninstalled": "De Probo Slack-app is verwijderd"
@@ -2878,7 +2983,6 @@
     }
   },
   "accessReviewSourceRow": {
-    "sources": { "csv": "CSV" },
     "errors": {
       "delete": "Verwijderen van toegangsbron mislukt",
       "configure": "Configureren van bron mislukt"
@@ -2886,12 +2990,14 @@
     "messages": {
       "error": "Fout",
       "success": "Succes",
+      "deleted": "Toegangsbron succesvol verwijderd.",
       "organizationUpdated": "Organisatie bijgewerkt."
     },
     "deleteConfirmation": "Hiermee wordt \"{{name}}\" permanent verwijderd. Deze actie kan niet ongedaan worden gemaakt.",
     "actions": {
       "reconnect": "Opnieuw verbinden",
-      "delete": "Verwijderen"
+      "delete": "Verwijderen",
+      "cancel": "Annuleren"
     },
     "loading": "Laden...",
     "selectOrganization": "Selecteer organisatie",
@@ -2969,10 +3075,12 @@
       "start": "Starten van campagne mislukt",
       "delete": "Verwijderen van campagne mislukt",
       "complete": "Afronden van campagne mislukt",
+      "retryFetch": "Opnieuw ophalen mislukt",
       "recordDecisions_one": "Vastleggen van beslissingen voor {{count}} item mislukt.",
       "recordDecisions_other": "Vastleggen van beslissingen voor {{count}} items mislukt.",
       "updateFlags_one": "Bijwerken van vlaggen voor {{count}} item mislukt.",
-      "updateFlags_other": "Bijwerken van vlaggen voor {{count}} items mislukt."
+      "updateFlags_other": "Bijwerken van vlaggen voor {{count}} items mislukt.",
+      "pendingCountRefresh": "Kan het aantal openstaande items niet vernieuwen. Laad de pagina opnieuw."
     },
     "messages": {
       "error": "Fout",
@@ -3048,6 +3156,7 @@
       "complete": "Voltooien",
       "completing": "Afronden...",
       "completeCampaign": "Campagne afronden",
+      "retryFetch": "Opnieuw proberen",
       "deleting": "Verwijderen...",
       "addSource": "Bron toevoegen",
       "starting": "Starten...",
@@ -3069,7 +3178,7 @@
     "emptyEntries": "Geen items gevonden voor deze bron.",
     "filters": {
       "searchEmail": "Zoek e-mail...",
-      "allConnectors": "Alle connectoren",
+      "allProviders": "Alle providers",
       "allMfa": "Alle MFA",
       "allAuthMethods": "Alle authenticatiemethoden",
       "allAdmin": "Alle beheerders",
@@ -3104,14 +3213,6 @@
   },
   "addAccessReviewSourceDialog": {
     "actions": {
-      "connectWithOAuth": "OAuth",
-      "connectWithGitHubApp": "GitHub-app",
-      "connectWithApiKey": "API-sleutel",
-      "connectWithClientCredentials": "Clientreferenties",
-      "connectWithWorkloadIdentity": "Workload-identiteit",
-      "connectWithAppInstall": "App-installatie",
-      "connectWithServiceAccount": "Serviceaccount",
-      "chooseAnotherMethod": "Kies een andere verbindingsmethode",
       "open": "Open"
     },
     "csv": {
@@ -3161,7 +3262,7 @@
     "actions": {
       "create": "Aanmaken"
     },
-    "emptySources": "Geen verbindingen beschikbaar. Voeg eerst verbindingen toe op de pagina Verbindingen."
+    "emptySources": "Geen bronnen beschikbaar. Voeg eerst bronnen toe op de pagina Bronnen."
   },
   "postHogDeploymentField": {
     "deployment": {
@@ -3173,133 +3274,25 @@
     },
     "instanceUrl": "Instantie-URL"
   },
-  "apiKeyConnectorDialog": {
-    "title": "Provider verbinden",
-    "titleWithProvider": "{{provider}} verbinden",
-    "managedDescription": "Verbind {{provider}} als toegangsbron. Vul hieronder de gegevens in om af te ronden.",
-    "apiKeyDescription": "Voer de API-sleutel voor {{provider}} in om deze te verbinden als toegangsbron.",
-    "apiKey": "API-sleutel",
-    "messages": {
-      "connectionFailed": "Verbinding mislukt"
-    },
-    "errors": {
-      "managedConnect": "Verbinden met provider mislukt. Controleer uw instellingen en probeer het opnieuw.",
-      "apiKeyConnect": "Verbinden met provider mislukt. Controleer uw API-sleutel en probeer het opnieuw.",
-      "apiKeyFormat": "Dit lijkt niet op de verwachte sleutel. Verwachte vorm: {{example}}",
-      "rejected": {
-        "better_stack_team_not_found": "Better Stack heeft geen team met deze naam voor dit API-token. Teamnamen zijn hoofdlettergevoelig: kopieer de exacte naam uit Settings > Teams in Better Stack, of gebruik een teamgebonden API-token.",
-        "supabase_organization_not_found": "Supabase heeft geen organisatie met deze slug. Kopieer deze uit de URL van de organisatie in het Supabase-dashboard (supabase.com/dashboard/org/<slug>).",
-        "supabase_organization_not_accessible": "Dit toegangstoken kan de leden van deze organisatie niet lezen. Maak een token aan met Organization-resourcetoegang die deze organisatie omvat, en Organization Members ingesteld op Read."
-      }
-    },
-    "actions": {
-      "connect": "Verbinden",
-      "connecting": "Verbinden..."
-    }
-  },
-  "clientCredentialsConnectorDialog": {
-    "title": "Provider verbinden",
-    "titleWithProvider": "{{provider}} verbinden",
-    "description": "Voer de clientreferenties voor {{provider}} in om deze te verbinden als toegangsbron.",
-    "messages": {
-      "connectionFailed": "Verbinding mislukt"
-    },
-    "errors": {
-      "connect": "Verbinden met provider mislukt. Controleer uw gegevens en probeer het opnieuw."
-    },
-    "fields": {
-      "clientId": "Client-ID",
-      "clientSecret": "Client Secret",
-      "tokenUrl": "Token-URL",
-      "scope": "Scope"
-    },
-    "region": {
-      "placeholder": "Selecteer een regio",
-      "us": "Verenigde Staten (US)",
-      "ca": "Canada (CA)",
-      "eu": "Europa (EU)"
-    },
-    "actions": {
-      "connect": "Verbinden",
-      "connecting": "Verbinden..."
-    }
-  },
-  "createAwsAccessReviewSourcePage": {
-    "pageTitle": "AWS verbinden",
-    "title": "AWS verbinden",
-    "description": "Implementeer de auditrol. Voer daarna de ARN in.",
+  "newAccessReviewSourcePage": {
+    "title": "Bronnen toevoegen",
+    "description": "Voeg een bron toe vanuit een account dat al in Instellingen is verbonden.",
     "permissionDenied": "U heeft geen rechten om toegangsbronnen aan te maken.",
-    "fields": {
-      "roleArn": "Rol-ARN",
-      "issuer": "Uitgever",
-      "audience": "Audience",
-      "subject": "Subject",
-      "roleArnHelp": "bijv. arn:aws:iam::123456789012:role/ProboAudit"
-    },
-    "messages": {
-      "copyFailed": "Kopiëren mislukt",
-      "copied": "Gekopieerd naar klembord",
-      "copiedIssuer": "Uitgever gekopieerd.",
-      "copiedAudience": "Audience gekopieerd.",
-      "copiedSubject": "Subject gekopieerd.",
-      "copiedTerraform": "Terraform-fragment gekopieerd.",
-      "error": "Fout",
-      "success": "Succes",
-      "created": "Toegangsbron succesvol aangemaakt."
-    },
-    "errors": {
-      "roleArn": "Voer een geldige IAM-rol-ARN in.",
-      "create": "Aanmaken van de connector mislukt. Controleer de rol-ARN en probeer het opnieuw.",
-      "disconnected": "Probo kon de auditrol niet aannemen. Controleer of de stack in dit account is uitgerold en of de issuer en het subject overeenkomen met de waarden die tijdens de installatie zijn getoond.",
-      "delete": "Kan de connector niet verwijderen. Probeer het opnieuw.",
-      "source": "Aanmaken van toegangsbron mislukt",
-      "copy": "Kopieer de waarde handmatig."
-    },
-    "actions": {
-      "copy": "Kopiëren",
-      "connect": "Verbinden",
-      "back": "Terug",
-      "installViaCloudFormation": "Installeren via CloudFormation",
-      "installViaTerraform": "Installeren via Terraform",
-      "chooseAnotherInstallMethod": "Kies een andere installatiemethode"
-    }
+    "searchPlaceholder": "Connectoren zoeken",
+    "actions": { "new": "Nieuw", "add": "Toevoegen", "addCount": "Toevoegen ({{count}})", "select": "Selecteer {{name}}" }
   },
-  "oauthExtraDialog": {
-    "actions": {
-      "continue": "Doorgaan"
-    },
-    "datadog": {
-      "title": "Datadog verbinden",
-      "description": "Selecteer uw Datadog-site en ga vervolgens verder om toegang te autoriseren.",
-      "siteLabel": "Datadog-site",
-      "sitePlaceholder": "Selecteer een site"
-    },
-    "zendesk": {
-      "title": "Zendesk verbinden",
-      "description": "Voer uw Zendesk-subdomein in en ga verder om toegang te autoriseren.",
-      "subdomainLabel": "Zendesk-subdomein",
-      "subdomainPlaceholder": "acme",
-      "subdomainHelp": "Het <subdomain>-gedeelte van <subdomain>.zendesk.com"
-    }
-  },
-  "useCreateAccessReviewSource": {
-    "errors": {
-      "create": "Aanmaken van toegangsbron mislukt"
-    },
-    "messages": {
-      "error": "Fout",
-      "success": "Succes",
-      "created": "Toegangsbron succesvol aangemaakt."
-    }
-  },
-  "accessReviewConnectionsPage": {
-    "title": "Verbindingen",
-    "description": "Verbind de systemen waarvan u de toegang wilt beoordelen.",
+  "accessReviewSourcesPage": {
+    "title": "Bronnen",
+    "description": "Bronnen die worden gebruikt in toegangsbeoordelingen.",
     "errors": { "create": "Aanmaken van toegangsbron mislukt" },
     "messages": { "error": "Fout", "success": "Succes", "created": "Toegangsbron succesvol aangemaakt." },
-    "actions": { "loading": "Laden...", "loadMore": "Meer laden", "retry": "Opnieuw proberen" },
-    "sections": { "connected": "Verbonden", "available": "Beschikbaar" },
-    "searchPlaceholder": "Bronnen en providers zoeken...",
+    "actions": { "loading": "Laden...", "loadMore": "Meer laden", "retry": "Opnieuw proberen", "more": "Meer acties", "addAll": "Alles toevoegen", "edit": "Bewerken", "addSources": "Bronnen toevoegen" },
+    "accountCount_one": "{{count}} account",
+    "accountCount_other": "{{count}} accounts",
+    "sections": { "connected": "Bronnen" },
+    "needsOrganization": "Kies eerst een organisatie in Instellingen.",
+    "emptyAccounts": "Geen account is klaar. Verbind eerst een leverancier in Instellingen.",
+    "searchPlaceholder": "Bronnen zoeken",
     "emptyConnected": "Er zijn nog geen toegangsbronnen verbonden.",
     "emptyConnectedSearch": "Geen verbonden bronnen komen overeen met uw zoekopdracht.",
     "searchLoadFailed": "Sommige bronnen konden niet worden geladen, dus de zoekopdracht is onvolledig. Probeer opnieuw om alle bronnen te doorzoeken.",
@@ -3585,6 +3578,17 @@
       "auditStartDate": "Startdatum audit",
       "auditEndDate": "Einddatum audit"
     },
+    "frameworks": {
+      "title": "Frameworks",
+      "empty": "Geen frameworks gekoppeld.",
+      "addPlaceholder": "Framework koppelen",
+      "unlink": "Ontkoppelen",
+      "linked": "Framework gekoppeld",
+      "unlinked": "Framework ontkoppeld",
+      "linkError": "Koppelen van framework mislukt",
+      "unlinkError": "Ontkoppelen van framework mislukt",
+      "retry": "Opnieuw proberen"
+    },
     "actions": {
       "delete": "Verwijderen",
       "update": "Bijwerken",
@@ -3614,7 +3618,7 @@
     },
     "columns": {
       "name": "Naam",
-      "framework": "Framework",
+      "framework": "Frameworks",
       "state": "Status",
       "auditPeriod": "Auditperiode",
       "validityPeriod": "Geldigheidsperiode",
@@ -3647,7 +3651,7 @@
       "newAudit": "Nieuwe audit"
     },
     "validation": {
-      "frameworkRequired": "Framework is verplicht"
+      "frameworkRequired": "Minimaal één framework is verplicht"
     },
     "messages": {
       "success": "Succes",
@@ -3661,8 +3665,8 @@
     "fileSize": "{{value}} MB",
     "loading": "Laden...",
     "fields": {
-      "framework": "Framework",
-      "frameworkPlaceholder": "Selecteer een framework",
+      "framework": "Frameworks",
+      "frameworkPlaceholder": "Selecteer frameworks",
       "name": "Naam",
       "namePlaceholder": "Auditnaam",
       "firm": "Auditkantoor",
@@ -3683,7 +3687,9 @@
       "outdated": "Verouderd"
     },
     "actions": {
-      "create": "Aanmaken"
+      "create": "Aanmaken",
+      "remove": "{{name}} verwijderen",
+      "retry": "Opnieuw proberen"
     }
   },
   "context": {
@@ -3869,6 +3875,7 @@
       "operating": "Operationeel"
     },
     "actions": {
+      "back": "Interne controles",
       "edit": "Bewerken",
       "delete": "Verwijderen"
     },
@@ -3913,21 +3920,20 @@
     },
     "filters": {
       "searchPlaceholder": "Interne controles zoeken...",
-      "allStates": "Alle statussen",
+      "allStatuses": "Alle statussen",
       "allCategories": "Alle categorieën"
     },
-    "states": {
-      "implemented": "Geïmplementeerd",
+    "statuses": {
+      "not_implemented": "Niet geïmplementeerd",
       "in_progress": "In uitvoering",
-      "not_applicable": "Niet van toepassing",
-      "not_started": "Niet gestart"
+      "implemented": "Geïmplementeerd",
+      "operating": "Operationeel"
     },
     "columns": {
       "internalControl": "Interne controle",
       "code": "Code",
       "category": "Categorie",
-      "state": "Status",
-      "status": "Implementatie"
+      "status": "Status"
     },
     "empty": {
       "title": "Nog geen interne controles",
@@ -4040,7 +4046,8 @@
       "description": "Beschrijving",
       "descriptionPlaceholder": "Beschrijving toevoegen",
       "category": "Categorie",
-      "categoryPlaceholder": "Selecteer categorie",
+      "categoryPlaceholder": "Selecteer of maak een categorie",
+      "createCategory": "\"{{name}}\" aanmaken",
       "state": "Status",
       "statePlaceholder": "Selecteer status",
       "code": "Code",
@@ -4053,7 +4060,7 @@
       "operatingEventPlaceholder": "wanneer iemand vertrekt",
       "evidenceCadence": "Bewijscadans",
       "testingCadence": "Testcadans",
-      "implementationStatus": "Implementatiestatus",
+      "implementationStatus": "Status",
       "owner": "Eigenaar",
       "reviewer": "Beoordelaar"
     },
@@ -4116,8 +4123,27 @@
     }
   },
   "internalControlTasksTab": {
+    "empty": "Geen taken",
+    "columns": {
+      "name": "Naam",
+      "state": "Status"
+    },
     "actions": {
-      "newTask": "Nieuwe taak"
+      "newTask": "Nieuwe taak",
+      "link": "Taak koppelen",
+      "unlink": "Ontkoppelen",
+      "retry": "Opnieuw proberen",
+      "showMore": "{{count}} meer tonen"
+    },
+    "dialog": {
+      "title": "Taken koppelen",
+      "searchPlaceholder": "Taken zoeken",
+      "empty": "Geen taken",
+      "actions": {
+        "close": "Sluiten",
+        "link": "Koppelen",
+        "unlink": "Ontkoppelen"
+      }
     }
   },
   "obligationDetailsPage": {
@@ -4893,6 +4919,17 @@
     },
     "actions": {
       "add": "Toevoegen"
+    }
+  },
+  "scoreLevels": {
+    "field": "Niveaus",
+    "minimum": "Minimum",
+    "minScore": "Minimumscore voor {{level}}",
+    "validation": {
+      "atLeastTwo": "Neem minstens twee niveaus op",
+      "startAtOne": "Het eerste opgenomen niveau moet bij 1 beginnen",
+      "increasing": "Elk niveau moet boven het vorige beginnen",
+      "withinMatrix": "Elke minimumscore moet tussen 1 en het matrixmaximum liggen"
     }
   },
   "createRiskAnalysisDialog": {
@@ -6246,119 +6283,6 @@
     "default": {
       "title": "Authenticatie mislukt",
       "description": "We konden uw aanmelding niet voltooien. Probeer het opnieuw."
-    }
-  },
-  "accessReviewSource": {
-    "documentation": "Documentatie",
-    "regions": {
-      "label": "Regio",
-      "placeholder": "Selecteer een regio",
-      "unitedStates": "Verenigde Staten",
-      "europe": "Europa"
-    }
-  },
-  "devices": {
-    "title": "Apparaten",
-    "description": "Beheer computers die zijn geregistreerd met de Probo posture agent.",
-    "empty": "Nog geen apparaten geregistreerd",
-    "actions": {
-      "add": "Apparaat toevoegen",
-      "new": "Nieuw apparaat",
-      "reassign": "Opnieuw toewijzen",
-      "revoke": "Intrekken",
-      "delete": "Verwijderen"
-    },
-    "fields": {
-      "organization": "Organisatie",
-      "hostname": "Hostnaam",
-      "owner": "Eigenaar",
-      "state": "Status",
-      "platform": "Platform",
-      "osVersion": "OS-versie",
-      "hardwareUuid": "Hardware-UUID",
-      "serialNumber": "Serienummer",
-      "agentVersion": "Agentversie",
-      "enrolledAt": "Geregistreerd op",
-      "lastSeen": "Laatst gezien"
-    },
-    "values": {
-      "pending": "(in behandeling)",
-      "never": "Nooit",
-      "unassigned": "Niet toegewezen"
-    },
-    "messages": {
-      "ownerUpdated": "Apparaateigenaar bijgewerkt",
-      "revoked": "Apparaat ingetrokken",
-      "deleted": "Apparaat verwijderd"
-    },
-    "errors": {
-      "create": "Aanmaken van apparaat mislukt",
-      "reassign": "Opnieuw toewijzen van apparaat mislukt",
-      "revoke": "Intrekken van apparaat mislukt",
-      "delete": "Verwijderen van apparaat mislukt"
-    },
-    "confirmations": {
-      "revoke": "Apparaat \"{{hostname}}\" intrekken? De agent op het apparaat stopt met rapporteren en moet opnieuw worden geregistreerd.",
-      "delete": "Apparaat \"{{hostname}}\" verwijderen? Dit verwijdert het uit de inventaris."
-    },
-    "postures": {
-      "currentTitle": "Huidige posturen",
-      "empty": "Geen postuurcontroles geregistreerd",
-      "values": {
-        "on": "Aan",
-        "off": "Uit",
-        "immediate": "Onmiddellijk",
-        "seconds": "{{seconds}}s",
-        "minPasswordLength": "Min. lengte {{length}}",
-        "configured": "Geconfigureerd",
-        "none": "Geen",
-        "unknown": "Onbekend"
-      },
-      "checks": {
-        "diskEncryption": "Schijfversleuteling",
-        "screenLock": "Schermvergrendeling",
-        "firewallEnabled": "Firewall ingeschakeld",
-        "timeSync": "Tijdsynchronisatie",
-        "osVersion": "OS-versie",
-        "autoUpdate": "Automatische update",
-        "passwordPolicy": "Wachtwoordbeleid",
-        "remoteLogin": "Extern inloggen",
-        "malwareProtection": "Malwarebescherming"
-      }
-    },
-    "history": {
-      "title": "Rapportgeschiedenis",
-      "empty": "Nog geen postuurrapporten",
-      "checkCount_one": "{{count}} controle gerapporteerd",
-      "checkCount_other": "{{count}} controles gerapporteerd",
-      "columns": {
-        "time": "Tijd",
-        "checks": "Controles",
-        "correlationId": "Correlatie-ID"
-      },
-      "actions": {
-        "copyCorrelationId": "Correlatie-ID kopiëren",
-        "correlationIdCopied": "Correlatie-ID gekopieerd"
-      }
-    }
-  },
-  "deviceEnrollment": {
-    "token": {
-      "title": "Registratietoken gegenereerd",
-      "description": "Deel deze registratietoken alleen met de apparaateigenaar via een beveiligd kanaal. Deze kan één keer worden gebruikt en verloopt na zeven dagen.",
-      "manualInstall": "Handmatige installatie (CLI / MDM)",
-      "releaseListHint": "Blader door <link>probo-agent releases op GitHub</link> (tags probo-agent/v*) en kies het archief voor uw besturingssysteem en architectuur (bijvoorbeeld probo-agent_Darwin_arm64.tar.gz, probo-agent_Linux_x86_64.tar.gz of probo-agent_Windows_x86_64.zip). Vervang vX.Y.Z, OS en ARCH in het downloadcommando door de waarden van het door u gekozen bestand.",
-      "installUnix": "Installeren op macOS of Linux (uitvoeren vanuit een shell met sudo-toegang)",
-      "installWindows": "Installeren op Windows (uitvoeren vanuit een PowerShell-sessie met verhoogde rechten)",
-      "downloadStep": "Download het programma en plaats het",
-      "enrollStep": "Configureer het apparaat en start de agent",
-      "securityNotice": "De token wordt doorgegeven als CLI-vlag (niet via curl-piped-to-shell of sudo-omgevingsvariabelen). Eenmaal geïnstalleerd, werkt de agent zichzelf automatisch bij vanuit GitHub Releases met cosign-handtekeningverificatie."
-    },
-    "messages": {
-      "created": "Apparaat aangemaakt. Kopieer de registratietoken nu — deze wordt niet opnieuw getoond."
-    },
-    "errors": {
-      "copyToClipboard": "Kopiëren naar klembord mislukt"
     }
   },
   "thirdPartyRiskAssessmentRow": {

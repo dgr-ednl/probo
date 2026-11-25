@@ -84,6 +84,16 @@ func NewInvitationExpiredError(invitationID gid.GID) error {
 	return &ErrInvitationExpired{InvitationID: invitationID}
 }
 
+type ErrPendingInvitationNotFound struct{}
+
+func NewPendingInvitationNotFoundError() error {
+	return &ErrPendingInvitationNotFound{}
+}
+
+func (e ErrPendingInvitationNotFound) Error() string {
+	return "pending invitation not found"
+}
+
 func (e ErrInvitationExpired) Error() string {
 	return fmt.Sprintf("invitation %q expired", e.InvitationID)
 }
@@ -160,6 +170,19 @@ func NewUserInactiveError(profileID gid.GID) error {
 
 func (e ErrUserInactive) Error() string {
 	return fmt.Sprintf("user %q is inactive", e.ProfileID)
+}
+
+type ErrActivationNotRequired struct {
+	ProfileID gid.GID
+	Source    coredata.ProfileSource
+}
+
+func NewActivationNotRequiredError(profileID gid.GID, source coredata.ProfileSource) error {
+	return &ErrActivationNotRequired{ProfileID: profileID, Source: source}
+}
+
+func (e ErrActivationNotRequired) Error() string {
+	return fmt.Sprintf("profile %q does not need activation: verified by %s", e.ProfileID, e.Source)
 }
 
 type ErrUserManagedBySCIM struct {
@@ -356,16 +379,6 @@ func (e ErrSAMLConfigurationNotFound) Error() string {
 	return fmt.Sprintf("SAML configuration %q not found", e.ConfigID)
 }
 
-type ErrPersonalAPIKeyNotFound struct{ PersonalAPIKeyID gid.GID }
-
-func NewPersonalAPIKeyNotFoundError(personalAPIKeyID gid.GID) error {
-	return &ErrPersonalAPIKeyNotFound{PersonalAPIKeyID: personalAPIKeyID}
-}
-
-func (e ErrPersonalAPIKeyNotFound) Error() string {
-	return fmt.Sprintf("personal API key %q not found", e.PersonalAPIKeyID)
-}
-
 type ErrProfileNotFound struct{ ProfileID gid.GID }
 
 func NewProfileNotFoundError(profileID gid.GID) error {
@@ -374,16 +387,6 @@ func NewProfileNotFoundError(profileID gid.GID) error {
 
 func (e ErrProfileNotFound) Error() string {
 	return fmt.Sprintf("profile %q not found", e.ProfileID)
-}
-
-type ErrPersonalAPIKeyExpired struct{ PersonalAPIKeyID gid.GID }
-
-func NewPersonalAPIKeyExpiredError(personalAPIKeyID gid.GID) error {
-	return &ErrPersonalAPIKeyExpired{PersonalAPIKeyID: personalAPIKeyID}
-}
-
-func (e ErrPersonalAPIKeyExpired) Error() string {
-	return fmt.Sprintf("personal API key %q expired", e.PersonalAPIKeyID)
 }
 
 type ErrUnsupportedPrincipalType struct{ EntityType uint16 }
@@ -468,6 +471,18 @@ func NewSCIMBridgeNotFoundError(bridgeID gid.GID) error {
 
 func (e ErrSCIMBridgeNotFound) Error() string {
 	return fmt.Sprintf("SCIM bridge %q not found", e.BridgeID)
+}
+
+type ErrSCIMBridgeProviderNotSupported struct {
+	Provider coredata.ConnectorProvider
+}
+
+func NewSCIMBridgeProviderNotSupportedError(provider coredata.ConnectorProvider) error {
+	return &ErrSCIMBridgeProviderNotSupported{Provider: provider}
+}
+
+func (e ErrSCIMBridgeProviderNotSupported) Error() string {
+	return fmt.Sprintf("connector provider %s is not supported for SCIM bridge", e.Provider)
 }
 
 type ErrConnectorNotFound struct{ ConnectorID gid.GID }

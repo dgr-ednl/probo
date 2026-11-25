@@ -671,6 +671,32 @@ components:
             - 5
           description: Number of impact columns (must equal rows; one of 3, 4, or 5)
 
+    RiskScoreLevel:
+      type: string
+      enum:
+        - LOW
+        - MEDIUM
+        - HIGH
+        - CRITICAL
+      description: Risk score level. Order is LOW, MEDIUM, HIGH, CRITICAL. Levels may be omitted.
+      go.probo.inc/mcpgen/type: go.probo.inc/probo/pkg/coredata.RiskScoreLevel
+
+    RiskScoreLevelMapping:
+      type: object
+      required:
+        - level
+        - min_score
+      description: >
+        Lowest score that maps to a level. Scores continue up to the next
+        level's minimum, or through the maximum matrix score for the last level.
+      properties:
+        level:
+          $ref: "#/components/schemas/RiskScoreLevel"
+        min_score:
+          type: integer
+          minimum: 1
+          description: Lowest score that maps to this level. The first level must start at 1.
+
     ListOrganizationsInput:
       type: object
       properties:
@@ -1124,6 +1150,9 @@ components:
         trust_page_url:
           type: string
           description: Trust page URL
+        parent_third_party_id:
+          $ref: "#/components/schemas/GID"
+          description: Parent third party ID. Set it to add this third party to the parent's supply chain, for example a sub-processor of a vendor
 
     AddThirdPartyOutput:
       type: object
@@ -2046,9 +2075,6 @@ components:
         - organization_id
         - name
         - category
-        - treatment
-        - inherent_likelihood
-        - inherent_impact
       properties:
         organization_id:
           $ref: "#/components/schemas/GID"
@@ -2062,12 +2088,6 @@ components:
         category:
           type: string
           description: Risk category
-        owner_id:
-          $ref: "#/components/schemas/GID"
-          description: Owner ID
-        treatment:
-          $ref: "#/components/schemas/RiskTreatment"
-          description: Risk treatment
         availability:
           $ref: "#/components/schemas/RiskClassification"
           description: Availability classification
@@ -2077,18 +2097,6 @@ components:
         confidentiality:
           $ref: "#/components/schemas/RiskClassification"
           description: Confidentiality classification
-        inherent_likelihood:
-          type: integer
-          description: Initial likelihood
-        inherent_impact:
-          type: integer
-          description: Initial impact
-        residual_likelihood:
-          type: integer
-          description: Residual likelihood
-        residual_impact:
-          type: integer
-          description: Residual impact
         note:
           type: string
           description: Risk note
@@ -2119,16 +2127,6 @@ components:
         category:
           type: string
           description: Risk category
-        owner_id:
-          anyOf:
-            - type: string
-              $ref: "#/components/schemas/GID"
-            - type: "null"
-          description: Owner ID
-          go.probo.inc/mcpgen/omittable: true
-        treatment:
-          $ref: "#/components/schemas/RiskTreatment"
-          description: Risk treatment
         availability:
           anyOf:
             - $ref: "#/components/schemas/RiskClassification"
@@ -2147,18 +2145,6 @@ components:
             - type: "null"
           description: Confidentiality classification
           go.probo.inc/mcpgen/omittable: true
-        inherent_likelihood:
-          type: integer
-          description: Initial likelihood
-        inherent_impact:
-          type: integer
-          description: Initial impact
-        residual_likelihood:
-          type: integer
-          description: Residual likelihood
-        residual_impact:
-          type: integer
-          description: Residual impact
         note:
           type: string
           description: Risk note
@@ -2632,6 +2618,7 @@ components:
       enum:
         - CREATED_AT
         - NAME
+        - NEXT_DUE
       go.probo.inc/mcpgen/type: go.probo.inc/probo/pkg/coredata.InternalControlOrderField
 
     InternalControlOrderBy:
@@ -2763,13 +2750,29 @@ components:
           properties:
             query:
               type: string
-              description: Search query
+              description: Search by name or code
             state:
               $ref: "#/components/schemas/InternalControlState"
               description: Internal control state filter
+            implementation_status:
+              $ref: "#/components/schemas/InternalControlImplementationStatus"
+              description: Whether the control is not implemented, in progress, implemented, or operating
+            implementation_statuses:
+              type: array
+              description: Match any of these implementation statuses
+              items:
+                $ref: "#/components/schemas/InternalControlImplementationStatus"
             category:
               type: string
               description: Filter by internal control category
+            owner_id:
+              anyOf:
+                - $ref: "#/components/schemas/GID"
+                - type: "null"
+              description: Owner profile ID
+            needs_attention:
+              type: boolean
+              description: Only controls that are not implemented or have an overdue evidence or test date
 
     ListInternalControlsOutput:
       type: object
@@ -2988,9 +2991,12 @@ components:
             - FILE
             - LINK
           go.probo.inc/mcpgen/type: go.probo.inc/probo/pkg/coredata.EvidenceType
+        file:
+          $ref: "#/components/schemas/File"
+          description: Attached file when the evidence type is FILE
         url:
           type: string
-          description: URL
+          description: Link URL, or the attached file download URL when the evidence type is FILE
         description:
           type: string
           description: Description
@@ -3742,6 +3748,7 @@ components:
         - id
         - organization_id
         - state
+        - postures_included
         - latest_postures
         - created_at
         - updated_at
@@ -3808,12 +3815,15 @@ components:
             - string
             - "null"
           format: date-time
-          description: Time of the first revoke. Set once and kept on subsequent revokeDevice calls.
+          description: Time of the first revoke. Set once and kept on subsequent revokeDevices calls.
+        postures_included:
+          type: boolean
+          description: True only when include_postures was true on this call. When false, latest_postures is always empty, even if the device has reported checks. Call again with include_postures true to load them.
         latest_postures:
           type: array
           items:
             $ref: "#/components/schemas/DevicePosture"
-          description: Newest posture result per check_key when include_postures was true on listDevices or getDevice; otherwise empty. Also empty for PENDING devices that have never reported.
+          description: When postures_included is false, this array is empty because include_postures was omitted or false, even if the device has reported checks. When postures_included is true, this is the newest result per check_key, and an empty array means the device has not reported checks.
         created_at:
           type: string
           format: date-time
@@ -3842,7 +3852,28 @@ components:
           description: Opaque cursor from a previous next_cursor; omit on the first page.
         include_postures:
           type: boolean
-          description: When true, include each device's latest posture check results. Requires the itam:device-posture:list permission and runs one extra query per device.
+          description: Defaults to false. When false or omitted, postures_included is false and latest_postures is empty. Set true to load each device's newest posture result per check_key. Requires the itam:device-posture:list permission and runs one extra query per device.
+        query:
+          type: string
+          description: Search devices by owner name. Each word is a prefix match, and every word must match. Unassigned devices are excluded.
+        states:
+          type: array
+          description: Only devices in one of these states. Omit to include every state.
+          items:
+            $ref: "#/components/schemas/DeviceState"
+        platforms:
+          type: array
+          description: Only devices on one of these platforms. Devices that have not reported a platform are excluded. Omit to include every platform.
+          items:
+            $ref: "#/components/schemas/DevicePlatform"
+        agent_versions:
+          type: array
+          description: Only devices reporting one of these agent versions. Omit to include every version.
+          items:
+            type: string
+        has_posture_warning:
+          type: boolean
+          description: When true, only devices whose latest posture for some check is FAIL or UNKNOWN. PASS and NOT_APPLICABLE are not warnings.
 
     ListDevicesOutput:
       type: object
@@ -3867,7 +3898,7 @@ components:
           description: Device ID
         include_postures:
           type: boolean
-          description: When true, include the device's latest posture check results. Requires the itam:device-posture:list permission.
+          description: Defaults to false. When false or omitted, postures_included is false and latest_postures is empty. Set true to load the device's newest posture result per check_key. Requires the itam:device-posture:list permission.
 
     GetDeviceOutput:
       type: object
@@ -3909,40 +3940,52 @@ components:
           type: string
           description: probo://enroll?server=...&token=... deep link for the desktop agent.
 
-    RevokeDeviceInput:
+    RevokeDevicesInput:
       type: object
       required:
-        - id
+        - device_ids
       properties:
-        id:
-          $ref: "#/components/schemas/GID"
-          description: Device ID
+        device_ids:
+          type: array
+          minItems: 1
+          maxItems: 100
+          description: Device IDs to revoke. At most 100, with no duplicates. Revoking an already revoked device keeps its original revoked_at.
+          items:
+            $ref: "#/components/schemas/GID"
 
-    RevokeDeviceOutput:
+    RevokeDevicesOutput:
       type: object
       required:
-        - device
+        - devices
       properties:
-        device:
-          $ref: "#/components/schemas/Device"
+        devices:
+          type: array
+          items:
+            $ref: "#/components/schemas/Device"
 
-    DeleteDeviceInput:
+    DeleteDevicesInput:
       type: object
       required:
-        - id
+        - device_ids
       properties:
-        id:
-          $ref: "#/components/schemas/GID"
-          description: Device ID
+        device_ids:
+          type: array
+          minItems: 1
+          maxItems: 100
+          description: Device IDs to delete. At most 100, with no duplicates. Every device must already be REVOKED.
+          items:
+            $ref: "#/components/schemas/GID"
 
-    DeleteDeviceOutput:
+    DeleteDevicesOutput:
       type: object
       required:
-        - deleted_device_id
+        - deleted_device_ids
       properties:
-        deleted_device_id:
-          $ref: "#/components/schemas/GID"
-          description: Deleted device ID
+        deleted_device_ids:
+          type: array
+          description: IDs of the deleted devices, in request order.
+          items:
+            $ref: "#/components/schemas/GID"
 
     SetDeviceOwnerInput:
       type: object
@@ -3967,6 +4010,28 @@ components:
       properties:
         device:
           $ref: "#/components/schemas/Device"
+
+    DownloadDeviceEvidenceInput:
+      type: object
+      required:
+        - device_ids
+      properties:
+        device_ids:
+          type: array
+          minItems: 1
+          maxItems: 100
+          description: Device IDs to include, in page order. At most 100, with no duplicates.
+          items:
+            $ref: "#/components/schemas/GID"
+
+    DownloadDeviceEvidenceOutput:
+      type: object
+      required:
+        - download_url
+      properties:
+        download_url:
+          type: string
+          description: Presigned download URL for the PDF. Valid for 15 minutes.
 
     DataClassification:
       type: string
@@ -4226,6 +4291,7 @@ components:
         - organization_id
         - kind
         - reference_id
+        - title
         - status
         - priority
         - created_at
@@ -4243,6 +4309,9 @@ components:
         reference_id:
           type: string
           description: Reference ID
+        title:
+          type: string
+          description: Title
         description:
           type:
             - string
@@ -4352,6 +4421,11 @@ components:
                 - $ref: "#/components/schemas/GID"
                 - type: "null"
               description: Filter by the audit the finding is linked to. Defaults to null which returns findings of all audits.
+            query:
+              anyOf:
+                - type: string
+                - type: "null"
+              description: Search findings by title or reference ID. Defaults to null which returns every finding.
 
     ListFindingsOutput:
       type: object
@@ -4388,6 +4462,7 @@ components:
       required:
         - organization_id
         - kind
+        - title
       properties:
         organization_id:
           $ref: "#/components/schemas/GID"
@@ -4395,6 +4470,9 @@ components:
         kind:
           $ref: "#/components/schemas/FindingKind"
           description: Finding kind
+        title:
+          type: string
+          description: Title
         description:
           type: string
           description: Description
@@ -4461,6 +4539,10 @@ components:
         id:
           $ref: "#/components/schemas/GID"
           description: Finding ID
+        title:
+          type: ["string", "null"]
+          description: Title
+          go.probo.inc/mcpgen/omittable: true
         description:
           type: ["string", "null"]
           description: Description
@@ -4621,6 +4703,87 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/Audit"
+
+    LinkFindingTaskInput:
+      type: object
+      required:
+        - finding_id
+        - task_id
+      properties:
+        finding_id:
+          $ref: "#/components/schemas/GID"
+          description: Finding ID
+        task_id:
+          $ref: "#/components/schemas/GID"
+          description: Task ID
+
+    LinkFindingTaskOutput:
+      type: object
+      required:
+        - finding
+        - task
+      properties:
+        finding:
+          $ref: "#/components/schemas/Finding"
+        task:
+          $ref: "#/components/schemas/Task"
+
+    UnlinkFindingTaskInput:
+      type: object
+      required:
+        - finding_id
+        - task_id
+      properties:
+        finding_id:
+          $ref: "#/components/schemas/GID"
+          description: Finding ID
+        task_id:
+          $ref: "#/components/schemas/GID"
+          description: Task ID
+
+    UnlinkFindingTaskOutput:
+      type: object
+      required:
+        - deleted_finding_id
+        - deleted_task_id
+      properties:
+        deleted_finding_id:
+          $ref: "#/components/schemas/GID"
+          description: Deleted finding ID
+        deleted_task_id:
+          $ref: "#/components/schemas/GID"
+          description: Deleted task ID
+
+    ListFindingTasksInput:
+      type: object
+      required:
+        - finding_id
+      properties:
+        finding_id:
+          $ref: "#/components/schemas/GID"
+          description: Finding ID
+        cursor:
+          $ref: "#/components/schemas/CursorKey"
+          description: Page cursor
+        size:
+          type: integer
+          description: Page size
+        order_by:
+          $ref: "#/components/schemas/TaskOrderBy"
+          description: Task order by
+
+    ListFindingTasksOutput:
+      type: object
+      required:
+        - tasks
+      properties:
+        next_cursor:
+          $ref: "#/components/schemas/CursorKey"
+          description: Next cursor
+        tasks:
+          type: array
+          items:
+            $ref: "#/components/schemas/Task"
 
     ObligationStatus:
       type: string
@@ -6482,7 +6645,7 @@ components:
       required:
         - id
         - organization_id
-        - framework_id
+        - framework_ids
         - state
         - has_report
         - created_at
@@ -6494,9 +6657,11 @@ components:
         organization_id:
           $ref: "#/components/schemas/GID"
           description: Organization ID
-        framework_id:
-          $ref: "#/components/schemas/GID"
-          description: Framework ID
+        framework_ids:
+          type: array
+          description: Framework IDs linked to the audit
+          items:
+            $ref: "#/components/schemas/GID"
         name:
           type:
             - string
@@ -6625,14 +6790,17 @@ components:
       type: object
       required:
         - organization_id
-        - framework_id
+        - framework_ids
       properties:
         organization_id:
           $ref: "#/components/schemas/GID"
           description: Organization ID
-        framework_id:
-          $ref: "#/components/schemas/GID"
-          description: Framework ID
+        framework_ids:
+          type: array
+          minItems: 1
+          description: Framework IDs linked to the audit
+          items:
+            $ref: "#/components/schemas/GID"
         name:
           type: string
           description: Audit name
@@ -6711,6 +6879,56 @@ components:
         deleted_audit_id:
           $ref: "#/components/schemas/GID"
           description: Deleted audit ID
+
+    LinkAuditFrameworkInput:
+      type: object
+      required:
+        - audit_id
+        - framework_id
+      properties:
+        audit_id:
+          $ref: "#/components/schemas/GID"
+          description: Audit ID
+        framework_id:
+          $ref: "#/components/schemas/GID"
+          description: Framework ID
+
+    LinkAuditFrameworkOutput:
+      type: object
+      required:
+        - audit
+        - framework
+      properties:
+        audit:
+          $ref: "#/components/schemas/Audit"
+        framework:
+          $ref: "#/components/schemas/Framework"
+
+    UnlinkAuditFrameworkInput:
+      type: object
+      required:
+        - audit_id
+        - framework_id
+      properties:
+        audit_id:
+          $ref: "#/components/schemas/GID"
+          description: Audit ID
+        framework_id:
+          $ref: "#/components/schemas/GID"
+          description: Framework ID
+
+    UnlinkAuditFrameworkOutput:
+      type: object
+      required:
+        - deleted_audit_id
+        - deleted_framework_id
+      properties:
+        deleted_audit_id:
+          $ref: "#/components/schemas/GID"
+          description: Audit ID
+        deleted_framework_id:
+          $ref: "#/components/schemas/GID"
+          description: Unlinked framework ID
 
     ControlOrderField:
       type: string
@@ -7243,6 +7461,7 @@ components:
       required:
         - id
         - organization_id
+        - internal_control_ids
         - name
         - content
         - state
@@ -7257,13 +7476,11 @@ components:
         organization_id:
           $ref: "#/components/schemas/GID"
           description: Organization ID
-        internal_control_id:
-          anyOf:
-            - $ref: "#/components/schemas/GID"
-              description: Internal control ID
-            - type: "null"
-              description: No internal control
-          description: Internal control ID
+        internal_control_ids:
+          type: array
+          items:
+            $ref: "#/components/schemas/GID"
+          description: Internal control IDs
         name:
           type: string
           description: Task name
@@ -7325,6 +7542,7 @@ components:
       enum:
         - PROBO
         - LINEAR
+        - ASANA
       go.probo.inc/mcpgen/type: go.probo.inc/probo/pkg/coredata.TaskExternalLinkOrigin
 
     TaskExternalLink:
@@ -7425,6 +7643,54 @@ components:
             - type: "null"
           description: Next page cursor. Null when this is the last page.
 
+    LinearIssueImport:
+      type: string
+      enum:
+        - ACTIVE
+        - INACTIVE
+
+    LinearSettings:
+      type: object
+      required:
+        - issue_import
+      properties:
+        default_team:
+          anyOf:
+            - $ref: "#/components/schemas/LinearTeam"
+            - type: "null"
+          description: Default Linear team. Null when no default team is set.
+        issue_import:
+          $ref: "#/components/schemas/LinearIssueImport"
+          description: Whether new issues on the default Linear team are imported.
+
+    UpdateLinearSettingsInput:
+      type: object
+      required:
+        - organization_id
+      properties:
+        organization_id:
+          $ref: "#/components/schemas/GID"
+          description: Organization ID
+        default_team_id:
+          anyOf:
+            - type: string
+              description: Linear team ID
+            - type: "null"
+              description: Clear the default Linear team
+          description: Linear team ID. Omit it to keep the current team. Null clears the team and turns issue import off.
+        issue_import:
+          $ref: "#/components/schemas/LinearIssueImport"
+          description: Issue import status. Omit it to keep the current status. Active requires a default team.
+
+    UpdateLinearSettingsOutput:
+      type: object
+      required:
+        - settings
+      properties:
+        settings:
+          $ref: "#/components/schemas/LinearSettings"
+          description: Linear settings after the update.
+
     ListLinearIssuesInput:
       type: object
       required:
@@ -7508,6 +7774,434 @@ components:
       properties:
         task:
           $ref: "#/components/schemas/Task"
+
+    AsanaNamed:
+      type: object
+      required:
+        - id
+        - name
+      properties:
+        id:
+          type: string
+          description: Asana GID
+        name:
+          type: string
+          description: Asana name
+
+    AsanaTaskSummary:
+      type: object
+      required:
+        - id
+        - name
+        - completed
+      properties:
+        id:
+          type: string
+          description: Asana task GID
+        name:
+          type: string
+          description: Asana task name
+        completed:
+          type: boolean
+          description: Whether the Asana task is completed
+
+    ListAsanaTeamsInput:
+      type: object
+      required:
+        - organization_id
+      properties:
+        organization_id:
+          $ref: "#/components/schemas/GID"
+          description: Organization ID
+        size:
+          type: integer
+          description: Page size. Defaults to 20.
+        cursor:
+          type: string
+          description: Page cursor
+        query:
+          type: string
+          description: Search teams by name
+
+    ListAsanaTeamsOutput:
+      type: object
+      required:
+        - teams
+      properties:
+        teams:
+          type: array
+          items:
+            $ref: "#/components/schemas/AsanaNamed"
+          description: Asana teams
+        next_cursor:
+          anyOf:
+            - type: string
+            - type: "null"
+          description: Next page cursor. Null when this is the last page.
+
+    ListAsanaProjectsInput:
+      type: object
+      required:
+        - organization_id
+      properties:
+        organization_id:
+          $ref: "#/components/schemas/GID"
+          description: Organization ID
+        team_id:
+          type: string
+          description: Asana team GID. Omit it to list workspace projects.
+        size:
+          type: integer
+          description: Page size. Defaults to 20.
+        cursor:
+          type: string
+          description: Page cursor
+        query:
+          type: string
+          description: Search projects by name
+
+    ListAsanaProjectsOutput:
+      type: object
+      required:
+        - projects
+      properties:
+        projects:
+          type: array
+          items:
+            $ref: "#/components/schemas/AsanaNamed"
+          description: Asana projects
+        next_cursor:
+          anyOf:
+            - type: string
+            - type: "null"
+          description: Next page cursor. Null when this is the last page.
+
+    ListAsanaTasksInput:
+      type: object
+      required:
+        - organization_id
+        - project_id
+      properties:
+        organization_id:
+          $ref: "#/components/schemas/GID"
+          description: Organization ID
+        project_id:
+          type: string
+          description: Asana project GID
+        size:
+          type: integer
+          description: Page size. Defaults to 20.
+        cursor:
+          type: string
+          description: Page cursor
+        query:
+          type: string
+          description: Search tasks by name
+
+    ListAsanaTasksOutput:
+      type: object
+      required:
+        - tasks
+      properties:
+        tasks:
+          type: array
+          items:
+            $ref: "#/components/schemas/AsanaTaskSummary"
+          description: Asana tasks
+        next_cursor:
+          anyOf:
+            - type: string
+            - type: "null"
+          description: Next page cursor. Null when this is the last page.
+
+    PublishTaskToAsanaInput:
+      type: object
+      required:
+        - task_id
+        - project_id
+      properties:
+        task_id:
+          $ref: "#/components/schemas/GID"
+          description: Task ID
+        project_id:
+          type: string
+          description: Asana project GID
+
+    PublishTaskToAsanaOutput:
+      type: object
+      required:
+        - task
+      properties:
+        task:
+          $ref: "#/components/schemas/Task"
+
+    LinkTaskToAsanaInput:
+      type: object
+      required:
+        - task_id
+        - project_id
+        - task_gid
+      properties:
+        task_id:
+          $ref: "#/components/schemas/GID"
+          description: Task ID
+        project_id:
+          type: string
+          description: Asana project GID
+        task_gid:
+          type: string
+          description: Asana task GID
+
+    LinkTaskToAsanaOutput:
+      type: object
+      required:
+        - task
+      properties:
+        task:
+          $ref: "#/components/schemas/Task"
+
+    AsanaTaskImport:
+      type: string
+      enum:
+        - ACTIVE
+        - INACTIVE
+
+    AsanaSettings:
+      type: object
+      required:
+        - task_import
+      properties:
+        default_project:
+          anyOf:
+            - $ref: "#/components/schemas/AsanaNamed"
+            - type: "null"
+          description: Default Asana project. Null when no default project is set.
+        task_import:
+          $ref: "#/components/schemas/AsanaTaskImport"
+          description: Whether new tasks in the default Asana project are imported.
+
+    UpdateAsanaSettingsInput:
+      type: object
+      required:
+        - organization_id
+      properties:
+        organization_id:
+          $ref: "#/components/schemas/GID"
+          description: Organization ID
+        default_project_id:
+          anyOf:
+            - type: string
+              description: Asana project GID
+            - type: "null"
+              description: Clear the default Asana project
+          description: Asana project GID. Omit it to keep the current project. Null clears the project and turns task import off.
+        task_import:
+          $ref: "#/components/schemas/AsanaTaskImport"
+          description: Task import status. Omit it to keep the current status. Active requires a default project.
+
+    UpdateAsanaSettingsOutput:
+      type: object
+      required:
+        - settings
+      properties:
+        settings:
+          $ref: "#/components/schemas/AsanaSettings"
+          description: Asana settings after the update.
+
+    AsanaSection:
+      type: object
+      required:
+        - id
+        - name
+      properties:
+        id:
+          type: string
+          description: Asana section GID
+        name:
+          type: string
+          description: Asana section name
+
+    AsanaEnumOption:
+      type: object
+      required:
+        - id
+        - name
+      properties:
+        id:
+          type: string
+          description: Asana enum option GID
+        name:
+          type: string
+          description: Asana enum option name
+
+    AsanaEnumField:
+      type: object
+      required:
+        - id
+        - name
+        - options
+      properties:
+        id:
+          type: string
+          description: Asana custom field GID
+        name:
+          type: string
+          description: Asana custom field name
+        options:
+          type: array
+          items:
+            $ref: "#/components/schemas/AsanaEnumOption"
+          description: Enum options
+
+    AsanaStateMapping:
+      type: object
+      required:
+        - state
+        - section_id
+        - inbound
+      properties:
+        state:
+          $ref: "#/components/schemas/TaskState"
+          description: Probo task state
+        section_id:
+          type: string
+          description: Asana section GID. Empty when the state does not move the task.
+        inbound:
+          type: boolean
+          description: Unused. A shared section uses the first mapped state.
+
+    AsanaPriorityMapping:
+      type: object
+      required:
+        - priority
+        - option_id
+        - inbound
+      properties:
+        priority:
+          $ref: "#/components/schemas/TaskPriority"
+          description: Probo task priority
+        option_id:
+          type: string
+          description: Asana enum option GID. Empty when the priority is ignored.
+        inbound:
+          type: boolean
+          description: Unused. A shared option uses the first mapped priority.
+
+    AsanaProjectMapping:
+      type: object
+      required:
+        - states
+        - priorities
+      properties:
+        states:
+          type: array
+          items:
+            $ref: "#/components/schemas/AsanaStateMapping"
+          description: State to section mapping
+        priority_field_id:
+          anyOf:
+            - type: string
+            - type: "null"
+          description: Enum custom field used as priority. Null when priority is not synced.
+        priorities:
+          type: array
+          items:
+            $ref: "#/components/schemas/AsanaPriorityMapping"
+          description: Priority to enum option mapping
+
+    AsanaProjectSetup:
+      type: object
+      required:
+        - project
+        - sections
+        - enum_fields
+        - custom_fields_available
+      properties:
+        project:
+          $ref: "#/components/schemas/AsanaNamed"
+          description: Asana project
+        sections:
+          type: array
+          items:
+            $ref: "#/components/schemas/AsanaSection"
+          description: Project sections
+        enum_fields:
+          type: array
+          items:
+            $ref: "#/components/schemas/AsanaEnumField"
+          description: Enum custom fields that can be used as priority
+        custom_fields_available:
+          type: boolean
+          description: False when the connected Asana workspace does not include custom fields, so priority cannot be mapped.
+        mapping:
+          anyOf:
+            - $ref: "#/components/schemas/AsanaProjectMapping"
+            - type: "null"
+          description: Saved mapping. Null until one is saved.
+
+    GetAsanaProjectSetupInput:
+      type: object
+      required:
+        - organization_id
+        - project_id
+      properties:
+        organization_id:
+          $ref: "#/components/schemas/GID"
+          description: Organization ID
+        project_id:
+          type: string
+          description: Asana project GID
+
+    GetAsanaProjectSetupOutput:
+      type: object
+      required:
+        - setup
+      properties:
+        setup:
+          $ref: "#/components/schemas/AsanaProjectSetup"
+          description: Sections, enum fields, and the saved mapping for the project.
+
+    UpdateAsanaProjectMappingInput:
+      type: object
+      required:
+        - organization_id
+        - project_id
+      properties:
+        organization_id:
+          $ref: "#/components/schemas/GID"
+          description: Organization ID
+        project_id:
+          type: string
+          description: Asana project GID
+        clear:
+          type: boolean
+          description: Remove the saved mapping for the project.
+        states:
+          type: array
+          items:
+            $ref: "#/components/schemas/AsanaStateMapping"
+          description: State mapping. Omit it to keep the current states.
+        priority_field_id:
+          anyOf:
+            - type: string
+              description: Asana enum custom field GID
+            - type: "null"
+              description: Stop syncing priority
+          description: Priority field. Omit it to keep the current field. Null stops syncing priority.
+        priorities:
+          type: array
+          items:
+            $ref: "#/components/schemas/AsanaPriorityMapping"
+          description: Priority mapping. Omit it to keep the current priorities.
+
+    UpdateAsanaProjectMappingOutput:
+      type: object
+      required:
+        - setup
+      properties:
+        setup:
+          $ref: "#/components/schemas/AsanaProjectSetup"
+          description: Project setup after the mapping is saved.
 
     UnlinkTaskExternalInput:
       type: object
@@ -7603,19 +8297,17 @@ components:
         organization_id:
           $ref: "#/components/schemas/GID"
           description: Organization ID
-        internal_control_id:
-          anyOf:
-            - $ref: "#/components/schemas/GID"
-              description: Internal control ID
-            - type: "null"
-              description: No internal control
-          description: Internal control ID
+        internal_control_ids:
+          type: array
+          items:
+            $ref: "#/components/schemas/GID"
+          description: Internal control IDs
         name:
           type: string
           description: Task name
         content:
           type: string
-          description: Task content in markdown format
+          description: Task content in markdown format. Images and links to /api/files/v1/{id} are kept
         time_estimate:
           $ref: "#/components/schemas/TimeSpan"
           description: Time estimate
@@ -7641,6 +8333,14 @@ components:
           $ref: "#/components/schemas/TaskPriority"
           description: Task priority level (defaults to MEDIUM if not specified)
           default: MEDIUM
+        linear_team_id:
+          anyOf:
+            - type: string
+              description: Linear team ID
+            - type: "null"
+              description: No Linear team
+          description: Linear team to publish the new task to. Omit this field to use the organization's default Linear team when one is set. Pass null to create the task with no Linear team. If the Linear publish attempt fails after the task is created, linear_publish_error explains why.
+          go.probo.inc/mcpgen/omittable: true
 
     AddTaskOutput:
       type: object
@@ -7649,6 +8349,9 @@ components:
       properties:
         task:
           $ref: "#/components/schemas/Task"
+        linear_publish_error:
+          type: string
+          description: Set when the task was created but publishing it to Linear failed. The task exists; publish that task again instead of creating another one.
 
     UpdateTaskInput:
       type: object
@@ -7663,7 +8366,7 @@ components:
           description: Task name
         content:
           type: ["string", "null"]
-          description: Task content in markdown format
+          description: Task content in markdown format. Images and links to /api/files/v1/{id} are kept
           go.probo.inc/mcpgen/omittable: true
         state:
           anyOf:
@@ -7713,13 +8416,13 @@ components:
               description: Not assigned
           description: Assigned to person ID
           go.probo.inc/mcpgen/omittable: true
-        internal_control_id:
+        internal_control_ids:
           anyOf:
-            - $ref: "#/components/schemas/GID"
-              description: Internal control ID
+            - type: array
+              items:
+                $ref: "#/components/schemas/GID"
             - type: "null"
-              description: No internal control
-          description: Internal control ID
+          description: Internal control IDs. Replaces the internal controls linked to the task. An empty list clears every link.
           go.probo.inc/mcpgen/omittable: true
 
     UpdateTaskOutput:
@@ -7905,7 +8608,7 @@ components:
           description: Owner membership profile ID. Defaults to the caller's profile in the task organization when omitted.
         content:
           type: string
-          description: Task comment content in markdown format
+          description: Task comment content in markdown format. Images and links to /api/files/v1/{id} are kept
 
     AddTaskCommentOutput:
       type: object
@@ -7928,7 +8631,7 @@ components:
           description: Owner membership profile ID
         content:
           type: ["string", "null"]
-          description: Task comment content in markdown format
+          description: Task comment content in markdown format. Images and links to /api/files/v1/{id} are kept
           go.probo.inc/mcpgen/omittable: true
 
     UpdateTaskCommentOutput:
@@ -7962,13 +8665,13 @@ components:
       enum:
         - CREATED
         - UPDATED
+        - COMMENTED
       go.probo.inc/mcpgen/type: go.probo.inc/probo/pkg/coredata.TaskActivityType
 
     TaskActivityField:
       type: string
       enum:
         - NAME
-        - DESCRIPTION
         - STATE
         - PRIORITY
         - ASSIGNED_TO
@@ -8125,12 +8828,20 @@ components:
         - SECRET
       go.probo.inc/mcpgen/type: go.probo.inc/probo/pkg/coredata.DocumentClassification
 
+    DocumentVersionOrientation:
+      type: string
+      enum:
+        - PORTRAIT
+        - LANDSCAPE
+      go.probo.inc/mcpgen/type: go.probo.inc/probo/pkg/coredata.DocumentVersionOrientation
+
     DocumentVersionStatus:
       type: string
       enum:
-        - DRAFT
         - PENDING_APPROVAL
         - PUBLISHED
+        - REJECTED
+        - VOIDED
       go.probo.inc/mcpgen/type: go.probo.inc/probo/pkg/coredata.DocumentVersionStatus
 
     DocumentVersionApprovalQuorumStatus:
@@ -8251,6 +8962,11 @@ components:
       required:
         - id
         - organization_id
+        - title
+        - classification
+        - document_type
+        - orientation
+        - content
         - write_mode
         - status
         - created_at
@@ -8262,6 +8978,31 @@ components:
         organization_id:
           $ref: "#/components/schemas/GID"
           description: Organization ID
+        title:
+          type: string
+          description: Live document title
+        classification:
+          $ref: "#/components/schemas/DocumentClassification"
+          description: Live document classification
+        document_type:
+          $ref: "#/components/schemas/DocumentType"
+          description: Live document type
+        orientation:
+          $ref: "#/components/schemas/DocumentVersionOrientation"
+          description: Live document orientation
+        content:
+          type: string
+          description: >
+            Live ProseMirror document JSON. Root is {"type":"doc","content":[...]}.
+            This is the editable document, not a published snapshot.
+        collaboration_heads:
+          type: array
+          items:
+            type: string
+          description: >
+            Automerge heads for the live document (lowercase hex). Empty for a
+            document that has no live collaborative content, such as a
+            generated one. Pass as base_heads with edits on updateDocument.
         current_published_major:
           type:
             - integer
@@ -8376,7 +9117,12 @@ components:
           description: Document type
         content:
           type: string
-          description: Document body in markdown (converted from stored ProseMirror JSON)
+          description: >
+            ProseMirror document JSON string. Root is {"type":"doc","content":[...]}.
+            Blocks: paragraph, heading (attrs.level 1-6), blockquote, codeBlock,
+            horizontalRule, bulletList, orderedList, listItem, table, tableRow,
+            tableCell, tableHeader, image, file. Inline: text, hardBreak. Marks:
+            bold, italic, underline, strike, code, link.
         changelog:
           type: string
           description: Changelog
@@ -8598,6 +9344,816 @@ components:
         document:
           $ref: "#/components/schemas/Document"
 
+    DocumentCommentThreadOrderField:
+      type: string
+      enum:
+        - CREATED_AT
+      go.probo.inc/mcpgen/type: go.probo.inc/probo/pkg/coredata.DocumentCommentThreadOrderField
+
+    DocumentCommentThreadOrderBy:
+      type: object
+      required:
+        - field
+        - direction
+      properties:
+        field:
+          $ref: "#/components/schemas/DocumentCommentThreadOrderField"
+          description: Comment thread order field
+        direction:
+          $ref: "#/components/schemas/OrderDirection"
+          description: Comment thread order direction
+
+    DocumentCommentOrderField:
+      type: string
+      enum:
+        - CREATED_AT
+      go.probo.inc/mcpgen/type: go.probo.inc/probo/pkg/coredata.DocumentCommentOrderField
+
+    DocumentCommentOrderBy:
+      type: object
+      required:
+        - field
+        - direction
+      properties:
+        field:
+          $ref: "#/components/schemas/DocumentCommentOrderField"
+          description: Comment order field
+        direction:
+          $ref: "#/components/schemas/OrderDirection"
+          description: Comment order direction
+
+    DocumentSuggestionStatus:
+      type: string
+      enum:
+        - OPEN
+        - ACCEPTED
+        - REJECTED
+      go.probo.inc/mcpgen/type: go.probo.inc/probo/pkg/coredata.DocumentSuggestionStatus
+
+    DocumentSuggestionOrderField:
+      type: string
+      enum:
+        - CREATED_AT
+      go.probo.inc/mcpgen/type: go.probo.inc/probo/pkg/coredata.DocumentSuggestionOrderField
+
+    DocumentChangeMode:
+      type: string
+      enum:
+        - APPLY
+        - SUGGEST
+      go.probo.inc/mcpgen/type: go.probo.inc/probo/pkg/probo.DocumentChangeMode
+
+    DocumentBlockOperation:
+      type: string
+      enum:
+        - SET_BLOCK
+        - INSERT_BLOCK
+        - DELETE_BLOCK
+        - INSERT_LIST_ITEM
+        - DELETE_LIST_ITEM
+        - NEST_LIST_ITEM
+        - UNNEST_LIST_ITEM
+        - SET_TASK
+        - INSERT_DIVIDER
+        - INSERT_IMAGE
+        - INSERT_FILE
+        - INSERT_MENTION
+        - DELETE_MENTION
+      go.probo.inc/mcpgen/type: go.probo.inc/probo/pkg/collaboration.BlockOperation
+
+    DocumentBlockKind:
+      type: string
+      enum:
+        - PARAGRAPH
+        - HEADING
+        - BLOCKQUOTE
+        - BULLET_LIST
+        - ORDERED_LIST
+        - TASK_LIST
+        - CODE_BLOCK
+      go.probo.inc/mcpgen/type: go.probo.inc/probo/pkg/collaboration.BlockKind
+
+    DocumentSuggestionFormatMark:
+      type: string
+      enum:
+        - BOLD
+        - ITALIC
+        - UNDERLINE
+        - STRIKE
+        - CODE
+        - LINK
+      go.probo.inc/mcpgen/type: go.probo.inc/probo/pkg/collaboration.FormatSuggestionMark
+
+    DocumentSuggestionFormatAction:
+      type: string
+      enum:
+        - ADD
+        - REMOVE
+      go.probo.inc/mcpgen/type: go.probo.inc/probo/pkg/collaboration.FormatSuggestionAction
+
+    DocumentSuggestionTableOperation:
+      type: string
+      enum:
+        - INSERT_ROW
+        - DELETE_ROW
+        - INSERT_COLUMN
+        - DELETE_COLUMN
+        - INSERT_TABLE
+        - DELETE_TABLE
+      go.probo.inc/mcpgen/type: go.probo.inc/probo/pkg/collaboration.TableSuggestionOperation
+
+    DocumentSuggestionOrderBy:
+      type: object
+      required:
+        - field
+        - direction
+      properties:
+        field:
+          $ref: "#/components/schemas/DocumentSuggestionOrderField"
+          description: Suggestion order field
+        direction:
+          $ref: "#/components/schemas/OrderDirection"
+          description: Suggestion order direction
+
+    DocumentCommentThread:
+      type: object
+      required:
+        - id
+        - document_id
+        - anchor_start
+        - anchor_end
+        - anchor_quote
+        - created_at
+        - updated_at
+      properties:
+        id:
+          $ref: "#/components/schemas/GID"
+          description: Comment thread ID
+        document_id:
+          $ref: "#/components/schemas/GID"
+          description: Document ID
+        suggestion_id:
+          type:
+            - string
+            - "null"
+          go.probo.inc/mcpgen/type: go.probo.inc/probo/pkg/gid.GID
+          description: Suggestion this thread comments on, when the thread is a redline discussion
+        anchor_start:
+          type: string
+          description: Base64 Automerge cursor for the start of the anchored range
+        anchor_end:
+          type: string
+          description: Base64 Automerge cursor for the end of the anchored range
+        anchor_quote:
+          type: string
+          description: Text quote captured when the thread was created
+        resolved_at:
+          type:
+            - string
+            - "null"
+          format: date-time
+          description: Resolution timestamp
+        resolved_by_profile_id:
+          type:
+            - string
+            - "null"
+          go.probo.inc/mcpgen/type: go.probo.inc/probo/pkg/gid.GID
+          description: Profile that resolved the thread
+        created_at:
+          type: string
+          format: date-time
+          description: Creation timestamp
+        updated_at:
+          type: string
+          format: date-time
+          description: Update timestamp
+
+    DocumentComment:
+      type: object
+      required:
+        - id
+        - thread_id
+        - author_profile_id
+        - content
+        - created_at
+        - updated_at
+      properties:
+        id:
+          $ref: "#/components/schemas/GID"
+          description: Comment ID
+        thread_id:
+          $ref: "#/components/schemas/GID"
+          description: Comment thread ID
+        author_profile_id:
+          $ref: "#/components/schemas/GID"
+          description: Author profile ID
+        content:
+          type: string
+          description: Comment text
+        created_at:
+          type: string
+          format: date-time
+          description: Creation timestamp
+        updated_at:
+          type: string
+          format: date-time
+          description: Update timestamp
+
+    DocumentSuggestion:
+      type: object
+      required:
+        - id
+        - document_id
+        - author_profile_id
+        - status
+        - created_at
+        - updated_at
+      properties:
+        id:
+          $ref: "#/components/schemas/GID"
+          description: Suggestion ID
+        document_id:
+          $ref: "#/components/schemas/GID"
+          description: Document ID
+        author_profile_id:
+          $ref: "#/components/schemas/GID"
+          description: Author profile ID
+        status:
+          $ref: "#/components/schemas/DocumentSuggestionStatus"
+          description: Suggestion status
+        resolved_at:
+          type:
+            - string
+            - "null"
+          format: date-time
+          description: Resolution timestamp
+        resolved_by_profile_id:
+          type:
+            - string
+            - "null"
+          go.probo.inc/mcpgen/type: go.probo.inc/probo/pkg/gid.GID
+          description: Profile that accepted or rejected the suggestion
+        created_at:
+          type: string
+          format: date-time
+          description: Creation timestamp
+        updated_at:
+          type: string
+          format: date-time
+          description: Update timestamp
+
+    ListDocumentCommentThreadsInput:
+      type: object
+      required:
+        - document_id
+      properties:
+        document_id:
+          $ref: "#/components/schemas/GID"
+          description: Document ID
+        resolved:
+          type: boolean
+          description: When set, return only resolved or only open threads
+        order_by:
+          $ref: "#/components/schemas/DocumentCommentThreadOrderBy"
+          description: Comment thread order
+        size:
+          type: integer
+          description: Page size
+        cursor:
+          $ref: "#/components/schemas/CursorKey"
+          description: Page cursor
+
+    ListDocumentCommentThreadsOutput:
+      type: object
+      required:
+        - threads
+      properties:
+        next_cursor:
+          $ref: "#/components/schemas/CursorKey"
+          description: Next cursor
+        threads:
+          type: array
+          items:
+            $ref: "#/components/schemas/DocumentCommentThread"
+
+    GetDocumentCommentThreadInput:
+      type: object
+      required:
+        - id
+      properties:
+        id:
+          $ref: "#/components/schemas/GID"
+          description: Comment thread ID
+
+    GetDocumentCommentThreadOutput:
+      type: object
+      required:
+        - thread
+      properties:
+        thread:
+          $ref: "#/components/schemas/DocumentCommentThread"
+
+    ListDocumentCommentsInput:
+      type: object
+      required:
+        - thread_id
+      properties:
+        thread_id:
+          $ref: "#/components/schemas/GID"
+          description: Comment thread ID
+        order_by:
+          $ref: "#/components/schemas/DocumentCommentOrderBy"
+          description: Comment order
+        size:
+          type: integer
+          description: Page size
+        cursor:
+          $ref: "#/components/schemas/CursorKey"
+          description: Page cursor
+
+    ListDocumentCommentsOutput:
+      type: object
+      required:
+        - comments
+      properties:
+        next_cursor:
+          $ref: "#/components/schemas/CursorKey"
+          description: Next cursor
+        comments:
+          type: array
+          items:
+            $ref: "#/components/schemas/DocumentComment"
+
+    GetDocumentCommentInput:
+      type: object
+      required:
+        - id
+      properties:
+        id:
+          $ref: "#/components/schemas/GID"
+          description: Comment ID
+
+    GetDocumentCommentOutput:
+      type: object
+      required:
+        - comment
+      properties:
+        comment:
+          $ref: "#/components/schemas/DocumentComment"
+
+    CreateDocumentCommentThreadInput:
+      type: object
+      required:
+        - document_id
+        - content
+      properties:
+        document_id:
+          $ref: "#/components/schemas/GID"
+          description: Document ID
+        content:
+          type: string
+          description: First comment text
+        quote:
+          type: string
+          description: Text to anchor when cursors are not supplied
+        quote_occurrence:
+          type: integer
+          description: Zero-based occurrence of the quote to anchor
+        suggestion_id:
+          $ref: "#/components/schemas/GID"
+          description: Open suggestion to comment on. The server anchors the thread to that redline.
+
+    CreateDocumentCommentThreadOutput:
+      type: object
+      required:
+        - thread
+        - comment
+      properties:
+        thread:
+          $ref: "#/components/schemas/DocumentCommentThread"
+        comment:
+          $ref: "#/components/schemas/DocumentComment"
+
+    CreateDocumentCommentInput:
+      type: object
+      required:
+        - thread_id
+        - content
+      properties:
+        thread_id:
+          $ref: "#/components/schemas/GID"
+          description: Comment thread ID
+        content:
+          type: string
+          description: Reply text
+
+    CreateDocumentCommentOutput:
+      type: object
+      required:
+        - comment
+      properties:
+        comment:
+          $ref: "#/components/schemas/DocumentComment"
+
+    UpdateDocumentCommentInput:
+      type: object
+      required:
+        - id
+        - content
+      properties:
+        id:
+          $ref: "#/components/schemas/GID"
+          description: Comment ID
+        content:
+          type: string
+          description: Replacement comment text
+
+    UpdateDocumentCommentOutput:
+      type: object
+      required:
+        - comment
+      properties:
+        comment:
+          $ref: "#/components/schemas/DocumentComment"
+
+    DeleteDocumentCommentInput:
+      type: object
+      required:
+        - id
+      properties:
+        id:
+          $ref: "#/components/schemas/GID"
+          description: Comment ID
+
+    DeleteDocumentCommentOutput:
+      type: object
+      required:
+        - deleted_comment_id
+      properties:
+        deleted_comment_id:
+          $ref: "#/components/schemas/GID"
+          description: Deleted comment ID
+        deleted_thread_id:
+          type:
+            - string
+            - "null"
+          go.probo.inc/mcpgen/type: go.probo.inc/probo/pkg/gid.GID
+          description: Deleted thread ID when the comment was the last one in the thread
+
+    ResolveDocumentCommentThreadInput:
+      type: object
+      required:
+        - id
+      properties:
+        id:
+          $ref: "#/components/schemas/GID"
+          description: Comment thread ID
+
+    ResolveDocumentCommentThreadOutput:
+      type: object
+      required:
+        - thread
+      properties:
+        thread:
+          $ref: "#/components/schemas/DocumentCommentThread"
+
+    ReopenDocumentCommentThreadInput:
+      type: object
+      required:
+        - id
+      properties:
+        id:
+          $ref: "#/components/schemas/GID"
+          description: Comment thread ID
+
+    ReopenDocumentCommentThreadOutput:
+      type: object
+      required:
+        - thread
+      properties:
+        thread:
+          $ref: "#/components/schemas/DocumentCommentThread"
+
+    ListDocumentSuggestionsInput:
+      type: object
+      required:
+        - document_id
+      properties:
+        document_id:
+          $ref: "#/components/schemas/GID"
+          description: Document ID
+        status:
+          $ref: "#/components/schemas/DocumentSuggestionStatus"
+          description: When set, return only suggestions with this status
+        order_by:
+          $ref: "#/components/schemas/DocumentSuggestionOrderBy"
+          description: Suggestion order
+        size:
+          type: integer
+          description: Page size
+        cursor:
+          $ref: "#/components/schemas/CursorKey"
+          description: Page cursor
+
+    ListDocumentSuggestionsOutput:
+      type: object
+      required:
+        - suggestions
+      properties:
+        next_cursor:
+          $ref: "#/components/schemas/CursorKey"
+          description: Next cursor
+        suggestions:
+          type: array
+          items:
+            $ref: "#/components/schemas/DocumentSuggestion"
+
+    GetDocumentSuggestionInput:
+      type: object
+      required:
+        - id
+      properties:
+        id:
+          $ref: "#/components/schemas/GID"
+          description: Suggestion ID
+
+    GetDocumentSuggestionOutput:
+      type: object
+      required:
+        - suggestion
+      properties:
+        suggestion:
+          $ref: "#/components/schemas/DocumentSuggestion"
+
+    StartDocumentSuggestionInput:
+      type: object
+      required:
+        - document_id
+      properties:
+        document_id:
+          $ref: "#/components/schemas/GID"
+          description: Document ID
+        quote:
+          type: string
+          description: Text to replace. The match is the editor selection. Without it, only an ID is allocated.
+        replacement:
+          type: string
+          description: Suggested text. Empty deletes the quote. Required when quote is set.
+        comment:
+          type: string
+          description: Plain-text note attached to the redline.
+        quote_occurrence:
+          type: integer
+          minimum: 0
+          description: Zero-based occurrence of quote. Defaults to the first match.
+      oneOf:
+        - not:
+            anyOf:
+              - required:
+                  - quote
+              - required:
+                  - replacement
+              - required:
+                  - comment
+              - required:
+                  - quote_occurrence
+          description: Allocate an ID only.
+        - required:
+            - quote
+            - replacement
+          description: Mark quote as a deletion and insert replacement.
+
+    StartDocumentSuggestionOutput:
+      type: object
+      required:
+        - suggestion
+      properties:
+        suggestion:
+          $ref: "#/components/schemas/DocumentSuggestion"
+
+    ChangeDocumentOutput:
+      type: object
+      required:
+        - document
+      properties:
+        document:
+          $ref: "#/components/schemas/Document"
+        suggestion:
+          $ref: "#/components/schemas/DocumentSuggestion"
+          description: Set when mode is SUGGEST.
+
+    ChangeDocumentTextInput:
+      type: object
+      required:
+        - mode
+        - quote
+        - replacement
+      properties:
+        mode:
+          $ref: "#/components/schemas/DocumentChangeMode"
+          description: APPLY writes the text. SUGGEST stores it on an open suggestion.
+        document_id:
+          $ref: "#/components/schemas/GID"
+          description: Document ID. Required when mode is APPLY.
+        suggestion_id:
+          $ref: "#/components/schemas/GID"
+          description: Open suggestion ID. Required when mode is SUGGEST.
+        quote:
+          type: string
+          description: Text to replace. The match must not overlap an existing suggestion.
+        replacement:
+          type: string
+          description: New text. Empty deletes the quote. A newline inside the quote becomes a line break.
+        quote_occurrence:
+          type: integer
+          minimum: 0
+          description: Zero-based occurrence of quote. Defaults to the first match.
+
+    ChangeDocumentFormatInput:
+      type: object
+      required:
+        - mode
+        - mark
+        - action
+        - quote
+      properties:
+        mode:
+          $ref: "#/components/schemas/DocumentChangeMode"
+          description: APPLY writes the style. SUGGEST stores it on an open suggestion.
+        document_id:
+          $ref: "#/components/schemas/GID"
+          description: Document ID. Required when mode is APPLY.
+        suggestion_id:
+          $ref: "#/components/schemas/GID"
+          description: Open suggestion ID. Required when mode is SUGGEST.
+        mark:
+          $ref: "#/components/schemas/DocumentSuggestionFormatMark"
+          description: Style to add or remove
+        action:
+          $ref: "#/components/schemas/DocumentSuggestionFormatAction"
+          description: Add the style or remove it
+        quote:
+          type: string
+          description: Text to format. The match must not overlap another suggestion.
+        quote_occurrence:
+          type: integer
+          minimum: 0
+          description: Zero-based occurrence of quote. Defaults to the first match.
+        href:
+          type: string
+          description: Link address when mark is LINK and action is ADD.
+
+    ChangeDocumentTableInput:
+      type: object
+      required:
+        - mode
+        - operation
+        - quote
+      properties:
+        mode:
+          $ref: "#/components/schemas/DocumentChangeMode"
+          description: APPLY writes the table. SUGGEST stores it on an open suggestion.
+        document_id:
+          $ref: "#/components/schemas/GID"
+          description: Document ID. Required when mode is APPLY.
+        suggestion_id:
+          $ref: "#/components/schemas/GID"
+          description: Open suggestion ID. Required when mode is SUGGEST.
+        operation:
+          $ref: "#/components/schemas/DocumentSuggestionTableOperation"
+          description: Structural table change
+        quote:
+          type: string
+          description: Text inside a cell of the row, column, or table to change. For INSERT_TABLE, text of the top-level block the new table goes beside.
+        quote_occurrence:
+          type: integer
+          minimum: 0
+          description: Zero-based occurrence of quote. Defaults to the first match.
+        before:
+          type: boolean
+          description: Insert before the quoted row, column, or block instead of after it.
+        cells:
+          type: array
+          maxItems: 100
+          items:
+            type: string
+          description: Text of the new row's cells left to right (INSERT_ROW), or the new column's cells top to bottom (INSERT_COLUMN). Omit for empty cells. A newline starts a new paragraph in the cell.
+        rows:
+          type: array
+          maxItems: 100
+          items:
+            type: array
+            maxItems: 20
+            items:
+              type: string
+          description: Rows of the new table for INSERT_TABLE, each with the same cell count.
+        header_row:
+          type: boolean
+          description: Make the new table's first row a header row (INSERT_TABLE).
+
+    ChangeDocumentBlockInput:
+      type: object
+      required:
+        - mode
+        - operation
+      properties:
+        mode:
+          $ref: "#/components/schemas/DocumentChangeMode"
+          description: APPLY writes the block. SUGGEST stores it as its own card.
+        document_id:
+          $ref: "#/components/schemas/GID"
+          description: Document ID. Required when mode is APPLY.
+        suggestion_id:
+          $ref: "#/components/schemas/GID"
+          description: Open suggestion ID. Required when mode is SUGGEST. Use a different suggestion from any text card.
+        operation:
+          $ref: "#/components/schemas/DocumentBlockOperation"
+          description: Block change to apply
+        quote:
+          type: string
+          description: Text that locates the block. Empty inserts into an empty document.
+        quote_occurrence:
+          type: integer
+          minimum: 0
+          description: Zero-based occurrence of quote. Defaults to the first match.
+        before:
+          type: boolean
+          description: Insert before the quote, or delete the neighboring textless block on that side.
+        block:
+          $ref: "#/components/schemas/DocumentBlockKind"
+          description: Block kind for SET_BLOCK, INSERT_BLOCK, and INSERT_LIST_ITEM.
+        level:
+          type: integer
+          minimum: 1
+          maximum: 6
+          description: Heading level from 1 to 6.
+        language:
+          type: string
+          description: Code block language. mermaid draws a diagram.
+        text:
+          type: string
+          description: Text of the new block or list item.
+        items:
+          type: array
+          maxItems: 100
+          items:
+            type: string
+          description: List item texts when inserting a list.
+        checked:
+          type: boolean
+          description: Checked state for SET_TASK.
+        file_id:
+          $ref: "#/components/schemas/GID"
+          description: File already uploaded in this organization, for INSERT_IMAGE or INSERT_FILE.
+        src:
+          type: string
+          description: Image address when no file_id is set. Only http and https are accepted.
+        alt:
+          type: string
+          description: Image alternative text.
+        width:
+          type: integer
+          minimum: 1
+          maximum: 100
+          description: Image width as a percentage from 1 to 100.
+        profile_id:
+          $ref: "#/components/schemas/GID"
+          description: Membership profile to mention. The server fills the label.
+
+    AcceptDocumentSuggestionInput:
+      type: object
+      required:
+        - id
+      properties:
+        id:
+          $ref: "#/components/schemas/GID"
+          description: Suggestion ID
+
+    AcceptDocumentSuggestionOutput:
+      type: object
+      required:
+        - suggestion
+      properties:
+        suggestion:
+          $ref: "#/components/schemas/DocumentSuggestion"
+
+    RejectDocumentSuggestionInput:
+      type: object
+      required:
+        - id
+      properties:
+        id:
+          $ref: "#/components/schemas/GID"
+          description: Suggestion ID
+
+    RejectDocumentSuggestionOutput:
+      type: object
+      required:
+        - suggestion
+      properties:
+        suggestion:
+          $ref: "#/components/schemas/DocumentSuggestion"
+
     AddDocumentInput:
       type: object
       required:
@@ -8615,7 +10171,12 @@ components:
           description: Document title
         content:
           type: string
-          description: Document content in markdown format
+          description: >
+            ProseMirror document JSON string. Root is {"type":"doc","content":[...]}.
+            Blocks: paragraph, heading (attrs.level 1-6), blockquote, codeBlock,
+            horizontalRule, bulletList, orderedList, listItem, table, tableRow,
+            tableCell, tableHeader, image, file. Inline: text, hardBreak. Marks:
+            bold, italic, underline, strike, code, link.
         classification:
           $ref: "#/components/schemas/DocumentClassification"
           description: Document classification
@@ -8630,15 +10191,30 @@ components:
 
     AddDocumentOutput:
       type: object
-      description: Created document and version; document_version.content is markdown
+      description: Created live document. document.content is ProseMirror JSON.
       required:
         - document
-        - document_version
       properties:
         document:
           $ref: "#/components/schemas/Document"
-        document_version:
-          $ref: "#/components/schemas/DocumentVersion"
+
+    DocumentCollaborationEdit:
+      type: object
+      required:
+        - target
+        - replacement
+      properties:
+        target:
+          type: string
+          description: >
+            ProseMirror node JSON, or a JSON array of sibling nodes, copied exactly
+            from getDocument. Must match exactly one contiguous sibling
+            sequence in the latest document.
+        replacement:
+          type: string
+          description: >
+            JSON array of ProseMirror sibling nodes that replace the target.
+            Use [] to delete the target.
 
     UpdateDocumentInput:
       type: object
@@ -8651,9 +10227,21 @@ components:
         title:
           type: string
           description: Document title
-        content:
-          type: string
-          description: Document content in markdown format
+        base_heads:
+          type: array
+          items:
+            type: string
+          description: >
+            Automerge heads from getDocument.collaboration_heads. Required
+            with edits.
+        edits:
+          type: array
+          items:
+            $ref: "#/components/schemas/DocumentCollaborationEdit"
+          description: >
+            Fragment replacements applied to the live document. Each target
+            must match exactly once in the latest document. This is the only
+            way to change document content.
         classification:
           $ref: "#/components/schemas/DocumentClassification"
           description: Document classification
@@ -8675,23 +10263,6 @@ components:
           $ref: "#/components/schemas/Document"
         document_version:
           $ref: "#/components/schemas/DocumentVersion"
-
-    DeleteDocumentDraftInput:
-      type: object
-      required:
-        - id
-      properties:
-        id:
-          $ref: "#/components/schemas/GID"
-          description: Document ID
-
-    DeleteDocumentDraftOutput:
-      type: object
-      required:
-        - document
-      properties:
-        document:
-          $ref: "#/components/schemas/Document"
 
     ArchiveDocumentInput:
       type: object
@@ -8727,6 +10298,126 @@ components:
         document:
           $ref: "#/components/schemas/Document"
 
+    GoogleDriveFile:
+      type: object
+      required:
+        - id
+        - name
+        - mime_type
+        - web_view_link
+        - icon_link
+        - modified_time
+        - size
+      properties:
+        id:
+          type: string
+          description: Google Drive file ID
+        name:
+          type: string
+          description: File name
+        mime_type:
+          type: string
+          description: File MIME type
+        web_view_link:
+          type: string
+          description: Google Drive web view URL
+        icon_link:
+          type: string
+          description: File icon URL
+        modified_time:
+          type: string
+          format: date-time
+          description: Last modified time
+        size:
+          type: integer
+          description: File size in bytes
+
+    ListGoogleDriveFilesInput:
+      type: object
+      required:
+        - connector_id
+      properties:
+        connector_id:
+          $ref: "#/components/schemas/GID"
+          description: Connector ID
+        query:
+          type: string
+          description: Search query for file name
+        page_size:
+          type: integer
+          description: Number of files to return (1-100)
+        page_token:
+          type: string
+          description: Token for next page
+
+    ListGoogleDriveFilesOutput:
+      type: object
+      required:
+        - files
+      properties:
+        files:
+          type: array
+          items:
+            $ref: "#/components/schemas/GoogleDriveFile"
+        next_page_token:
+          type:
+            - string
+            - "null"
+          description: Token for next page
+
+    LinkGoogleDriveDocumentInput:
+      type: object
+      required:
+        - organization_id
+        - connector_id
+        - file_id
+      properties:
+        organization_id:
+          $ref: "#/components/schemas/GID"
+          description: Organization ID
+        connector_id:
+          $ref: "#/components/schemas/GID"
+          description: Connector ID
+        file_id:
+          type: string
+          description: Google Drive file ID
+        title:
+          type: string
+          description: Optional override title for the document
+        document_type:
+          $ref: "#/components/schemas/DocumentType"
+          description: Optional document type (defaults to POLICY)
+        classification:
+          $ref: "#/components/schemas/DocumentClassification"
+          description: Optional document classification (defaults to INTERNAL)
+
+    LinkGoogleDriveDocumentOutput:
+      type: object
+      required:
+        - document
+      properties:
+        document:
+          $ref: "#/components/schemas/Document"
+
+    SyncGoogleDriveDocumentInput:
+      type: object
+      required:
+        - document_id
+      properties:
+        document_id:
+          $ref: "#/components/schemas/GID"
+          description: Document ID
+
+    SyncGoogleDriveDocumentOutput:
+      type: object
+      required:
+        - document
+      properties:
+        document:
+          $ref: "#/components/schemas/Document"
+        document_version:
+          $ref: "#/components/schemas/DocumentVersion"
+
     ListDocumentVersionsInput:
       type: object
       required:
@@ -8755,7 +10446,7 @@ components:
 
     ListDocumentVersionsOutput:
       type: object
-      description: Each document_versions[].content is markdown
+      description: Each document_versions[].content is ProseMirror JSON
       required:
         - document_versions
       properties:
@@ -8778,12 +10469,228 @@ components:
 
     GetDocumentVersionOutput:
       type: object
-      description: document_version.content is markdown
+      description: document_version.content is ProseMirror JSON
       required:
         - document_version
       properties:
         document_version:
           $ref: "#/components/schemas/DocumentVersion"
+
+    PageInfo:
+      type: object
+      required:
+        - has_next_page
+        - has_previous_page
+      properties:
+        has_next_page:
+          type: boolean
+          description: Whether more results exist after this page
+        has_previous_page:
+          type: boolean
+          description: Whether more results exist before this page
+        start_cursor:
+          anyOf:
+            - $ref: "#/components/schemas/CursorKey"
+            - type: "null"
+          description: Cursor of the first item in this page
+        end_cursor:
+          anyOf:
+            - $ref: "#/components/schemas/CursorKey"
+            - type: "null"
+          description: Cursor of the last item in this page
+
+    DocumentRevisionOrderField:
+      type: string
+      enum:
+        - ENDED_AT
+      go.probo.inc/mcpgen/type: go.probo.inc/probo/pkg/collaboration.DocumentRevisionOrderField
+
+    DocumentRevisionOrderBy:
+      type: object
+      required:
+        - field
+        - direction
+      properties:
+        field:
+          $ref: "#/components/schemas/DocumentRevisionOrderField"
+          description: Revision order field
+        direction:
+          $ref: "#/components/schemas/OrderDirection"
+          description: Sort direction
+
+    DocumentRevision:
+      type: object
+      required:
+        - id
+        - heads
+        - previous_heads
+        - actor_id
+        - started_at
+        - ended_at
+        - change_count
+      properties:
+        id:
+          $ref: "#/components/schemas/GID"
+          description: Revision ID
+        heads:
+          type: array
+          items:
+            type: string
+          description: Automerge change hashes at the end of this session (lowercase hex)
+        previous_heads:
+          type: array
+          items:
+            type: string
+          description: Automerge heads before this session started (lowercase hex)
+        actor_id:
+          type: string
+          description: Automerge actor ID (lowercase hex)
+        identity_id:
+          $ref: "#/components/schemas/GID"
+          description: Identity ID when the actor is mapped to an identity
+        profile_id:
+          $ref: "#/components/schemas/GID"
+          description: Profile ID when the actor is mapped to a profile
+        author_name:
+          type: string
+          description: Display name for the session author
+        started_at:
+          type: string
+          format: date-time
+          description: When the session started
+        ended_at:
+          type: string
+          format: date-time
+          description: When the session ended
+        change_count:
+          type: integer
+          description: Number of Automerge changes in this session
+
+    DocumentHistoryHighlightKind:
+      type: string
+      enum:
+        - INSERT
+        - DELETE
+      go.probo.inc/mcpgen/type: go.probo.inc/probo/pkg/collaboration.DocumentHistoryHighlightKind
+
+    DocumentHistoryHighlight:
+      type: object
+      required:
+        - kind
+        - from
+        - to
+        - text
+      properties:
+        kind:
+          $ref: "#/components/schemas/DocumentHistoryHighlightKind"
+          description: Highlight kind
+        from:
+          type: integer
+          description: Start offset in UTF-16 code units into the plain text body
+        to:
+          type: integer
+          description: End offset in UTF-16 code units into the plain text body
+        text:
+          type: string
+          description: Inserted or deleted plain text
+
+    ListDocumentRevisionsInput:
+      type: object
+      required:
+        - document_id
+      properties:
+        document_id:
+          $ref: "#/components/schemas/GID"
+          description: Document ID
+        order_by:
+          $ref: "#/components/schemas/DocumentRevisionOrderBy"
+          description: Session order by (defaults to ENDED_AT descending)
+        size:
+          type: integer
+          description: Page size
+        cursor:
+          $ref: "#/components/schemas/CursorKey"
+          description: Page cursor
+
+    ListDocumentRevisionsOutput:
+      type: object
+      required:
+        - revisions
+        - total_count
+        - page_info
+      properties:
+        revisions:
+          type: array
+          items:
+            $ref: "#/components/schemas/DocumentRevision"
+        total_count:
+          type: integer
+          description: Total number of revisions
+        page_info:
+          $ref: "#/components/schemas/PageInfo"
+          description: Pagination metadata for this page
+        next_cursor:
+          $ref: "#/components/schemas/CursorKey"
+          description: Cursor for the next page; pass as cursor on the next call
+
+    GetDocumentHistorySnapshotInput:
+      type: object
+      required:
+        - document_id
+        - heads
+      properties:
+        document_id:
+          $ref: "#/components/schemas/GID"
+          description: Document ID
+        heads:
+          type: array
+          items:
+            type: string
+          description: Automerge heads to materialize (lowercase hex)
+        previous_heads:
+          type: array
+          items:
+            type: string
+          description: Automerge heads before the edit window; omit or empty to diff from document start
+
+    GetDocumentHistorySnapshotOutput:
+      type: object
+      required:
+        - content
+        - highlights
+      properties:
+        content:
+          type: string
+          description: >
+            ProseMirror document JSON at the given heads. Highlight from/to are
+            UTF-16 offsets into the plain text, not into this JSON string.
+        highlights:
+          type: array
+          items:
+            $ref: "#/components/schemas/DocumentHistoryHighlight"
+
+    RestoreDocumentHistoryInput:
+      type: object
+      required:
+        - document_id
+        - heads
+      properties:
+        document_id:
+          $ref: "#/components/schemas/GID"
+          description: Document ID
+        heads:
+          type: array
+          items:
+            type: string
+          description: Automerge heads to restore (lowercase hex)
+
+    RestoreDocumentHistoryOutput:
+      type: object
+      required:
+        - document
+      properties:
+        document:
+          $ref: "#/components/schemas/Document"
 
     PublishDocumentInput:
       type: object
@@ -8804,7 +10711,7 @@ components:
 
     PublishDocumentOutput:
       type: object
-      description: document_version.content is markdown
+      description: document_version.content is ProseMirror JSON
       required:
         - document
         - document_version
@@ -9116,120 +11023,6 @@ components:
         approval_decision:
           $ref: "#/components/schemas/DocumentVersionApprovalDecision"
 
-    GoogleDriveFile:
-      type: object
-      required:
-        - id
-        - name
-        - mime_type
-        - web_view_link
-        - icon_link
-        - modified_time
-        - size
-      properties:
-        id:
-          type: string
-          description: Google Drive file ID
-        name:
-          type: string
-          description: File name
-        mime_type:
-          type: string
-          description: File MIME type
-        web_view_link:
-          type: string
-          description: Google Drive web view URL
-        icon_link:
-          type: string
-          description: File icon URL
-        modified_time:
-          type: string
-          format: date-time
-          description: Last modified time
-        size:
-          type: integer
-          description: File size in bytes
-
-    ListGoogleDriveFilesInput:
-      type: object
-      required:
-        - connector_id
-      properties:
-        connector_id:
-          $ref: "#/components/schemas/GID"
-          description: Connector ID
-        query:
-          type: string
-          description: Search query for file name
-        page_size:
-          type: integer
-          description: Number of files to return (1-100)
-        page_token:
-          type: string
-          description: Token for next page
-
-    ListGoogleDriveFilesOutput:
-      type: object
-      required:
-        - files
-      properties:
-        files:
-          type: array
-          items:
-            $ref: "#/components/schemas/GoogleDriveFile"
-        next_page_token:
-          type:
-            - string
-            - "null"
-          description: Token for next page
-
-    LinkGoogleDriveDocumentInput:
-      type: object
-      required:
-        - organization_id
-        - connector_id
-        - file_id
-      properties:
-        organization_id:
-          $ref: "#/components/schemas/GID"
-          description: Organization ID
-        connector_id:
-          $ref: "#/components/schemas/GID"
-          description: Connector ID
-        file_id:
-          type: string
-          description: Google Drive file ID
-        title:
-          type: string
-          description: Optional override title for the document
-
-    LinkGoogleDriveDocumentOutput:
-      type: object
-      required:
-        - document
-      properties:
-        document:
-          $ref: "#/components/schemas/Document"
-
-    SyncGoogleDriveDocumentInput:
-      type: object
-      required:
-        - document_id
-      properties:
-        document_id:
-          $ref: "#/components/schemas/GID"
-          description: Document ID
-
-    SyncGoogleDriveDocumentOutput:
-      type: object
-      required:
-        - document
-      properties:
-        document:
-          $ref: "#/components/schemas/Document"
-        document_version:
-          $ref: "#/components/schemas/DocumentVersion"
-
     WebhookEventType:
       type: string
       enum:
@@ -9245,6 +11038,24 @@ components:
         - "right-request:created"
         - "right-request:updated"
         - "right-request:deleted"
+        - "document:created"
+        - "document:updated"
+        - "document:archived"
+        - "document:unarchived"
+        - "document:deleted"
+        - "document-version:created"
+        - "document-version:updated"
+        - "document-version:published"
+        - "document-version:rejected"
+        - "document-version:deleted"
+        - "document-version-signature:requested"
+        - "document-version-signature:signed"
+        - "document-version-signature:cancelled"
+        - "document-version-approval-quorum:requested"
+        - "document-version-approval-quorum:updated"
+        - "document-version-approval-quorum:approved"
+        - "document-version-approval-quorum:rejected"
+        - "document-version-approval-quorum:voided"
         - "task:created"
         - "task:updated"
         - "task:deleted"
@@ -10857,15 +12668,11 @@ components:
           items:
             $ref: "#/components/schemas/AccessReviewSource"
 
-    CreateAccessReviewSourceMCPInput:
+    AccessReviewSourceCreateMCPInput:
       type: object
       required:
-        - organization_id
         - name
       properties:
-        organization_id:
-          $ref: "#/components/schemas/GID"
-          description: Organization ID
         connector_id:
           $ref: "#/components/schemas/GID"
           description: Connector ID (optional)
@@ -10879,7 +12686,23 @@ components:
           type: string
           description: CSV data for manual sources (optional)
 
-    CreateAccessReviewSourceMCPOutput:
+    CreateAccessReviewSourcesMCPInput:
+      type: object
+      required:
+        - organization_id
+        - sources
+      properties:
+        organization_id:
+          $ref: "#/components/schemas/GID"
+          description: Organization ID
+        sources:
+          type: array
+          minItems: 1
+          description: Access sources to create. A list of one creates a single source.
+          items:
+            $ref: "#/components/schemas/AccessReviewSourceCreateMCPInput"
+
+    CreateAccessReviewSourceResultMCPOutput:
       type: object
       required:
         - access_review_source
@@ -10890,9 +12713,19 @@ components:
         created:
           type: boolean
           description: >-
-            False when a source already existed for the requested connector
-            account: creation is idempotent per connector account and the
-            existing source is returned instead of a duplicate.
+            False when this connector account already has a source. The
+            existing source is returned instead of a duplicate. CSV items
+            always insert.
+
+    CreateAccessReviewSourcesMCPOutput:
+      type: object
+      required:
+        - results
+      properties:
+        results:
+          type: array
+          items:
+            $ref: "#/components/schemas/CreateAccessReviewSourceResultMCPOutput"
 
     UpdateAccessReviewSourceMCPInput:
       type: object
@@ -10963,6 +12796,7 @@ components:
       type: object
       required:
         - id
+        - name
         - provider
         - protocol
         - connection_status
@@ -10971,6 +12805,11 @@ components:
         id:
           $ref: "#/components/schemas/GID"
           description: Connector ID
+        name:
+          type: string
+          description: >-
+            A name that distinguishes this credential from other credentials
+            for the same provider. For example, production or main.
         provider:
           type: string
           description: Connector provider
@@ -10984,6 +12823,86 @@ components:
           type: string
           format: date-time
           description: Creation timestamp
+
+    ConnectorProviderSetting:
+      type: object
+      required:
+        - key
+        - label
+        - required
+      properties:
+        key:
+          type: string
+          description: Catalog key for an extra setting
+        label:
+          type: string
+          description: Label shown on the connect form
+        required:
+          type: boolean
+          description: Whether the connect form requires this setting
+        description:
+          type: string
+          description: Where the customer finds the value. Omitted when the label says enough
+
+    ConnectorProviderCatalogEntry:
+      type: object
+      required:
+        - provider
+        - display_name
+        - api_key_supported
+        - api_key_managed
+        - install_supported
+        - api_key_extra_settings
+        - client_credentials_supported
+        - client_credentials_extra_settings
+      properties:
+        provider:
+          type: string
+          description: Connector provider
+        display_name:
+          type: string
+          description: Provider name shown to a user
+        api_key_supported:
+          type: boolean
+          description: Whether the customer can connect this provider with an API key
+        api_key_managed:
+          type: boolean
+          description: Whether Probo supplies the API key
+        install_supported:
+          type: boolean
+          description: Whether this provider connects through an install ceremony
+        api_key_extra_settings:
+          type: array
+          description: Extra settings the API-key form requires. Empty when the console form needs no extra setting.
+          items:
+            $ref: "#/components/schemas/ConnectorProviderSetting"
+        client_credentials_supported:
+          type: boolean
+          description: Whether the customer can connect this provider with client credentials
+        client_credentials_token_url:
+          type:
+            - string
+            - "null"
+          description: Token URL the provider pins. Null when it follows a connection setting, such as the 1Password region, or when the provider has no client-credentials path.
+        client_credentials_extra_settings:
+          type: array
+          description: Extra settings the client-credentials form requires. Empty when the console form needs no extra setting.
+          items:
+            $ref: "#/components/schemas/ConnectorProviderSetting"
+
+    ListConnectorProvidersMCPInput:
+      type: object
+      properties: {}
+
+    ListConnectorProvidersMCPOutput:
+      type: object
+      required:
+        - providers
+      properties:
+        providers:
+          type: array
+          items:
+            $ref: "#/components/schemas/ConnectorProviderCatalogEntry"
 
     AWSConnectorSetup:
       type: object
@@ -11073,16 +12992,6 @@ components:
         setup:
           $ref: "#/components/schemas/GCPConnectorSetup"
 
-    AzureEnvironment:
-      type: string
-      enum:
-        - AZURE_PUBLIC
-        - AZURE_GOVERNMENT
-        - AZURE_GOVERNMENT_DOD
-        - AZURE_CHINA
-      go.probo.inc/mcpgen/type: go.probo.inc/probo/pkg/cloud/azure.Environment
-      description: Azure cloud environment. Defaults to AZURE_PUBLIC. GCC uses AZURE_PUBLIC; only GCC High and DoD use Government.
-
     AzureConnectorSetup:
       type: object
       required:
@@ -11125,85 +13034,6 @@ components:
         setup:
           $ref: "#/components/schemas/AzureConnectorSetup"
 
-    WorkloadIdentityConnectorProvider:
-      type: string
-      enum:
-        - AWS
-        - GCP
-        - AZURE
-      go.probo.inc/mcpgen/type: go.probo.inc/probo/pkg/coredata.ConnectorProvider
-      description: Connector provider that supports workload identity
-
-    CreateWorkloadIdentityConnectorMCPInput:
-      type: object
-      required:
-        - organization_id
-        - provider
-      oneOf:
-        - title: AWS
-          properties:
-            provider:
-              type: string
-              enum:
-                - AWS
-          required:
-            - aws_role_arn
-        - title: GCP
-          properties:
-            provider:
-              type: string
-              enum:
-                - GCP
-          required:
-            - gcp_workload_identity_provider
-            - gcp_service_account_email
-        - title: Azure
-          properties:
-            provider:
-              type: string
-              enum:
-                - AZURE
-          required:
-            - azure_tenant_id
-            - azure_client_id
-            - azure_subscription_id
-      properties:
-        organization_id:
-          $ref: "#/components/schemas/GID"
-          description: Organization ID
-        provider:
-          $ref: "#/components/schemas/WorkloadIdentityConnectorProvider"
-          description: Connector provider (AWS, GCP, or Azure)
-        aws_role_arn:
-          type: string
-          description: IAM role ARN, including partition, account, and role name. Required when provider is AWS.
-        gcp_workload_identity_provider:
-          type: string
-          description: Workload identity provider resource, including the S3NS IAM host when applicable. Required when provider is GCP.
-        gcp_service_account_email:
-          type: string
-          description: Service account email to impersonate, including the universe-specific suffix. Required when provider is GCP.
-        azure_tenant_id:
-          type: string
-          description: Entra directory (tenant) ID. Required when provider is Azure.
-        azure_client_id:
-          type: string
-          description: Entra application (client) ID. Required when provider is Azure.
-        azure_subscription_id:
-          type: string
-          description: Azure subscription ID. Required when provider is Azure.
-        azure_environment:
-          $ref: "#/components/schemas/AzureEnvironment"
-          description: Azure cloud environment. Defaults to AZURE_PUBLIC when omitted.
-
-    CreateWorkloadIdentityConnectorMCPOutput:
-      type: object
-      required:
-        - connector
-      properties:
-        connector:
-          $ref: "#/components/schemas/Connector"
-
     ConnectorAccount:
       type: object
       required:
@@ -11238,12 +13068,16 @@ components:
       required:
         - external_account_id
         - name
+        - enabled
       properties:
         external_account_id:
           type: string
           description: Provider-specific external account identifier. AWS account ID, GCP project number, or Azure subscription ID.
         name:
           type: string
+        enabled:
+          type: boolean
+          description: True when this external account is already stored on the connector.
 
     ListConnectorsMCPInput:
       type: object
@@ -11281,81 +13115,28 @@ components:
         connector:
           $ref: "#/components/schemas/Connector"
 
-    CreateOrganizationConnectorMCPInput:
+    UpdateConnectorMCPInput:
       type: object
       required:
-        - organization_id
-        - provider
-      oneOf:
-        - title: AWS
-          properties:
-            provider:
-              type: string
-              enum:
-                - AWS
-          required:
-            - aws_role_arn
-        - title: GCP
-          properties:
-            provider:
-              type: string
-              enum:
-                - GCP
-          required:
-            - gcp_workload_identity_provider
-            - gcp_service_account_email
-        - title: Azure
-          properties:
-            provider:
-              type: string
-              enum:
-                - AZURE
-          required:
-            - azure_tenant_id
-            - azure_client_id
+        - connector_id
+        - name
       properties:
-        organization_id:
+        connector_id:
           $ref: "#/components/schemas/GID"
-          description: Organization ID
-        provider:
-          $ref: "#/components/schemas/WorkloadIdentityConnectorProvider"
-          description: Connector provider (AWS, GCP, or Azure)
-        aws_role_arn:
+          description: Connector ID
+        name:
           type: string
-          description: IAM role ARN, including partition, account, and role name. Required when provider is AWS.
-        aws_member_role_name:
-          type: string
-        gcp_workload_identity_provider:
-          type: string
-          description: Workload identity provider resource, including the S3NS IAM host when applicable. Required when provider is GCP.
-        gcp_service_account_email:
-          type: string
-          description: Service account email to impersonate, including the universe-specific suffix. Required when provider is GCP.
-        gcp_parent:
-          type: string
-          description: Cloud Asset parent (organizations/{number} or folders/{number})
-        azure_tenant_id:
-          type: string
-          description: Entra directory (tenant) ID. Required when provider is Azure.
-        azure_client_id:
-          type: string
-          description: Entra application (client) ID. Required when provider is Azure.
-        azure_environment:
-          $ref: "#/components/schemas/AzureEnvironment"
-          description: Azure cloud environment. Defaults to AZURE_PUBLIC when omitted.
+          description: >-
+            A name that distinguishes this credential from other credentials
+            for the same provider. For example, production or main.
 
-    CreateOrganizationConnectorMCPOutput:
+    UpdateConnectorMCPOutput:
       type: object
       required:
         - connector
-        - discovered_accounts
       properties:
         connector:
           $ref: "#/components/schemas/Connector"
-        discovered_accounts:
-          type: array
-          items:
-            $ref: "#/components/schemas/DiscoveredConnectorAccount"
 
     DiscoverConnectorAccountsMCPInput:
       type: object
@@ -11548,6 +13329,27 @@ components:
           description: Access source ID to remove from scope
 
     RemoveAccessReviewCampaignSourceMCPOutput:
+      type: object
+      required:
+        - campaign
+      properties:
+        campaign:
+          $ref: "#/components/schemas/AccessReviewCampaign"
+
+    RetryAccessReviewCampaignSourceFetchMCPInput:
+      type: object
+      required:
+        - campaign_id
+        - access_review_source_id
+      properties:
+        campaign_id:
+          $ref: "#/components/schemas/GID"
+          description: Campaign ID
+        access_review_source_id:
+          $ref: "#/components/schemas/GID"
+          description: Access source ID whose last fetch failed
+
+    RetryAccessReviewCampaignSourceFetchMCPOutput:
       type: object
       required:
         - campaign
@@ -12227,6 +14029,21 @@ components:
         entity_name:
           type: string
           description: Entity name shown on the public compliance page
+        public_url:
+          type:
+            - string
+            - "null"
+          description: Public URL of the compliance portal
+        custom_domain:
+          anyOf:
+            - $ref: "#/components/schemas/CustomDomain"
+            - type: "null"
+          description: Customer custom domain configured for this portal
+        slack:
+          anyOf:
+            - $ref: "#/components/schemas/CompliancePortalSlack"
+            - type: "null"
+          description: Whether the Slack app is installed and which channel is connected
         created_at:
           type: string
           format: date-time
@@ -12342,6 +14159,58 @@ components:
             - type: string
             - type: "null"
 
+    DNSRecordInstruction:
+      type: object
+      required:
+        - type
+        - name
+        - value
+        - ttl
+        - purpose
+      properties:
+        type:
+          type: string
+          description: DNS record type
+        name:
+          type: string
+          description: DNS record name
+        value:
+          type: string
+          description: DNS record value
+        ttl:
+          type: integer
+          description: DNS record TTL in seconds
+        purpose:
+          type: string
+          description: Why this DNS record is required
+
+    CompliancePortalSlackChannel:
+      type: object
+      required:
+        - channel_id
+        - channel_name
+      properties:
+        channel_id:
+          type: string
+          description: Slack channel ID
+        channel_name:
+          type: string
+          description: Slack channel name
+
+    CompliancePortalSlack:
+      type: object
+      required:
+        - installed
+      properties:
+        installed:
+          type: boolean
+          description: Whether the Slack app is installed for the organization
+        channel:
+          anyOf:
+            - $ref: "#/components/schemas/CompliancePortalSlackChannel"
+            - type: "null"
+          description: Slack channel connected to this compliance portal
+
     CustomDomain:
       type: object
       required:
@@ -12349,6 +14218,7 @@ components:
         - organization_id
         - domain
         - managed
+        - dns_records
         - created_at
         - updated_at
       properties:
@@ -12365,6 +14235,11 @@ components:
           anyOf:
             - $ref: "#/components/schemas/Certificate"
             - type: "null"
+        dns_records:
+          type: array
+          description: DNS records to publish for this domain
+          items:
+            $ref: "#/components/schemas/DNSRecordInstruction"
         created_at:
           type: string
           format: date-time
@@ -12649,6 +14524,274 @@ components:
         deleted_compliance_portal_id:
           $ref: "#/components/schemas/GID"
           description: Deleted compliance portal ID
+
+    EmployeePortalCapabilities:
+      type: object
+      required:
+        - device_agent
+      properties:
+        device_agent:
+          type: boolean
+          description: Whether the employee app offers the device agent
+
+    EmployeePortalCapabilitiesInput:
+      type: object
+      description: Partial update; an omitted capability keeps its current value
+      properties:
+        device_agent:
+          type:
+            - boolean
+            - "null"
+          description: Whether the employee app offers the device agent
+
+    EmployeePortal:
+      type: object
+      required:
+        - id
+        - organization_id
+        - name
+        - active
+        - capabilities
+        - created_at
+        - updated_at
+      properties:
+        id:
+          $ref: "#/components/schemas/GID"
+        organization_id:
+          $ref: "#/components/schemas/GID"
+        name:
+          type: string
+        active:
+          type: boolean
+        capabilities:
+          $ref: "#/components/schemas/EmployeePortalCapabilities"
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+
+    EmployeePortalOrderField:
+      type: string
+      enum:
+        - CREATED_AT
+      go.probo.inc/mcpgen/type: go.probo.inc/probo/pkg/coredata.EmployeePortalOrderField
+
+    EmployeePortalOrderBy:
+      type: object
+      required:
+        - field
+        - direction
+      properties:
+        field:
+          $ref: "#/components/schemas/EmployeePortalOrderField"
+        direction:
+          $ref: "#/components/schemas/OrderDirection"
+
+    ListEmployeePortalsInput:
+      type: object
+      required:
+        - organization_id
+      properties:
+        organization_id:
+          $ref: "#/components/schemas/GID"
+          description: Organization ID
+        order_by:
+          $ref: "#/components/schemas/EmployeePortalOrderBy"
+          description: Employee portal order by
+        size:
+          type: integer
+          description: Page size
+        cursor:
+          $ref: "#/components/schemas/CursorKey"
+          description: Page cursor
+
+    ListEmployeePortalsOutput:
+      type: object
+      required:
+        - employee_portals
+      properties:
+        next_cursor:
+          $ref: "#/components/schemas/CursorKey"
+          description: Next cursor
+        employee_portals:
+          type: array
+          items:
+            $ref: "#/components/schemas/EmployeePortal"
+
+    GetEmployeePortalInput:
+      type: object
+      required:
+        - employee_portal_id
+      properties:
+        employee_portal_id:
+          $ref: "#/components/schemas/GID"
+          description: Employee portal ID
+
+    GetEmployeePortalOutput:
+      type: object
+      required:
+        - employee_portal
+      properties:
+        employee_portal:
+          $ref: "#/components/schemas/EmployeePortal"
+
+    UpdateEmployeePortalInput:
+      type: object
+      required:
+        - employee_portal_id
+      properties:
+        employee_portal_id:
+          $ref: "#/components/schemas/GID"
+          description: Employee portal ID
+        name:
+          type:
+            - string
+            - "null"
+          description: Display name of the employee portal
+          go.probo.inc/mcpgen/omittable: true
+        active:
+          type:
+            - boolean
+            - "null"
+          description: Whether the employee portal is active
+          go.probo.inc/mcpgen/omittable: true
+        capabilities:
+          anyOf:
+            - $ref: "#/components/schemas/EmployeePortalCapabilitiesInput"
+            - type: "null"
+          description: Capabilities to change on the employee portal
+          go.probo.inc/mcpgen/omittable: true
+
+    UpdateEmployeePortalOutput:
+      type: object
+      required:
+        - employee_portal
+      properties:
+        employee_portal:
+          $ref: "#/components/schemas/EmployeePortal"
+
+    EmployeePortalDocument:
+      type: object
+      required:
+        - id
+        - document_id
+        - title
+        - document_type
+        - published_version_id
+        - created_at
+        - updated_at
+      properties:
+        id:
+          $ref: "#/components/schemas/GID"
+          description: Employee portal document ID
+        document_id:
+          $ref: "#/components/schemas/GID"
+          description: Document ID
+        title:
+          type: string
+          description: Title of the published document
+        document_type:
+          $ref: "#/components/schemas/DocumentType"
+          description: Type of the published document
+        published_version_id:
+          $ref: "#/components/schemas/GID"
+          description: Current published document version ID
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+
+    ListEmployeePortalDocumentsInput:
+      type: object
+      required:
+        - employee_portal_id
+      properties:
+        employee_portal_id:
+          $ref: "#/components/schemas/GID"
+          description: Employee portal ID
+        order_by:
+          $ref: "#/components/schemas/EmployeePortalDocumentOrderBy"
+          description: Employee portal document order by
+        size:
+          type: integer
+          description: Page size
+        cursor:
+          $ref: "#/components/schemas/CursorKey"
+          description: Page cursor
+
+    ListEmployeePortalDocumentsOutput:
+      type: object
+      required:
+        - employee_portal_documents
+      properties:
+        next_cursor:
+          $ref: "#/components/schemas/CursorKey"
+          description: Next cursor
+        employee_portal_documents:
+          type: array
+          items:
+            $ref: "#/components/schemas/EmployeePortalDocument"
+
+    EmployeePortalDocumentOrderField:
+      type: string
+      enum:
+        - CREATED_AT
+      go.probo.inc/mcpgen/type: go.probo.inc/probo/pkg/coredata.EmployeePortalDocumentOrderField
+
+    EmployeePortalDocumentOrderBy:
+      type: object
+      required:
+        - field
+        - direction
+      properties:
+        field:
+          $ref: "#/components/schemas/EmployeePortalDocumentOrderField"
+        direction:
+          $ref: "#/components/schemas/OrderDirection"
+
+    AddEmployeePortalDocumentInput:
+      type: object
+      required:
+        - employee_portal_id
+        - document_id
+      properties:
+        employee_portal_id:
+          $ref: "#/components/schemas/GID"
+          description: Employee portal ID
+        document_id:
+          $ref: "#/components/schemas/GID"
+          description: Document ID
+
+    AddEmployeePortalDocumentOutput:
+      type: object
+      required:
+        - employee_portal_document
+      properties:
+        employee_portal_document:
+          $ref: "#/components/schemas/EmployeePortalDocument"
+          description: Linked employee portal document
+
+    DeleteEmployeePortalDocumentInput:
+      type: object
+      required:
+        - id
+      properties:
+        id:
+          $ref: "#/components/schemas/GID"
+          description: Employee portal document ID
+
+    DeleteEmployeePortalDocumentOutput:
+      type: object
+      required:
+        - deleted_employee_portal_document_id
+      properties:
+        deleted_employee_portal_document_id:
+          $ref: "#/components/schemas/GID"
+          description: Deleted employee portal document ID
 
     UpdateCompliancePortalDocumentVisibilityInput:
       type: object
@@ -13638,6 +15781,7 @@ components:
         - cookie_policy_url
         - consent_expiry_days
         - show_branding
+        - force_opt_in
         - capabilities
         - default_language
         - publisher_country_code
@@ -13675,6 +15819,9 @@ components:
         show_branding:
           type: boolean
           description: Whether to show Probo branding
+        force_opt_in:
+          type: boolean
+          description: Whether every visitor sees the opt-in banner regardless of regulation
         capabilities:
           $ref: "#/components/schemas/CookieBannerCapabilities"
           description: Capabilities enabled on the cookie banner
@@ -13698,6 +15845,176 @@ components:
         published_version:
           $ref: "#/components/schemas/CookieBannerVersion"
           description: Latest published cookie banner version, if any
+        daily_page_loads:
+          type: array
+          items:
+            $ref: "#/components/schemas/DailyPageLoads"
+          description: Page loads by browser family for each requested UTC day, today included and oldest first. Days with no loads are included with an empty list. Only set by getCookieBanner.
+
+    DailyPageLoads:
+      type: object
+      required:
+        - day
+        - page_loads
+      properties:
+        day:
+          type: string
+          format: date-time
+          description: UTC midnight that starts this day
+        page_loads:
+          type: array
+          items:
+            $ref: "#/components/schemas/BrowserFamilyCount"
+          description: Page loads by browser family on this day. Families with zero page loads are omitted.
+
+    DailyHits:
+      type: object
+      required:
+        - day
+        - hits
+      properties:
+        day:
+          type: string
+          format: date-time
+          description: UTC midnight that starts this day
+        hits:
+          type: array
+          items:
+            $ref: "#/components/schemas/BrowserFamilyCount"
+          description: Hits by browser family on this day. Families with zero hits are omitted.
+
+    CookieBannerScanState:
+      type: string
+      enum: [PENDING, RUNNING, PAUSED, COMPLETED, FAILED]
+      go.probo.inc/mcpgen/type: go.probo.inc/probo/pkg/coredata.CookieBannerScanState
+
+    CookieBannerScanFailureReason:
+      type: string
+      enum: [UNREACHABLE, BLOCKED, NO_PAGES_LOADED, INTERRUPTED, INTERNAL, BANNER_NOT_INSTALLED, DIFFERENT_BANNER]
+      go.probo.inc/mcpgen/type: go.probo.inc/probo/pkg/coredata.CookieBannerScanFailureReason
+
+    CookieBannerScanCheckpointQueueItem:
+      type: object
+      required: [url]
+      properties:
+        url:
+          type: string
+          description: URL still waiting in the crawl queue
+
+    CookieBannerScanCheckpoint:
+      type: object
+      required: [visited_templates, queue, covered_hosts, pages_scanned, elapsed_ms, truncated]
+      properties:
+        visited_templates:
+          type: array
+          items:
+            type: string
+          description: Page templates already visited
+        queue:
+          type: array
+          items:
+            $ref: "#/components/schemas/CookieBannerScanCheckpointQueueItem"
+          description: URLs still waiting to be scanned
+        covered_hosts:
+          type: array
+          items:
+            type: string
+          description: Third-party hosts already covered
+        pages_scanned:
+          type: integer
+          description: Pages finished when this checkpoint was saved
+        elapsed_ms:
+          type: integer
+          description: Milliseconds elapsed when this checkpoint was saved
+        truncated:
+          type: boolean
+          description: Whether the crawl had already hit its page cap
+
+    CookieBannerScan:
+      type: object
+      required:
+        - id
+        - cookie_banner_id
+        - state
+        - truncated
+        - pages_scanned
+        - cookies_found
+        - storage_found
+        - resources_found
+        - created_at
+        - updated_at
+      properties:
+        id:
+          $ref: "#/components/schemas/GID"
+          description: Cookie banner scan ID
+        cookie_banner_id:
+          $ref: "#/components/schemas/GID"
+          description: Cookie banner ID
+        state:
+          $ref: "#/components/schemas/CookieBannerScanState"
+          description: Current scan state
+        failure_reason:
+          anyOf:
+            - $ref: "#/components/schemas/CookieBannerScanFailureReason"
+            - type: "null"
+          description: Why the scan failed. Null unless the state is FAILED.
+        truncated:
+          type: boolean
+          description: Whether the crawl stopped because it hit its page cap
+        pages_scanned:
+          type: integer
+          description: Pages finished
+        cookies_found:
+          type: integer
+          description: Cookies recorded by this scan
+        storage_found:
+          type: integer
+          description: Storage keys recorded by this scan
+        resources_found:
+          type: integer
+          description: Resources recorded by this scan
+        started_at:
+          type: string
+          format: date-time
+          nullable: true
+          description: When the worker started the scan
+        completed_at:
+          type: string
+          format: date-time
+          nullable: true
+          description: When the scan finished
+        created_at:
+          type: string
+          format: date-time
+          description: When the scan was queued
+        updated_at:
+          type: string
+          format: date-time
+          description: Last update timestamp
+        checkpoint:
+          anyOf:
+            - $ref: "#/components/schemas/CookieBannerScanCheckpoint"
+            - type: "null"
+          description: Latest crawl frontier. Null until the worker saves one.
+
+    BrowserFamily:
+      type: string
+      enum: [CHROME, EDGE, FIREFOX, SAFARI, OTHER]
+      go.probo.inc/mcpgen/type: go.probo.inc/probo/pkg/coredata.BrowserFamily
+      description: Coarse browser family used for analytics counts
+
+    BrowserFamilyCount:
+      type: object
+      required:
+        - family
+        - count
+      properties:
+        family:
+          $ref: "#/components/schemas/BrowserFamily"
+          description: Browser family
+        count:
+          type: integer
+          description: Page loads or hits for this family
 
     CommonGVLVendorMembership:
       type: string
@@ -13943,7 +16260,6 @@ components:
         - tracker_type
         - pattern
         - match_type
-        - display_name
         - description
         - source
         - excluded
@@ -13973,9 +16289,6 @@ components:
           type: string
           enum: [EXACT, GLOB]
           description: "Pattern match type. GLOB uses * as single wildcard (e.g. ph_phc_*_posthog)"
-        display_name:
-          type: string
-          description: Human-friendly display name
         max_age_seconds:
           type:
             - integer
@@ -13988,15 +16301,19 @@ components:
           type: string
           enum: [SCRIPT, PRE_EXISTING, HTTP, EXTENSION]
           description: How the pattern was discovered
+        source_cookie_banner_id:
+          anyOf:
+            - $ref: "#/components/schemas/GID"
+            - type: "null"
+          description: Sibling banner whose detection promoted source. Null when the source was observed on this pattern's own banner.
         excluded:
           type: boolean
           description: Whether this pattern is excluded from the consent banner
-        last_matched_at:
-          type:
-            - string
-            - "null"
-          format: date-time
-          description: Timestamp when a cookie last matched this pattern
+        daily_hits:
+          type: array
+          items:
+            $ref: "#/components/schemas/DailyHits"
+          description: Hits by browser family for each requested UTC day, today included and oldest first. Days with no hits are included with an empty list. Only set by getTrackerPattern.
         common_tracker_pattern_id:
           anyOf:
             - $ref: "#/components/schemas/GID"
@@ -14064,12 +16381,6 @@ components:
         excluded:
           type: boolean
           description: Whether this resource is excluded from the consent banner
-        last_detected_at:
-          type:
-            - string
-            - "null"
-          format: date-time
-          description: Timestamp when this resource was last detected
         created_at:
           type: string
           format: date-time
@@ -14263,6 +16574,11 @@ components:
         id:
           $ref: "#/components/schemas/GID"
           description: Cookie banner ID
+        days:
+          type: integer
+          minimum: 1
+          maximum: 90
+          description: Number of UTC days of page loads to return, today included. Defaults to 7; at most 90.
 
     GetCookieBannerOutput:
       type: object
@@ -14271,6 +16587,147 @@ components:
       properties:
         cookie_banner:
           $ref: "#/components/schemas/CookieBanner"
+
+    ListCookieBannerScansInput:
+      type: object
+      required:
+        - cookie_banner_id
+      properties:
+        cookie_banner_id:
+          $ref: "#/components/schemas/GID"
+          description: Cookie banner ID
+        state:
+          anyOf:
+            - $ref: "#/components/schemas/CookieBannerScanState"
+            - type: "null"
+          description: Only scans in this state. Null lists every state.
+        direction:
+          anyOf:
+            - $ref: "#/components/schemas/OrderDirection"
+            - type: "null"
+          description: Sort by requested time. Null means newest first.
+        size:
+          type: integer
+        cursor:
+          $ref: "#/components/schemas/CursorKey"
+
+    ListCookieBannerScansOutput:
+      type: object
+      required:
+        - cookie_banner_scans
+      properties:
+        next_cursor:
+          $ref: "#/components/schemas/CursorKey"
+        cookie_banner_scans:
+          type: array
+          items:
+            $ref: "#/components/schemas/CookieBannerScan"
+
+    GetCookieBannerScanInput:
+      type: object
+      required:
+        - id
+      properties:
+        id:
+          $ref: "#/components/schemas/GID"
+          description: Cookie banner scan ID
+
+    GetCookieBannerScanOutput:
+      type: object
+      required:
+        - cookie_banner_scan
+      properties:
+        cookie_banner_scan:
+          $ref: "#/components/schemas/CookieBannerScan"
+
+    ListScanDetectedTrackersInput:
+      type: object
+      required:
+        - cookie_banner_scan_id
+      properties:
+        cookie_banner_scan_id:
+          $ref: "#/components/schemas/GID"
+          description: Cookie banner scan ID
+        tracker_types:
+          anyOf:
+            - type: array
+              items:
+                $ref: "#/components/schemas/TrackerType"
+            - type: "null"
+          description: Only these tracker types. Null or an empty list returns every scanner detection on the scan.
+        direction:
+          anyOf:
+            - $ref: "#/components/schemas/OrderDirection"
+            - type: "null"
+          description: Sort by first seen. Null means newest first.
+        size:
+          type: integer
+        cursor:
+          $ref: "#/components/schemas/CursorKey"
+
+    ListScanDetectedTrackersOutput:
+      type: object
+      required:
+        - detected_trackers
+      properties:
+        next_cursor:
+          $ref: "#/components/schemas/CursorKey"
+        detected_trackers:
+          type: array
+          items:
+            $ref: "#/components/schemas/DetectedTracker"
+
+    ListScanTrackerResourcesInput:
+      type: object
+      required:
+        - cookie_banner_scan_id
+      properties:
+        cookie_banner_scan_id:
+          $ref: "#/components/schemas/GID"
+          description: Cookie banner scan ID
+        direction:
+          anyOf:
+            - $ref: "#/components/schemas/OrderDirection"
+            - type: "null"
+          description: Sort by created time. Null means newest first.
+        size:
+          type: integer
+        cursor:
+          $ref: "#/components/schemas/CursorKey"
+
+    ListScanTrackerResourcesOutput:
+      type: object
+      required:
+        - tracker_resources
+      properties:
+        next_cursor:
+          $ref: "#/components/schemas/CursorKey"
+        tracker_resources:
+          type: array
+          items:
+            $ref: "#/components/schemas/TrackerResource"
+
+    TrackerType:
+      type: string
+      enum: [COOKIE, LOCAL_STORAGE, SESSION_STORAGE, INDEXED_DB, CACHE_STORAGE]
+      go.probo.inc/mcpgen/type: go.probo.inc/probo/pkg/coredata.TrackerType
+
+    RequestCookieBannerScanInput:
+      type: object
+      required:
+        - cookie_banner_id
+      properties:
+        cookie_banner_id:
+          $ref: "#/components/schemas/GID"
+          description: Cookie banner ID
+
+    RequestCookieBannerScanOutput:
+      type: object
+      required:
+        - cookie_banner_scan
+      properties:
+        cookie_banner_scan:
+          $ref: "#/components/schemas/CookieBannerScan"
 
     AddCookieBannerInput:
       type: object
@@ -14352,6 +16809,12 @@ components:
             - $ref: "#/components/schemas/CookieBannerCapabilitiesInput"
             - type: "null"
           description: Capabilities to change on the cookie banner
+          go.probo.inc/mcpgen/omittable: true
+        force_opt_in:
+          type:
+            - boolean
+            - "null"
+          description: Whether every visitor sees the opt-in banner regardless of regulation
           go.probo.inc/mcpgen/omittable: true
 
     UpdateCookieBannerOutput:
@@ -14602,6 +17065,11 @@ components:
       properties:
         id:
           $ref: "#/components/schemas/GID"
+        days:
+          type: integer
+          minimum: 1
+          maximum: 90
+          description: Number of UTC days of hits to return, today included. Defaults to 7; at most 90.
 
     GetTrackerPatternOutput:
       type: object
@@ -14618,7 +17086,6 @@ components:
         - tracker_type
         - pattern
         - match_type
-        - display_name
         - description
       properties:
         cookie_category_id:
@@ -14631,8 +17098,6 @@ components:
         match_type:
           type: string
           enum: [EXACT, GLOB]
-        display_name:
-          type: string
         max_age_seconds:
           type: integer
         description:
@@ -15475,6 +17940,7 @@ components:
         - organization_id
         - name
         - matrix_size
+        - score_levels
         - created_at
         - updated_at
       properties:
@@ -15495,6 +17961,14 @@ components:
         matrix_size:
           $ref: "#/components/schemas/MatrixSize"
           description: Likelihood/impact matrix size (3×3, 4×4, or 5×5)
+        score_levels:
+          type: array
+          minItems: 2
+          items:
+            $ref: "#/components/schemas/RiskScoreLevelMapping"
+          description: >
+            Score-to-level mapping. At least two of LOW, MEDIUM, HIGH, and
+            CRITICAL, in that order. Colors are not stored.
         matrix_cells:
           type: array
           items:
@@ -15750,13 +18224,21 @@ components:
           description: Risk analysis name
         description:
           type: string
-          description: Risk analysis description in markdown format
+          description: Risk analysis description in markdown format. Images and links to /api/files/v1/{id} are kept
         period:
           $ref: "#/components/schemas/Period"
           description: Analysis period
         matrix_size:
           $ref: "#/components/schemas/MatrixSize"
           description: Likelihood/impact matrix size (3×3, 4×4, or 5×5)
+        score_levels:
+          type: array
+          minItems: 2
+          items:
+            $ref: "#/components/schemas/RiskScoreLevelMapping"
+          description: >
+            Score-to-level mapping. At least two of LOW, MEDIUM, HIGH, and
+            CRITICAL, in that order. The first level's min_score must be 1.
 
     AddRiskAnalysisOutput:
       type: object
@@ -15779,11 +18261,19 @@ components:
           description: Risk analysis name
         description:
           type: ["string", "null"]
-          description: Risk analysis description in markdown format
+          description: Risk analysis description in markdown format. Images and links to /api/files/v1/{id} are kept
           go.probo.inc/mcpgen/omittable: true
         period:
           $ref: "#/components/schemas/Period"
           description: Analysis period
+        score_levels:
+          type: array
+          minItems: 2
+          items:
+            $ref: "#/components/schemas/RiskScoreLevelMapping"
+          description: >
+            Score-to-level mapping. At least two of LOW, MEDIUM, HIGH, and
+            CRITICAL, in that order. Omit to leave the current mapping unchanged.
 
     UpdateRiskAnalysisOutput:
       type: object
@@ -15825,7 +18315,7 @@ components:
           description: Forked risk analysis name
         description:
           type: string
-          description: Forked risk analysis description in markdown format
+          description: Forked risk analysis description in markdown format. Images and links to /api/files/v1/{id} are kept
         period:
           $ref: "#/components/schemas/Period"
           description: Analysis period (not copied from the source)
@@ -16902,7 +19392,7 @@ components:
     # --- Detected trackers ---
     DetectedTrackerOrderField:
       type: string
-      enum: [INITIATOR_URL, LAST_DETECTED_AT]
+      enum: [CREATED_AT, INITIATOR_URL]
       go.probo.inc/mcpgen/type: go.probo.inc/probo/pkg/coredata.DetectedTrackerOrderField
 
     DetectedTrackerOrderBy:
@@ -16916,7 +19406,7 @@ components:
 
     DetectedTracker:
       type: object
-      required: [id, identifier, last_detected_at, created_at]
+      required: [id, identifier, observed_by, created_at]
       properties:
         id:
           $ref: "#/components/schemas/GID"
@@ -16939,9 +19429,30 @@ components:
           enum: [SCRIPT, PRE_EXISTING, HTTP, EXTENSION]
           nullable: true
           go.probo.inc/mcpgen/type: go.probo.inc/probo/pkg/coredata.CookieSource
-        last_detected_at:
+        observed_by:
           type: string
-          format: date-time
+          enum: [SDK, SCANNER]
+          go.probo.inc/mcpgen/type: go.probo.inc/probo/pkg/coredata.DetectedTrackerObserver
+        value_size:
+          type: integer
+          nullable: true
+        http_only:
+          type: boolean
+          nullable: true
+        secure:
+          type: boolean
+          nullable: true
+        same_site:
+          type: string
+          enum: [STRICT, LAX, NONE]
+          nullable: true
+          go.probo.inc/mcpgen/type: go.probo.inc/probo/pkg/coredata.CookieSameSite
+        partitioned:
+          type: boolean
+          nullable: true
+        set_by_url:
+          type: string
+          nullable: true
         created_at:
           type: string
           format: date-time
@@ -17082,6 +19593,44 @@ components:
       properties:
         deleted_compliance_portal_framework_id:
           $ref: "#/components/schemas/GID"
+
+    UploadFileInput:
+      type: object
+      required:
+        - organization_id
+        - file_name
+        - content_base64
+      properties:
+        organization_id:
+          $ref: "#/components/schemas/GID"
+          description: Organization ID
+        file_name:
+          type: string
+          description: File name
+        mime_type:
+          type: string
+          description: MIME type. Inferred from the file name when omitted
+        content_base64:
+          type: string
+          description: File bytes encoded as base64
+
+    UploadFileOutput:
+      type: object
+      required: [id, file_name, mime_type, size]
+      properties:
+        id:
+          $ref: "#/components/schemas/GID"
+          description: "File ID. Use ![alt](/api/files/v1/{id}) for an image and [name](/api/files/v1/{id}) for a file in markdown content"
+        file_name:
+          type: string
+          description: File name
+        mime_type:
+          type: string
+          description: MIME type
+        size:
+          type: integer
+          format: int64
+          description: File size in bytes
 
 tools:
   - name: listOrganizations
@@ -17734,7 +20283,7 @@ tools:
       $ref: "#/components/schemas/DeleteAssetOutput"
   - name: listDevices
     title: List Devices
-    description: "List ITAM devices for an organization. Use createDevice to issue a PENDING device and a one-shot enrollment token for the agent installer. Device states: PENDING (enrollment token issued, agent has never checked in), ACTIVE (agent heartbeating), REVOKED (enrollment revoked). Use last_seen_at as the staleness signal. latest_postures is empty unless include_postures is true; when loaded it holds the newest result per check_key and is empty for PENDING devices. Page with size and cursor; when next_cursor is present, pass it as cursor on the next call."
+    description: "include_postures defaults to false. When it is false, postures_included is false and latest_postures is empty. List ITAM devices for an organization. Use createDevice to issue a PENDING device and a one-shot enrollment token for the agent installer. Device states: PENDING (enrollment token issued, agent has never checked in), ACTIVE (agent heartbeating), REVOKED (enrollment revoked). Use last_seen_at as the staleness signal. When include_postures is true, latest_postures holds the newest result per check_key and is empty for PENDING devices. Pass query to search by the owner's name; each word is a prefix match and every word must match. Pass states, platforms, or agent_versions to keep devices that match any value in that list; omit a list to leave that dimension unconstrained. Page with size and cursor; when next_cursor is present, pass it as cursor on the next call."
     hints:
       readonly: true
       destructive: false
@@ -17746,7 +20295,7 @@ tools:
       $ref: "#/components/schemas/ListDevicesOutput"
   - name: getDevice
     title: Get Device
-    description: "Get one ITAM device by ID (soft-deleted devices are not returned). Same state machine as listDevices: PENDING (enrollment token issued, agent has never checked in), ACTIVE (agent heartbeating), REVOKED (enrollment revoked). Use last_seen_at as the staleness signal. latest_postures is empty unless include_postures is true; when loaded it holds the newest result per check_key and is empty for PENDING devices."
+    description: "include_postures defaults to false. When it is false, postures_included is false and latest_postures is empty. Get one ITAM device by ID (soft-deleted devices are not returned). Same state machine as listDevices: PENDING (enrollment token issued, agent has never checked in), ACTIVE (agent heartbeating), REVOKED (enrollment revoked). Use last_seen_at as the staleness signal. When include_postures is true, latest_postures holds the newest result per check_key and is empty for PENDING devices."
     hints:
       readonly: true
       destructive: false
@@ -17768,30 +20317,30 @@ tools:
       $ref: "#/components/schemas/CreateDeviceInput"
     outputSchema:
       $ref: "#/components/schemas/CreateDeviceOutput"
-  - name: revokeDevice
-    title: Revoke Device
-    description: "Irreversibly revoke a device enrollment. Immediately invalidates the device agent API key so the agent stops authenticating and reporting; there is no un-revoke tool. Safe to call more than once: state stays REVOKED and revoked_at keeps its original value. Call this before deleteDevice."
+  - name: revokeDevices
+    title: Revoke Devices
+    description: "Irreversibly revoke one or more device enrollments in one call. Immediately invalidates each device agent API key so the agent stops authenticating and reporting; there is no un-revoke tool. Safe to call more than once: state stays REVOKED and revoked_at keeps its original value. All devices must belong to one organization. If any id is missing, none are revoked. Call this before deleteDevices."
     hints:
       readonly: false
       destructive: true
       idempotent: true
       openWorld: false
     inputSchema:
-      $ref: "#/components/schemas/RevokeDeviceInput"
+      $ref: "#/components/schemas/RevokeDevicesInput"
     outputSchema:
-      $ref: "#/components/schemas/RevokeDeviceOutput"
-  - name: deleteDevice
-    title: Delete Device
-    description: "Soft-delete a device. The device must already be REVOKED — call revokeDevice first, otherwise the call fails with the error device cannot be deleted. After success the device stops appearing in listDevices/getDevice; enrollment tokens for the device are removed. Eligible orphan rows are later hard-deleted by the ITAM garbage collector."
+      $ref: "#/components/schemas/RevokeDevicesOutput"
+  - name: deleteDevices
+    title: Delete Devices
+    description: "Soft-delete one or more devices in one call. Every device must already be REVOKED — call revokeDevices first, otherwise the call fails with the error device cannot be deleted and none are deleted. All devices must belong to one organization. After success the devices stop appearing in listDevices/getDevice; enrollment tokens for them are removed. Eligible orphan rows are later hard-deleted by the ITAM garbage collector."
     hints:
       readonly: false
       destructive: true
       idempotent: true
       openWorld: false
     inputSchema:
-      $ref: "#/components/schemas/DeleteDeviceInput"
+      $ref: "#/components/schemas/DeleteDevicesInput"
     outputSchema:
-      $ref: "#/components/schemas/DeleteDeviceOutput"
+      $ref: "#/components/schemas/DeleteDevicesOutput"
   - name: setDeviceOwner
     title: Set Device Owner
     description: "Set or clear the owner of an ITAM device. owner_id is required: pass a MembershipProfile GID belonging to the same organization as the device to assign, or null to clear. Omitting the field is invalid."
@@ -17804,6 +20353,18 @@ tools:
       $ref: "#/components/schemas/SetDeviceOwnerInput"
     outputSchema:
       $ref: "#/components/schemas/SetDeviceOwnerOutput"
+  - name: downloadDeviceEvidence
+    title: Download Device Evidence
+    description: "Render one A4 PDF page per device, with identity fields and current posture checks, and return a presigned download URL valid for 15 minutes. device_ids keeps page order. At most 100 ids, with no duplicates."
+    hints:
+      readonly: true
+      destructive: false
+      idempotent: true
+      openWorld: false
+    inputSchema:
+      $ref: "#/components/schemas/DownloadDeviceEvidenceInput"
+    outputSchema:
+      $ref: "#/components/schemas/DownloadDeviceEvidenceOutput"
   - name: listData
     title: List Data
     description: List all data for the organization
@@ -17960,6 +20521,42 @@ tools:
       $ref: "#/components/schemas/ListFindingAuditsInput"
     outputSchema:
       $ref: "#/components/schemas/ListFindingAuditsOutput"
+  - name: linkFindingTask
+    title: Link Finding Task
+    description: Link a task to a finding
+    hints:
+      readonly: false
+      destructive: false
+      idempotent: true
+      openWorld: false
+    inputSchema:
+      $ref: "#/components/schemas/LinkFindingTaskInput"
+    outputSchema:
+      $ref: "#/components/schemas/LinkFindingTaskOutput"
+  - name: unlinkFindingTask
+    title: Unlink Finding Task
+    description: Unlink a task from a finding
+    hints:
+      readonly: false
+      destructive: true
+      idempotent: true
+      openWorld: false
+    inputSchema:
+      $ref: "#/components/schemas/UnlinkFindingTaskInput"
+    outputSchema:
+      $ref: "#/components/schemas/UnlinkFindingTaskOutput"
+  - name: listFindingTasks
+    title: List Finding Tasks
+    description: List tasks linked to a finding
+    hints:
+      readonly: true
+      destructive: false
+      idempotent: true
+      openWorld: false
+    inputSchema:
+      $ref: "#/components/schemas/ListFindingTasksInput"
+    outputSchema:
+      $ref: "#/components/schemas/ListFindingTasksOutput"
   - name: listObligations
     title: List Obligations
     description: List all obligations for the organization
@@ -18380,6 +20977,30 @@ tools:
       $ref: "#/components/schemas/DeleteAuditInput"
     outputSchema:
       $ref: "#/components/schemas/DeleteAuditOutput"
+  - name: linkAuditFramework
+    title: Link Audit Framework
+    description: Link a framework to an audit
+    hints:
+      readonly: false
+      destructive: false
+      idempotent: true
+      openWorld: false
+    inputSchema:
+      $ref: "#/components/schemas/LinkAuditFrameworkInput"
+    outputSchema:
+      $ref: "#/components/schemas/LinkAuditFrameworkOutput"
+  - name: unlinkAuditFramework
+    title: Unlink Audit Framework
+    description: Unlink a framework from an audit
+    hints:
+      readonly: false
+      destructive: true
+      idempotent: true
+      openWorld: false
+    inputSchema:
+      $ref: "#/components/schemas/UnlinkAuditFrameworkInput"
+    outputSchema:
+      $ref: "#/components/schemas/UnlinkAuditFrameworkOutput"
   - name: getAuditReportUrl
     title: Get Audit Report URL
     description: Get a presigned download URL for an audit's attached report. Returns a time-limited URL valid for 15 minutes. The audit must have an attached report.
@@ -18610,7 +21231,7 @@ tools:
       $ref: "#/components/schemas/GetTaskOutput"
   - name: addTask
     title: Add Task
-    description: Add a new task to the organization
+    description: Add a new task to the organization. Omit linear_team_id to publish the task to the organization's default Linear team when one is set. Pass null to create the task with no Linear team. If the Linear publish attempt fails after the task is created, linear_publish_error explains why. Publish that task again instead of creating another one.
     hints:
       readonly: false
       destructive: false
@@ -18680,6 +21301,18 @@ tools:
       $ref: "#/components/schemas/ListLinearTeamsInput"
     outputSchema:
       $ref: "#/components/schemas/ListLinearTeamsOutput"
+  - name: updateLinearSettings
+    title: Update Linear Settings
+    description: Update the organization's Linear settings. Omit a field to leave it unchanged. Null default_team_id clears the default team and turns issue import off.
+    hints:
+      readonly: false
+      destructive: false
+      idempotent: true
+      openWorld: true
+    inputSchema:
+      $ref: "#/components/schemas/UpdateLinearSettingsInput"
+    outputSchema:
+      $ref: "#/components/schemas/UpdateLinearSettingsOutput"
   - name: listLinearIssues
     title: List Linear Issues
     description: Search Linear issues in a team
@@ -18716,6 +21349,102 @@ tools:
       $ref: "#/components/schemas/LinkTaskToLinearInput"
     outputSchema:
       $ref: "#/components/schemas/LinkTaskToLinearOutput"
+  - name: listAsanaTeams
+    title: List Asana Teams
+    description: Search Asana teams in the connected workspace. Personal workspaces have no teams.
+    hints:
+      readonly: true
+      destructive: false
+      idempotent: true
+      openWorld: true
+    inputSchema:
+      $ref: "#/components/schemas/ListAsanaTeamsInput"
+    outputSchema:
+      $ref: "#/components/schemas/ListAsanaTeamsOutput"
+  - name: listAsanaProjects
+    title: List Asana Projects
+    description: List Asana projects. Pass a team GID to filter, or omit it for the whole workspace.
+    hints:
+      readonly: true
+      destructive: false
+      idempotent: true
+      openWorld: true
+    inputSchema:
+      $ref: "#/components/schemas/ListAsanaProjectsInput"
+    outputSchema:
+      $ref: "#/components/schemas/ListAsanaProjectsOutput"
+  - name: listAsanaTasks
+    title: List Asana Tasks
+    description: Search tasks in an Asana project
+    hints:
+      readonly: true
+      destructive: false
+      idempotent: true
+      openWorld: true
+    inputSchema:
+      $ref: "#/components/schemas/ListAsanaTasksInput"
+    outputSchema:
+      $ref: "#/components/schemas/ListAsanaTasksOutput"
+  - name: publishTaskToAsana
+    title: Publish Task To Asana
+    description: Publish a Probo task as a new Asana task in a project
+    hints:
+      readonly: false
+      destructive: false
+      idempotent: false
+      openWorld: true
+    inputSchema:
+      $ref: "#/components/schemas/PublishTaskToAsanaInput"
+    outputSchema:
+      $ref: "#/components/schemas/PublishTaskToAsanaOutput"
+  - name: linkTaskToAsana
+    title: Link Task To Asana
+    description: Link a Probo task to an existing Asana task. This updates the Probo task with the Asana task.
+    hints:
+      readonly: false
+      destructive: true
+      idempotent: false
+      openWorld: true
+    inputSchema:
+      $ref: "#/components/schemas/LinkTaskToAsanaInput"
+    outputSchema:
+      $ref: "#/components/schemas/LinkTaskToAsanaOutput"
+  - name: updateAsanaSettings
+    title: Update Asana Settings
+    description: Update the organization's Asana settings. Omit a field to leave it unchanged. Null default_project_id clears the default project and turns task import off.
+    hints:
+      readonly: false
+      destructive: false
+      idempotent: true
+      openWorld: true
+    inputSchema:
+      $ref: "#/components/schemas/UpdateAsanaSettingsInput"
+    outputSchema:
+      $ref: "#/components/schemas/UpdateAsanaSettingsOutput"
+  - name: getAsanaProjectSetup
+    title: Get Asana Project Setup
+    description: Read an Asana project's sections, enum custom fields, and saved state and priority mapping.
+    hints:
+      readonly: true
+      destructive: false
+      idempotent: true
+      openWorld: true
+    inputSchema:
+      $ref: "#/components/schemas/GetAsanaProjectSetupInput"
+    outputSchema:
+      $ref: "#/components/schemas/GetAsanaProjectSetupOutput"
+  - name: updateAsanaProjectMapping
+    title: Update Asana Project Mapping
+    description: Save how an Asana project's sections and priority field map onto Probo states and priorities. When several states share a section, tasks coming from Asana use the first of those states.
+    hints:
+      readonly: false
+      destructive: false
+      idempotent: true
+      openWorld: true
+    inputSchema:
+      $ref: "#/components/schemas/UpdateAsanaProjectMappingInput"
+    outputSchema:
+      $ref: "#/components/schemas/UpdateAsanaProjectMappingOutput"
   - name: unlinkTaskExternal
     title: Unlink Task External
     description: Unlink a task from its external issue
@@ -18836,6 +21565,234 @@ tools:
       $ref: "#/components/schemas/GetDocumentInput"
     outputSchema:
       $ref: "#/components/schemas/GetDocumentOutput"
+  - name: listDocumentCommentThreads
+    title: List Document Comment Threads
+    description: List comment threads on a live document. Pass resolved to show only open or only resolved threads.
+    hints:
+      readonly: true
+      destructive: false
+      idempotent: true
+      openWorld: false
+    inputSchema:
+      $ref: "#/components/schemas/ListDocumentCommentThreadsInput"
+    outputSchema:
+      $ref: "#/components/schemas/ListDocumentCommentThreadsOutput"
+  - name: getDocumentCommentThread
+    title: Get Document Comment Thread
+    description: Get a document comment thread by ID
+    hints:
+      readonly: true
+      destructive: false
+      idempotent: true
+      openWorld: false
+    inputSchema:
+      $ref: "#/components/schemas/GetDocumentCommentThreadInput"
+    outputSchema:
+      $ref: "#/components/schemas/GetDocumentCommentThreadOutput"
+  - name: listDocumentComments
+    title: List Document Comments
+    description: List comments in a document comment thread
+    hints:
+      readonly: true
+      destructive: false
+      idempotent: true
+      openWorld: false
+    inputSchema:
+      $ref: "#/components/schemas/ListDocumentCommentsInput"
+    outputSchema:
+      $ref: "#/components/schemas/ListDocumentCommentsOutput"
+  - name: getDocumentComment
+    title: Get Document Comment
+    description: Get a document comment by ID
+    hints:
+      readonly: true
+      destructive: false
+      idempotent: true
+      openWorld: false
+    inputSchema:
+      $ref: "#/components/schemas/GetDocumentCommentInput"
+    outputSchema:
+      $ref: "#/components/schemas/GetDocumentCommentOutput"
+  - name: createDocumentCommentThread
+    title: Create Document Comment Thread
+    description: Start a comment thread from a quote, or reply on an open suggestion by passing suggestion_id.
+    hints:
+      readonly: false
+      destructive: false
+      idempotent: false
+      openWorld: false
+    inputSchema:
+      $ref: "#/components/schemas/CreateDocumentCommentThreadInput"
+    outputSchema:
+      $ref: "#/components/schemas/CreateDocumentCommentThreadOutput"
+  - name: createDocumentComment
+    title: Create Document Comment
+    description: Reply on a document comment thread
+    hints:
+      readonly: false
+      destructive: false
+      idempotent: false
+      openWorld: false
+    inputSchema:
+      $ref: "#/components/schemas/CreateDocumentCommentInput"
+    outputSchema:
+      $ref: "#/components/schemas/CreateDocumentCommentOutput"
+  - name: updateDocumentComment
+    title: Update Document Comment
+    description: Edit your own document comment
+    hints:
+      readonly: false
+      destructive: false
+      idempotent: true
+      openWorld: false
+    inputSchema:
+      $ref: "#/components/schemas/UpdateDocumentCommentInput"
+    outputSchema:
+      $ref: "#/components/schemas/UpdateDocumentCommentOutput"
+  - name: deleteDocumentComment
+    title: Delete Document Comment
+    description: Delete your own document comment. The thread is deleted when it has no comments left.
+    hints:
+      readonly: false
+      destructive: true
+      idempotent: true
+      openWorld: false
+    inputSchema:
+      $ref: "#/components/schemas/DeleteDocumentCommentInput"
+    outputSchema:
+      $ref: "#/components/schemas/DeleteDocumentCommentOutput"
+  - name: resolveDocumentCommentThread
+    title: Resolve Document Comment Thread
+    description: Resolve a document comment thread
+    hints:
+      readonly: false
+      destructive: false
+      idempotent: true
+      openWorld: false
+    inputSchema:
+      $ref: "#/components/schemas/ResolveDocumentCommentThreadInput"
+    outputSchema:
+      $ref: "#/components/schemas/ResolveDocumentCommentThreadOutput"
+  - name: reopenDocumentCommentThread
+    title: Reopen Document Comment Thread
+    description: Reopen a resolved document comment thread
+    hints:
+      readonly: false
+      destructive: false
+      idempotent: true
+      openWorld: false
+    inputSchema:
+      $ref: "#/components/schemas/ReopenDocumentCommentThreadInput"
+    outputSchema:
+      $ref: "#/components/schemas/ReopenDocumentCommentThreadOutput"
+  - name: listDocumentSuggestions
+    title: List Document Suggestions
+    description: List redline suggestions on a live document. Pass status OPEN to list suggestions that still need a decision.
+    hints:
+      readonly: true
+      destructive: false
+      idempotent: true
+      openWorld: false
+    inputSchema:
+      $ref: "#/components/schemas/ListDocumentSuggestionsInput"
+    outputSchema:
+      $ref: "#/components/schemas/ListDocumentSuggestionsOutput"
+  - name: getDocumentSuggestion
+    title: Get Document Suggestion
+    description: Get a document suggestion by ID
+    hints:
+      readonly: true
+      destructive: false
+      idempotent: true
+      openWorld: false
+    inputSchema:
+      $ref: "#/components/schemas/GetDocumentSuggestionInput"
+    outputSchema:
+      $ref: "#/components/schemas/GetDocumentSuggestionOutput"
+  - name: startDocumentSuggestion
+    title: Start Document Suggestion
+    description: "Start a redline. Pass quote and replacement to mark that text in the document the way the editor does: the quote becomes a deletion, the replacement an insertion, and the rest of the document stays unchanged. Pass comment to attach a plain-text note. Without quote, only an ID is allocated. Do not paint suggestion marks with updateDocument."
+    hints:
+      readonly: false
+      destructive: false
+      idempotent: false
+      openWorld: false
+    inputSchema:
+      $ref: "#/components/schemas/StartDocumentSuggestionInput"
+    outputSchema:
+      $ref: "#/components/schemas/StartDocumentSuggestionOutput"
+  - name: changeDocumentText
+    title: Change Document Text
+    description: "Replace quoted text. mode APPLY writes it. mode SUGGEST stores it on an open suggestion started with startDocumentSuggestion: the quote becomes a deletion and the replacement an insertion. An open suggestion elsewhere does not block APPLY. A range that already holds a suggestion is refused. Do not send ProseMirror through updateDocument for this change."
+    hints:
+      readonly: false
+      destructive: true
+      idempotent: false
+      openWorld: false
+    inputSchema:
+      $ref: "#/components/schemas/ChangeDocumentTextInput"
+    outputSchema:
+      $ref: "#/components/schemas/ChangeDocumentOutput"
+  - name: changeDocumentFormat
+    title: Change Document Format
+    description: "Add or remove bold, italic, underline, strikethrough, code, or a link on quoted text. mode APPLY writes the style. mode SUGGEST stores it on an open suggestion: accepting keeps the style and rejecting restores the text. Suggesting code also removes the other styles on that text. Do not paint formatting marks with updateDocument."
+    hints:
+      readonly: false
+      destructive: false
+      idempotent: false
+      openWorld: false
+    inputSchema:
+      $ref: "#/components/schemas/ChangeDocumentFormatInput"
+    outputSchema:
+      $ref: "#/components/schemas/ChangeDocumentOutput"
+  - name: changeDocumentTable
+    title: Change Document Table
+    description: "Insert or delete a table row, column, or table. mode APPLY writes the table. mode SUGGEST stores the change on an open suggestion: accepting applies it and rejecting leaves the table as it was. Tables with merged cells only accept INSERT_TABLE and DELETE_TABLE. Do not edit tables with updateDocument."
+    hints:
+      readonly: false
+      destructive: true
+      idempotent: false
+      openWorld: false
+    inputSchema:
+      $ref: "#/components/schemas/ChangeDocumentTableInput"
+    outputSchema:
+      $ref: "#/components/schemas/ChangeDocumentOutput"
+  - name: changeDocumentBlock
+    title: Change Document Block
+    description: "Change a heading, list, quote, code block, divider, image, file, or mention. mode APPLY writes the block. mode SUGGEST stores it on an open suggestion as its own card, separate from any text card. Upload a file first, then pass file_id. Do not send ProseMirror through updateDocument for these changes."
+    hints:
+      readonly: false
+      destructive: true
+      idempotent: false
+      openWorld: false
+    inputSchema:
+      $ref: "#/components/schemas/ChangeDocumentBlockInput"
+    outputSchema:
+      $ref: "#/components/schemas/ChangeDocumentOutput"
+  - name: acceptDocumentSuggestion
+    title: Accept Document Suggestion
+    description: Keep suggested insertions, drop suggested deletions, and resolve the suggestion thread
+    hints:
+      readonly: false
+      destructive: false
+      idempotent: true
+      openWorld: false
+    inputSchema:
+      $ref: "#/components/schemas/AcceptDocumentSuggestionInput"
+    outputSchema:
+      $ref: "#/components/schemas/AcceptDocumentSuggestionOutput"
+  - name: rejectDocumentSuggestion
+    title: Reject Document Suggestion
+    description: Drop suggested insertions, keep the original text, and resolve the suggestion thread
+    hints:
+      readonly: false
+      destructive: false
+      idempotent: true
+      openWorld: false
+    inputSchema:
+      $ref: "#/components/schemas/RejectDocumentSuggestionInput"
+    outputSchema:
+      $ref: "#/components/schemas/RejectDocumentSuggestionOutput"
   - name: addDocument
     title: Add Document
     description: Add a new document to the organization
@@ -18850,7 +21807,7 @@ tools:
       $ref: "#/components/schemas/AddDocumentOutput"
   - name: updateDocument
     title: Update Document
-    description: Update an existing document
+    description: "Update a document's title, classification, and other fields. Change text, formatting, tables, and blocks with changeDocumentText, changeDocumentFormat, changeDocumentTable, and changeDocumentBlock instead of sending ProseMirror here."
     hints:
       readonly: false
       destructive: false
@@ -18860,18 +21817,6 @@ tools:
       $ref: "#/components/schemas/UpdateDocumentInput"
     outputSchema:
       $ref: "#/components/schemas/UpdateDocumentOutput"
-  - name: deleteDocumentDraft
-    title: Delete Document Draft
-    description: Delete the latest draft version of a document, reverting to the last published version. Cannot delete the initial v0.1 draft.
-    hints:
-      readonly: false
-      destructive: true
-      idempotent: true
-      openWorld: false
-    inputSchema:
-      $ref: "#/components/schemas/DeleteDocumentDraftInput"
-    outputSchema:
-      $ref: "#/components/schemas/DeleteDocumentDraftOutput"
   - name: archiveDocument
     title: Archive Document
     description: Archive a document to prevent further modifications
@@ -18956,6 +21901,42 @@ tools:
       $ref: "#/components/schemas/GetDocumentVersionInput"
     outputSchema:
       $ref: "#/components/schemas/GetDocumentVersionOutput"
+  - name: listDocumentRevisions
+    title: List Document Revisions
+    description: List revisions for a document
+    hints:
+      readonly: true
+      destructive: false
+      idempotent: true
+      openWorld: false
+    inputSchema:
+      $ref: "#/components/schemas/ListDocumentRevisionsInput"
+    outputSchema:
+      $ref: "#/components/schemas/ListDocumentRevisionsOutput"
+  - name: getDocumentHistorySnapshot
+    title: Get Document History Snapshot
+    description: Materialize document content at given Automerge heads with edit highlights
+    hints:
+      readonly: true
+      destructive: false
+      idempotent: true
+      openWorld: false
+    inputSchema:
+      $ref: "#/components/schemas/GetDocumentHistorySnapshotInput"
+    outputSchema:
+      $ref: "#/components/schemas/GetDocumentHistorySnapshotOutput"
+  - name: restoreDocumentHistory
+    title: Restore Document History
+    description: Restore a draft document to a prior history point
+    hints:
+      readonly: false
+      destructive: false
+      idempotent: false
+      openWorld: false
+    inputSchema:
+      $ref: "#/components/schemas/RestoreDocumentHistoryInput"
+    outputSchema:
+      $ref: "#/components/schemas/RestoreDocumentHistoryOutput"
   - name: publishDocument
     title: Publish Document
     description: Publish the latest draft of a document. Set minor=true to publish a minor version (no approval flow). When minor=false, providing approver_ids triggers an approval request as a new major version; otherwise the draft is published immediately as a new major version.
@@ -19426,7 +22407,7 @@ tools:
       $ref: "#/components/schemas/FlagAccessReviewEntryMCPOutput"
   - name: closeAccessReviewCampaign
     title: Close Access Review Campaign
-    description: Close an access review campaign. All entries must have been decided (no PENDING entries).
+    description: Close an access review campaign. All entries must have been decided (no PENDING entries) and every source fetched; retry a failed source fetch or cancel the campaign.
     hints:
       readonly: false
       destructive: false
@@ -19448,18 +22429,22 @@ tools:
       $ref: "#/components/schemas/ListAccessReviewSourcesInput"
     outputSchema:
       $ref: "#/components/schemas/ListAccessReviewSourcesOutput"
-  - name: createAccessReviewSource
-    title: Create Access Review Source
-    description: Create a new access source for an organization
+  - name: createAccessReviewSources
+    title: Create Access Review Sources
+    description: >-
+      Create access sources for an organization. Connect the provider in the
+      console first, then pass that connector id here. This operation does not
+      collect credentials. A CSV source is the path with no provider. One call
+      accepts the whole list and skips an account that already has a source.
     hints:
       readonly: false
       destructive: false
       idempotent: false
       openWorld: false
     inputSchema:
-      $ref: "#/components/schemas/CreateAccessReviewSourceMCPInput"
+      $ref: "#/components/schemas/CreateAccessReviewSourcesMCPInput"
     outputSchema:
-      $ref: "#/components/schemas/CreateAccessReviewSourceMCPOutput"
+      $ref: "#/components/schemas/CreateAccessReviewSourcesMCPOutput"
   - name: updateAccessReviewSource
     title: Update Access Review Source
     description: Update an existing access source
@@ -19520,18 +22505,21 @@ tools:
       $ref: "#/components/schemas/AzureConnectorSetupMCPInput"
     outputSchema:
       $ref: "#/components/schemas/AzureConnectorSetupMCPOutput"
-  - name: createWorkloadIdentityConnector
-    title: Create Workload Identity Connector
-    description: Create a workload-identity connector (AWS, GCP, or Azure) and report whether the audit identity can be assumed
+  - name: listConnectorProviders
+    title: List Connector Providers
+    description: >-
+      List connector providers and which connection methods each one supports.
+      Creating a connector is not available on this API. Connect the provider
+      in the console.
     hints:
-      readonly: false
+      readonly: true
       destructive: false
-      idempotent: false
-      openWorld: true
+      idempotent: true
+      openWorld: false
     inputSchema:
-      $ref: "#/components/schemas/CreateWorkloadIdentityConnectorMCPInput"
+      $ref: "#/components/schemas/ListConnectorProvidersMCPInput"
     outputSchema:
-      $ref: "#/components/schemas/CreateWorkloadIdentityConnectorMCPOutput"
+      $ref: "#/components/schemas/ListConnectorProvidersMCPOutput"
   - name: listConnectors
     title: List Connectors
     description: List connectors for an organization
@@ -19556,18 +22544,18 @@ tools:
       $ref: "#/components/schemas/GetConnectorMCPInput"
     outputSchema:
       $ref: "#/components/schemas/GetConnectorMCPOutput"
-  - name: createOrganizationConnector
-    title: Create Organization Connector
-    description: Create an organization-scoped workload-identity connector and list discovered accounts
+  - name: updateConnector
+    title: Update Connector
+    description: Rename a connector
     hints:
       readonly: false
       destructive: false
-      idempotent: false
-      openWorld: true
+      idempotent: true
+      openWorld: false
     inputSchema:
-      $ref: "#/components/schemas/CreateOrganizationConnectorMCPInput"
+      $ref: "#/components/schemas/UpdateConnectorMCPInput"
     outputSchema:
-      $ref: "#/components/schemas/CreateOrganizationConnectorMCPOutput"
+      $ref: "#/components/schemas/UpdateConnectorMCPOutput"
   - name: discoverConnectorAccounts
     title: Discover Connector Accounts
     description: List vendor accounts a connector can enable
@@ -19676,6 +22664,18 @@ tools:
       $ref: "#/components/schemas/RemoveAccessReviewCampaignSourceMCPInput"
     outputSchema:
       $ref: "#/components/schemas/RemoveAccessReviewCampaignSourceMCPOutput"
+  - name: retryAccessReviewCampaignSourceFetch
+    title: Retry Access Review Campaign Source Fetch
+    description: Queue a new fetch for a campaign source whose last fetch failed. The campaign returns to IN_PROGRESS until the fetch settles, and decisions cannot be recorded while the retry runs. A campaign cannot be closed while a source fetch has failed.
+    hints:
+      readonly: false
+      destructive: false
+      idempotent: false
+      openWorld: false
+    inputSchema:
+      $ref: "#/components/schemas/RetryAccessReviewCampaignSourceFetchMCPInput"
+    outputSchema:
+      $ref: "#/components/schemas/RetryAccessReviewCampaignSourceFetchMCPOutput"
   - name: getOrganizationContext
     title: Get Organization Context
     description: Get the organization context containing structured sections about the company
@@ -19990,7 +22990,7 @@ tools:
       $ref: "#/components/schemas/ActivateCompliancePortalAccessOutput"
   - name: getCompliancePortal
     title: Get Compliance Portal
-    description: Get a compliance portal by ID
+    description: Get a compliance portal by ID, including its public URL, custom domain, and Slack status
     hints:
       readonly: true
       destructive: false
@@ -20024,6 +23024,78 @@ tools:
       $ref: "#/components/schemas/DeleteCompliancePortalInput"
     outputSchema:
       $ref: "#/components/schemas/DeleteCompliancePortalOutput"
+  - name: listEmployeePortals
+    title: List Employee Portals
+    description: List employee portals for an organization
+    hints:
+      readonly: true
+      destructive: false
+      idempotent: true
+      openWorld: false
+    inputSchema:
+      $ref: "#/components/schemas/ListEmployeePortalsInput"
+    outputSchema:
+      $ref: "#/components/schemas/ListEmployeePortalsOutput"
+  - name: getEmployeePortal
+    title: Get Employee Portal
+    description: Get an employee portal by ID
+    hints:
+      readonly: true
+      destructive: false
+      idempotent: true
+      openWorld: false
+    inputSchema:
+      $ref: "#/components/schemas/GetEmployeePortalInput"
+    outputSchema:
+      $ref: "#/components/schemas/GetEmployeePortalOutput"
+  - name: updateEmployeePortal
+    title: Update Employee Portal
+    description: Update an employee portal's settings
+    hints:
+      readonly: false
+      destructive: false
+      idempotent: true
+      openWorld: false
+    inputSchema:
+      $ref: "#/components/schemas/UpdateEmployeePortalInput"
+    outputSchema:
+      $ref: "#/components/schemas/UpdateEmployeePortalOutput"
+  - name: listEmployeePortalDocuments
+    title: List Employee Portal Documents
+    description: List published documents shared with an employee portal
+    hints:
+      readonly: true
+      destructive: false
+      idempotent: true
+      openWorld: false
+    inputSchema:
+      $ref: "#/components/schemas/ListEmployeePortalDocumentsInput"
+    outputSchema:
+      $ref: "#/components/schemas/ListEmployeePortalDocumentsOutput"
+  - name: addEmployeePortalDocument
+    title: Add Employee Portal Document
+    description: Share a published document with an employee portal
+    hints:
+      readonly: false
+      destructive: false
+      idempotent: true
+      openWorld: false
+    inputSchema:
+      $ref: "#/components/schemas/AddEmployeePortalDocumentInput"
+    outputSchema:
+      $ref: "#/components/schemas/AddEmployeePortalDocumentOutput"
+  - name: deleteEmployeePortalDocument
+    title: Delete Employee Portal Document
+    description: Stop sharing a document with an employee portal
+    hints:
+      readonly: false
+      destructive: true
+      idempotent: true
+      openWorld: false
+    inputSchema:
+      $ref: "#/components/schemas/DeleteEmployeePortalDocumentInput"
+    outputSchema:
+      $ref: "#/components/schemas/DeleteEmployeePortalDocumentOutput"
   - name: updateCompliancePortalDocumentVisibility
     title: Update Compliance Portal Document Visibility
     description: Update a document's visibility on a compliance portal
@@ -20374,7 +23446,7 @@ tools:
       $ref: "#/components/schemas/DeleteComplianceCustomLinkOutput"
   - name: createCustomDomain
     title: Create Custom Domain
-    description: Create a custom domain for a compliance page
+    description: Create a custom domain for a compliance page and return the DNS records to configure
     hints:
       readonly: false
       destructive: false
@@ -20410,7 +23482,7 @@ tools:
       $ref: "#/components/schemas/ListCookieBannersOutput"
   - name: getCookieBanner
     title: Get Cookie Banner
-    description: Get a cookie banner by ID
+    description: Get a cookie banner by ID, with its page loads over the last days (7 by default)
     hints:
       readonly: true
       destructive: false
@@ -20420,6 +23492,66 @@ tools:
       $ref: "#/components/schemas/GetCookieBannerInput"
     outputSchema:
       $ref: "#/components/schemas/GetCookieBannerOutput"
+  - name: listCookieBannerScans
+    title: List Cookie Banner Scans
+    description: List scans for a cookie banner, newest first unless a direction is given
+    hints:
+      readonly: true
+      destructive: false
+      idempotent: true
+      openWorld: false
+    inputSchema:
+      $ref: "#/components/schemas/ListCookieBannerScansInput"
+    outputSchema:
+      $ref: "#/components/schemas/ListCookieBannerScansOutput"
+  - name: getCookieBannerScan
+    title: Get Cookie Banner Scan
+    description: Get a cookie banner scan by ID
+    hints:
+      readonly: true
+      destructive: false
+      idempotent: true
+      openWorld: false
+    inputSchema:
+      $ref: "#/components/schemas/GetCookieBannerScanInput"
+    outputSchema:
+      $ref: "#/components/schemas/GetCookieBannerScanOutput"
+  - name: listScanDetectedTrackers
+    title: List Scan Detected Trackers
+    description: List scanner detections stamped on a cookie banner scan
+    hints:
+      readonly: true
+      destructive: false
+      idempotent: true
+      openWorld: false
+    inputSchema:
+      $ref: "#/components/schemas/ListScanDetectedTrackersInput"
+    outputSchema:
+      $ref: "#/components/schemas/ListScanDetectedTrackersOutput"
+  - name: listScanTrackerResources
+    title: List Scan Tracker Resources
+    description: List tracker resources stamped on a cookie banner scan
+    hints:
+      readonly: true
+      destructive: false
+      idempotent: true
+      openWorld: false
+    inputSchema:
+      $ref: "#/components/schemas/ListScanTrackerResourcesInput"
+    outputSchema:
+      $ref: "#/components/schemas/ListScanTrackerResourcesOutput"
+  - name: requestCookieBannerScan
+    title: Request Cookie Banner Scan
+    description: Queue a scan for a cookie banner. Fails when one is already pending, running, or paused.
+    hints:
+      readonly: false
+      destructive: false
+      idempotent: false
+      openWorld: false
+    inputSchema:
+      $ref: "#/components/schemas/RequestCookieBannerScanInput"
+    outputSchema:
+      $ref: "#/components/schemas/RequestCookieBannerScanOutput"
   - name: addCookieBanner
     title: Add Cookie Banner
     description: Create a new cookie banner for an organization
@@ -20566,7 +23698,7 @@ tools:
       $ref: "#/components/schemas/ListTrackerPatternsOutput"
   - name: getTrackerPattern
     title: Get Tracker Pattern
-    description: Get a tracker pattern by ID
+    description: Get a tracker pattern by ID, with its hits over the last days (7 by default)
     hints:
       readonly: true
       destructive: false
@@ -21656,3 +24788,15 @@ tools:
       $ref: "#/components/schemas/DeleteCompliancePortalFrameworkInput"
     outputSchema:
       $ref: "#/components/schemas/DeleteCompliancePortalFrameworkOutput"
+  - name: uploadFile
+    title: Upload File
+    description: Upload a private file for an image or file node in rich text.
+    hints:
+      readonly: false
+      destructive: false
+      idempotent: false
+      openWorld: false
+    inputSchema:
+      $ref: "#/components/schemas/UploadFileInput"
+    outputSchema:
+      $ref: "#/components/schemas/UploadFileOutput"

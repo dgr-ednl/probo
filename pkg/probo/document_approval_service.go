@@ -29,11 +29,14 @@ import (
 
 	"go.gearno.de/crypto/uuid"
 	"go.gearno.de/kit/pg"
+	"go.probo.inc/probo/pkg/collaboration"
 	"go.probo.inc/probo/pkg/coredata"
+	"go.probo.inc/probo/pkg/docgen"
 	"go.probo.inc/probo/pkg/esign"
 	"go.probo.inc/probo/pkg/gid"
 	"go.probo.inc/probo/pkg/html2pdf"
 	"go.probo.inc/probo/pkg/mail"
+	"go.probo.inc/probo/pkg/notification"
 	"go.probo.inc/probo/pkg/page"
 )
 
@@ -41,10 +44,8 @@ const DocumentApprovalConsentText = "By clicking \"Approve\", I consent to appro
 
 type (
 	DocumentApprovalService struct {
-		svc                     *Service
-		html2pdfConverter       *html2pdf.Converter
-		invitationTokenValidity time.Duration
-		tokenSecret             string
+		svc               *Service
+		html2pdfConverter *html2pdf.Converter
 	}
 
 	ErrDocumentVersionNotPendingApproval struct{}
@@ -88,22 +89,13 @@ func (s *DocumentApprovalService) RequestApproval(
 ) (*coredata.DocumentVersionApprovalQuorum, error) {
 	now := time.Now()
 
-	documentVersion.Status = coredata.DocumentVersionStatusPendingApproval
-	if changelog != nil {
+	if changelog != nil && documentVersion.Changelog != *changelog {
 		documentVersion.Changelog = *changelog
-	}
 
-	if document.CurrentPublishedMajor != nil {
-		documentVersion.Major = *document.CurrentPublishedMajor + 1
-	} else {
-		documentVersion.Major = 1
-	}
-
-	documentVersion.Minor = 0
-
-	documentVersion.UpdatedAt = now
-	if err := documentVersion.Update(ctx, tx, scope); err != nil {
-		return nil, fmt.Errorf("cannot update document version: %w", err)
+		documentVersion.UpdatedAt = now
+		if err := documentVersion.Update(ctx, tx, scope); err != nil {
+			return nil, fmt.Errorf("cannot update document version: %w", err)
+		}
 	}
 
 	quorum := &coredata.DocumentVersionApprovalQuorum{
@@ -119,13 +111,11 @@ func (s *DocumentApprovalService) RequestApproval(
 		return nil, fmt.Errorf("cannot insert approval quorum: %w", err)
 	}
 
-	if err := s.createDecisions(ctx, scope, tx, quorum, document.OrganizationID, approverIDs, now); err != nil {
+	if err := s.createDecisions(ctx, scope, tx, quorum, document, approverIDs, now); err != nil {
 		return nil, fmt.Errorf("cannot create approval decisions: %w", err)
 	}
 
-	// Approval notifications are sent asynchronously and debounced by the
-	// document notification worker, which batches all pending approvals per
-	// recipient into a single email.
+	// The notification email worker sends these from the inbox rows.
 
 	return quorum, nil
 }
@@ -150,13 +140,15 @@ func (s *DocumentApprovalService) BulkPublishVersions(
 		ctx,
 		func(ctx context.Context, tx pg.Tx) error {
 			for _, documentID := range req.DocumentIDs {
-				dv := &coredata.DocumentVersion{}
-				if err := dv.LoadLatestVersion(ctx, tx, scope, documentID); err != nil {
-					return fmt.Errorf("cannot load latest version for %q: %w", documentID, err)
+				pending := &coredata.DocumentVersion{}
+
+				err := pending.LoadPendingApprovalByDocumentID(ctx, tx, scope, documentID)
+				if err == nil {
+					continue
 				}
 
-				if dv.Status == coredata.DocumentVersionStatusPendingApproval {
-					continue
+				if !errors.Is(err, coredata.ErrResourceNotFound) {
+					return fmt.Errorf("cannot load pending approval for %q: %w", documentID, err)
 				}
 
 				document := &coredata.Document{}
@@ -165,103 +157,41 @@ func (s *DocumentApprovalService) BulkPublishVersions(
 				}
 
 				if document.ArchivedAt != nil {
-					return &ErrDocumentArchived{}
+					return &collaboration.ErrDocumentArchived{}
 				}
 
-				// Treat minor on an already-published version as a no-op so the
-				// operation is idempotent: the doc is included in the result
-				// without modification.
-				if req.Minor && dv.Status == coredata.DocumentVersionStatusPublished {
-					publishedVersions = append(publishedVersions, dv)
-					updatedDocuments = append(updatedDocuments, document)
+				var approverIDs []gid.GID
 
-					continue
-				}
-
-				if dv.Status != coredata.DocumentVersionStatusDraft {
-					continue
-				}
-
-				var requestedQuorum *coredata.DocumentVersionApprovalQuorum
-
-				if req.Minor {
-					var err error
-
-					document, dv, err = s.svc.Documents.publishMinor(
-						ctx,
-						scope,
-						tx,
-						documentID,
-						&req.Changelog,
-						true,
-					)
-					if err != nil {
-						return fmt.Errorf("cannot publish document %q: %w", documentID, err)
-					}
-				} else {
+				if !req.Minor {
 					defaultApprovers := &coredata.DocumentDefaultApprovers{}
 					if err := defaultApprovers.LoadByDocumentID(ctx, tx, scope, documentID); err != nil {
 						return fmt.Errorf("cannot load default approvers for %q: %w", documentID, err)
 					}
 
-					if len(*defaultApprovers) > 0 {
-						approverIDs := make([]gid.GID, len(*defaultApprovers))
-						for i, a := range *defaultApprovers {
-							approverIDs[i] = a.ApproverProfileID
-						}
-
-						quorum, err := s.RequestApproval(
-							ctx,
-							scope,
-							tx,
-							document,
-							dv,
-							approverIDs,
-							&req.Changelog,
-						)
-						if err != nil {
-							return fmt.Errorf("cannot request approval for %q: %w", documentID, err)
-						}
-
-						requestedQuorum = quorum
-					} else {
-						var err error
-
-						document, dv, err = s.svc.Documents.publishMajor(
-							ctx,
-							scope,
-							tx,
-							documentID,
-							&req.Changelog,
-							true,
-						)
-						if err != nil {
-							return fmt.Errorf("cannot publish document %q: %w", documentID, err)
-						}
+					approverIDs = make([]gid.GID, len(*defaultApprovers))
+					for i, approver := range *defaultApprovers {
+						approverIDs[i] = approver.ApproverProfileID
 					}
 				}
 
-				publishedVersions = append(publishedVersions, dv)
-				updatedDocuments = append(updatedDocuments, document)
-
-				// A direct publish emits the version-published webhook inside
-				// publishMinor/publishMajor; only the approval-quorum case needs
-				// its event emitted here.
-				if requestedQuorum != nil {
-					if err := s.svc.Documents.emitDocumentEvent(
-						ctx,
-						scope,
-						tx,
-						dv.DocumentID,
-						coredata.WebhookEventTypeDocumentVersionApprovalQuorumRequested,
-						dv,
-						nil,
-						&requestedQuorum.ID,
-						nil,
-					); err != nil {
-						return fmt.Errorf("cannot emit approval quorum requested webhook: %w", err)
-					}
+				result, err := s.svc.Documents.publish(
+					ctx,
+					scope,
+					tx,
+					PublishDocumentRequest{
+						DocumentID:      documentID,
+						Minor:           req.Minor,
+						ApproverIDs:     approverIDs,
+						Changelog:       req.Changelog,
+						IgnoreUnchanged: true,
+					},
+				)
+				if err != nil {
+					return fmt.Errorf("cannot publish document %q: %w", documentID, err)
 				}
+
+				publishedVersions = append(publishedVersions, result.Version)
+				updatedDocuments = append(updatedDocuments, result.Document)
 			}
 
 			return nil
@@ -299,7 +229,7 @@ func (s *DocumentApprovalService) Approve(
 			}
 
 			if document.ArchivedAt != nil {
-				return &ErrDocumentArchived{}
+				return &collaboration.ErrDocumentArchived{}
 			}
 
 			var (
@@ -408,7 +338,6 @@ func (s *DocumentApprovalService) Approve(
 					SignerIPAddr:   req.SignerIPAddr,
 					SignerUA:       req.SignerUA,
 					ConsentText:    DocumentApprovalConsentText,
-					EmailSubject:   fmt.Sprintf("Your approved %s - Certificate of Completion", document.Title),
 				},
 			)
 			if err != nil {
@@ -450,6 +379,18 @@ func (s *DocumentApprovalService) Approve(
 
 			if err := decision.Update(ctx, tx, scope); err != nil {
 				return fmt.Errorf("cannot update approval decision: %w", err)
+			}
+
+			if err := notification.Resolve(
+				ctx,
+				tx,
+				scope,
+				document.OrganizationID,
+				decision.ApproverID,
+				coredata.NotificationTypeDocumentApprovalRequested,
+				document.ID,
+			); err != nil {
+				return fmt.Errorf("cannot resolve approval notification: %w", err)
 			}
 
 			if err := s.maybeApproveQuorum(ctx, scope, tx, quorum.ID); err != nil {
@@ -512,7 +453,7 @@ func (s *DocumentApprovalService) Reject(
 			}
 
 			if document.ArchivedAt != nil {
-				return &ErrDocumentArchived{}
+				return &collaboration.ErrDocumentArchived{}
 			}
 
 			quorum, profile, err := s.loadQuorumAndProfile(ctx, scope, tx, req.DocumentVersionID, req.IdentityID, documentVersion.OrganizationID)
@@ -540,6 +481,13 @@ func (s *DocumentApprovalService) Reject(
 				return fmt.Errorf("cannot update approval decision: %w", err)
 			}
 
+			approverIDs, err := pendingApprovalRecipientIDs(ctx, tx, scope, quorum.ID)
+			if err != nil {
+				return fmt.Errorf("cannot load pending approvers: %w", err)
+			}
+
+			approverIDs = append(approverIDs, decision.ApproverID)
+
 			quorum.Status = coredata.DocumentVersionApprovalQuorumStatusRejected
 			quorum.UpdatedAt = now
 
@@ -552,15 +500,7 @@ func (s *DocumentApprovalService) Reject(
 				return fmt.Errorf("cannot void pending decisions: %w", err)
 			}
 
-			documentVersion.Status = coredata.DocumentVersionStatusDraft
-			if document.CurrentPublishedMajor != nil {
-				documentVersion.Major = *document.CurrentPublishedMajor
-				documentVersion.Minor = *document.CurrentPublishedMinor + 1
-			} else {
-				documentVersion.Major = 0
-				documentVersion.Minor = 1
-			}
-
+			documentVersion.Status = coredata.DocumentVersionStatusRejected
 			documentVersion.UpdatedAt = now
 
 			if err := documentVersion.Update(ctx, tx, scope); err != nil {
@@ -593,6 +533,17 @@ func (s *DocumentApprovalService) Reject(
 				nil,
 			); err != nil {
 				return fmt.Errorf("cannot emit document version rejected webhook: %w", err)
+			}
+
+			if err := resolveApprovalNotifications(
+				ctx,
+				tx,
+				scope,
+				document.OrganizationID,
+				document.ID,
+				approverIDs,
+			); err != nil {
+				return fmt.Errorf("cannot resolve approval notifications: %w", err)
 			}
 
 			return nil
@@ -628,7 +579,7 @@ func (s *DocumentApprovalService) VoidApproval(
 			}
 
 			if document.ArchivedAt != nil {
-				return &ErrDocumentArchived{}
+				return &collaboration.ErrDocumentArchived{}
 			}
 
 			if documentVersion.Status != coredata.DocumentVersionStatusPendingApproval {
@@ -661,6 +612,11 @@ func (s *DocumentApprovalService) voidApprovalInTx(
 	documentVersion *coredata.DocumentVersion,
 	quorum *coredata.DocumentVersionApprovalQuorum,
 ) error {
+	approverIDs, err := pendingApprovalRecipientIDs(ctx, tx, scope, quorum.ID)
+	if err != nil {
+		return fmt.Errorf("cannot load pending approvers: %w", err)
+	}
+
 	now := time.Now()
 
 	quorum.Status = coredata.DocumentVersionApprovalQuorumStatusVoided
@@ -675,15 +631,7 @@ func (s *DocumentApprovalService) voidApprovalInTx(
 		return fmt.Errorf("cannot void pending decisions: %w", err)
 	}
 
-	documentVersion.Status = coredata.DocumentVersionStatusDraft
-	if document.CurrentPublishedMajor != nil {
-		documentVersion.Major = *document.CurrentPublishedMajor
-		documentVersion.Minor = *document.CurrentPublishedMinor + 1
-	} else {
-		documentVersion.Major = 0
-		documentVersion.Minor = 1
-	}
-
+	documentVersion.Status = coredata.DocumentVersionStatusVoided
 	documentVersion.UpdatedAt = now
 
 	if err := documentVersion.Update(ctx, tx, scope); err != nil {
@@ -704,15 +652,105 @@ func (s *DocumentApprovalService) voidApprovalInTx(
 		return fmt.Errorf("cannot emit approval quorum voided webhook: %w", err)
 	}
 
+	if err := resolveApprovalNotifications(
+		ctx,
+		tx,
+		scope,
+		document.OrganizationID,
+		document.ID,
+		approverIDs,
+	); err != nil {
+		return fmt.Errorf("cannot resolve approval notifications: %w", err)
+	}
+
 	return nil
 }
 
-func (s *DocumentApprovalService) voidPendingApprovalForLatestVersionInTx(
+func pendingApprovalRecipientIDs(
+	ctx context.Context,
+	tx pg.Tx,
+	scope coredata.Scoper,
+	quorumID gid.GID,
+) ([]gid.GID, error) {
+	var decisions coredata.DocumentVersionApprovalDecisions
+
+	err := decisions.LoadByQuorumID(
+		ctx,
+		tx,
+		scope,
+		quorumID,
+		page.NewCursor(
+			100,
+			nil,
+			page.Head,
+			page.OrderBy[coredata.DocumentVersionApprovalDecisionOrderField]{
+				Field:     coredata.DocumentVersionApprovalDecisionOrderFieldCreatedAt,
+				Direction: page.OrderDirectionAsc,
+			},
+		),
+		coredata.NewDocumentVersionApprovalDecisionFilter(
+			[]coredata.DocumentVersionApprovalDecisionState{
+				coredata.DocumentVersionApprovalDecisionStatePending,
+			},
+		),
+	)
+	if err != nil {
+		return nil, fmt.Errorf("cannot load pending approval decisions: %w", err)
+	}
+
+	ids := make([]gid.GID, 0, len(decisions))
+	for _, decision := range decisions {
+		ids = append(ids, decision.ApproverID)
+	}
+
+	return ids, nil
+}
+
+func resolveApprovalNotifications(
+	ctx context.Context,
+	tx pg.Tx,
+	scope coredata.Scoper,
+	organizationID gid.GID,
+	documentID gid.GID,
+	approverIDs []gid.GID,
+) error {
+	seen := make(map[gid.GID]struct{}, len(approverIDs))
+	for _, approverID := range approverIDs {
+		if _, ok := seen[approverID]; ok {
+			continue
+		}
+
+		seen[approverID] = struct{}{}
+		if err := notification.Resolve(
+			ctx,
+			tx,
+			scope,
+			organizationID,
+			approverID,
+			coredata.NotificationTypeDocumentApprovalRequested,
+			documentID,
+		); err != nil {
+			return fmt.Errorf("cannot resolve approval notification: %w", err)
+		}
+	}
+
+	return nil
+}
+
+func (s *DocumentApprovalService) voidPendingApprovalForDocumentInTx(
 	ctx context.Context, scope coredata.Scoper,
 	tx pg.Tx,
 	document *coredata.Document,
-	documentVersion *coredata.DocumentVersion,
 ) error {
+	documentVersion := &coredata.DocumentVersion{}
+	if err := documentVersion.LoadPendingApprovalByDocumentID(ctx, tx, scope, document.ID); err != nil {
+		if errors.Is(err, coredata.ErrResourceNotFound) {
+			return nil
+		}
+
+		return fmt.Errorf("cannot load pending approval: %w", err)
+	}
+
 	if documentVersion.Status != coredata.DocumentVersionStatusPendingApproval {
 		return nil
 	}
@@ -961,7 +999,7 @@ func (s *DocumentApprovalService) createDecisions(
 	ctx context.Context, scope coredata.Scoper,
 	tx pg.Tx,
 	quorum *coredata.DocumentVersionApprovalQuorum,
-	organizationID gid.GID,
+	document *coredata.Document,
 	approverIDs []gid.GID,
 	now time.Time,
 ) error {
@@ -969,7 +1007,7 @@ func (s *DocumentApprovalService) createDecisions(
 	for _, approverID := range approverIDs {
 		decisions = append(decisions, &coredata.DocumentVersionApprovalDecision{
 			ID:             gid.New(scope.GetTenantID(), coredata.DocumentVersionApprovalDecisionEntityType),
-			OrganizationID: organizationID,
+			OrganizationID: document.OrganizationID,
 			QuorumID:       quorum.ID,
 			ApproverID:     approverID,
 			State:          coredata.DocumentVersionApprovalDecisionStatePending,
@@ -982,6 +1020,23 @@ func (s *DocumentApprovalService) createDecisions(
 		return fmt.Errorf("cannot insert approval decisions: %w", err)
 	}
 
+	for _, decision := range decisions {
+		if err := notification.Insert(
+			ctx,
+			tx,
+			scope,
+			notification.InsertRequest{
+				OrganizationID:     document.OrganizationID,
+				RecipientProfileID: decision.ApproverID,
+				Type:               coredata.NotificationTypeDocumentApprovalRequested,
+				SubjectID:          document.ID,
+				Title:              document.Title,
+			},
+		); err != nil {
+			return fmt.Errorf("cannot insert approval notification: %w", err)
+		}
+	}
+
 	return nil
 }
 
@@ -989,28 +1044,31 @@ func (s *DocumentApprovalService) generateApprovalPDF(
 	ctx context.Context, scope coredata.Scoper,
 	documentVersionID gid.GID,
 ) ([]byte, error) {
-	var pdfData []byte
+	var prepared *preparedDocumentExport
 
 	err := s.svc.pg.WithConn(
 		ctx,
 		func(ctx context.Context, conn pg.Querier) error {
 			var err error
 
-			pdfData, err = exportDocumentPDF(
-				ctx,
-				s.svc,
-				s.html2pdfConverter,
-				conn,
-				scope,
-				documentVersionID,
-				ExportPDFOptions{},
-			)
+			prepared, err = prepareDocumentExport(ctx, conn, scope, documentVersionID, ExportPDFOptions{}, s.svc.logger)
+			if err != nil {
+				return err
+			}
 
-			return err
+			return nil
 		},
 	)
+	if err != nil {
+		return nil, fmt.Errorf("cannot prepare approval PDF: %w", err)
+	}
 
-	return pdfData, err
+	pdf, err := renderPreparedDocumentExport(ctx, s.svc, s.html2pdfConverter, prepared)
+	if err != nil {
+		return nil, fmt.Errorf("cannot render approval PDF: %w", err)
+	}
+
+	return pdf, nil
 }
 
 func (s *DocumentApprovalService) generateAndUploadQuorumPDF(
@@ -1032,7 +1090,7 @@ func (s *DocumentApprovalService) generateAndUploadQuorumPDF(
 		func(ctx context.Context, conn pg.Querier) error {
 			holdsClaim, err := quorum.HasPDFClaim(ctx, conn, scope)
 			if err != nil {
-				return err
+				return fmt.Errorf("cannot check PDF claim: %w", err)
 			}
 
 			if !holdsClaim {
@@ -1046,9 +1104,9 @@ func (s *DocumentApprovalService) generateAndUploadQuorumPDF(
 				return fmt.Errorf("cannot load document version: %w", err)
 			}
 
-			pdfInput, err = loadDocumentPDFInput(ctx, conn, scope, version)
+			pdfInput, err = loadDocumentPDFInput(ctx, conn, scope, version, s.svc.logger)
 			if err != nil {
-				return err
+				return fmt.Errorf("cannot load document PDF input: %w", err)
 			}
 
 			return nil
@@ -1061,6 +1119,8 @@ func (s *DocumentApprovalService) generateAndUploadQuorumPDF(
 	if skip {
 		return nil
 	}
+
+	pdfInput.content = docgen.EmbedContentImages(ctx, s.svc.logger, pdfInput.content, pdfInput.imageFiles, s.svc.fileManager)
 
 	pdfData, err := renderDocumentPDF(
 		ctx,
@@ -1149,7 +1209,7 @@ func (s *DocumentApprovalService) generateAndUploadQuorumPDF(
 			return nil
 		}
 
-		return err
+		return fmt.Errorf("cannot save quorum document PDF: %w", err)
 	}
 
 	return nil

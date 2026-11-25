@@ -24,18 +24,22 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"go.probo.inc/probo/pkg/richtext/mention"
 	"time"
 
 	"go.gearno.de/crypto/uuid"
 	"go.gearno.de/kit/log"
 	"go.gearno.de/kit/pg"
-	"go.probo.inc/probo/pkg/connector"
+	"go.probo.inc/probo/pkg/connectorprotocol"
 	"go.probo.inc/probo/pkg/coredata"
 	"go.probo.inc/probo/pkg/crypto/cipher"
+	"go.probo.inc/probo/pkg/filemanager"
 	"go.probo.inc/probo/pkg/gid"
+	"go.probo.inc/probo/pkg/notification"
 	"go.probo.inc/probo/pkg/page"
-	"go.probo.inc/probo/pkg/prosemirror"
+	"go.probo.inc/probo/pkg/richtext"
 	tasksync "go.probo.inc/probo/pkg/task/sync"
+	"go.probo.inc/probo/pkg/task/sync/job"
 	"go.probo.inc/probo/pkg/timespan"
 	"go.probo.inc/probo/pkg/validator"
 )
@@ -57,10 +61,13 @@ type Service struct {
 func NewService(
 	pgClient *pg.Client,
 	encryptionKey cipher.EncryptionKey,
-	connectorRegistry *connector.Registry,
+	connectorRegistry *connectorprotocol.Registry,
 	baseURL string,
 	linearAPIBaseURL string,
+	asanaAPIBaseURL string,
 	logger *log.Logger,
+	files *filemanager.Service,
+	bucket string,
 ) *Service {
 	return &Service{
 		pg:     pgClient,
@@ -71,8 +78,11 @@ func NewService(
 			connectorRegistry,
 			baseURL,
 			linearAPIBaseURL,
+			asanaAPIBaseURL,
 			logger,
 			InsertUpdateActivities,
+			recordImportedTask,
+			&attachmentReader{pg: pgClient, files: files, bucket: bucket},
 		),
 	}
 }
@@ -80,7 +90,7 @@ func NewService(
 type (
 	CreateTaskRequest struct {
 		OrganizationID     gid.GID
-		InternalControlID  *gid.GID
+		InternalControlIDs []gid.GID
 		Name               string
 		Content            *string
 		State              *coredata.TaskState
@@ -101,7 +111,7 @@ type (
 		TimeEstimate       **timespan.TimeSpan
 		Deadline           **time.Time
 		AssignedToID       **gid.GID
-		InternalControlID  **gid.GID
+		InternalControlIDs *[]gid.GID
 		Rank               *int
 		IdentityID         *gid.GID
 		RecurrenceInterval **timespan.TimeSpan
@@ -112,7 +122,7 @@ func (ctr *CreateTaskRequest) Validate() error {
 	v := validator.New()
 
 	v.Check(ctr.OrganizationID, "organization_id", validator.Required(), validator.GID(coredata.OrganizationEntityType))
-	v.Check(ctr.InternalControlID, "internal_control_id", validator.GID(coredata.InternalControlEntityType))
+	checkInternalControlIDs(v, "internal_control_ids", ctr.InternalControlIDs)
 	v.Check(ctr.Name, "name", validator.SafeTextNoNewLine(TitleMaxLength))
 	v.Check(
 		ctr.Content,
@@ -178,7 +188,11 @@ func (utr *UpdateTaskRequest) Validate() error {
 	v.Check(utr.TimeEstimate, "time_estimate", validator.RangeDuration(0, 1000*time.Hour))
 	v.Check(utr.State, "state", validator.OneOfSlice(coredata.TaskStates()))
 	v.Check(utr.AssignedToID, "assigned_to_id", validator.GID(coredata.MembershipProfileEntityType))
-	v.Check(utr.InternalControlID, "internal_control_id", validator.GID(coredata.InternalControlEntityType))
+
+	if utr.InternalControlIDs != nil {
+		checkInternalControlIDs(v, "internal_control_ids", *utr.InternalControlIDs)
+	}
+
 	v.Check(utr.Rank, "rank", validator.Min(1))
 	v.Check(utr.IdentityID, "identity_id", validator.GID(coredata.IdentityEntityType))
 	v.Check(utr.RecurrenceInterval, "recurrence_interval", validator.RangeDuration(time.Nanosecond, maxRecurrenceInterval))
@@ -197,7 +211,7 @@ func (s *Service) Create(
 	now := time.Now()
 	taskID := gid.New(scope.GetTenantID(), coredata.TaskEntityType)
 
-	content, err := prosemirror.DefaultDocumentJSON(req.Content)
+	content, err := richtext.DefaultDocumentJSON(req.Content)
 	if err != nil {
 		return nil, fmt.Errorf("cannot sanitize task content: %w", err)
 	}
@@ -213,30 +227,32 @@ func (s *Service) Create(
 	}
 
 	task := &coredata.Task{
-		ID:                taskID,
-		OrganizationID:    req.OrganizationID,
-		InternalControlID: req.InternalControlID,
-		Name:              req.Name,
-		Content:           content,
-		Priority:          req.Priority,
-		TimeEstimate:      req.TimeEstimate,
-		AssignedToID:      req.AssignedToID,
-		Deadline:          req.Deadline,
-		Recurrence:        req.RecurrenceInterval,
-		State:             state,
-		ReferenceID:       "custom-task-" + referenceID.String(),
-		CreatedAt:         now,
-		UpdatedAt:         now,
+		ID:             taskID,
+		OrganizationID: req.OrganizationID,
+		Name:           req.Name,
+		Content:        content,
+		Priority:       req.Priority,
+		TimeEstimate:   req.TimeEstimate,
+		AssignedToID:   req.AssignedToID,
+		Deadline:       req.Deadline,
+		Recurrence:     req.RecurrenceInterval,
+		State:          state,
+		ReferenceID:    "custom-task-" + referenceID.String(),
+		CreatedAt:      now,
+		UpdatedAt:      now,
 	}
 
 	err = s.pg.WithTx(
 		ctx,
 		func(ctx context.Context, conn pg.Tx) error {
-			if req.InternalControlID != nil {
-				internalControl := &coredata.InternalControl{}
-				if err := internalControl.LoadByID(ctx, conn, scope, *req.InternalControlID); err != nil {
-					return fmt.Errorf("cannot load internalControl: %w", err)
-				}
+			if err := ensureInternalControlsBelongToOrganization(
+				ctx,
+				conn,
+				scope,
+				req.OrganizationID,
+				uniqueInternalControlIDs(req.InternalControlIDs),
+			); err != nil {
+				return fmt.Errorf("cannot check internal controls: %w", err)
 			}
 
 			if req.AssignedToID != nil {
@@ -248,6 +264,10 @@ func (s *Service) Create(
 
 			if err := task.Insert(ctx, conn, scope); err != nil {
 				return fmt.Errorf("cannot insert task: %w", err)
+			}
+
+			if err := replaceTaskInternalControls(ctx, conn, scope, task, req.InternalControlIDs); err != nil {
+				return fmt.Errorf("cannot replace task internal controls: %w", err)
 			}
 
 			actorID, err := ResolveActivityActorID(
@@ -265,6 +285,14 @@ func (s *Service) Create(
 				return fmt.Errorf("cannot record task created event: %w", err)
 			}
 
+			if err := notifyTaskAssignment(ctx, conn, scope, task, actorID); err != nil {
+				return fmt.Errorf("cannot notify task assignment: %w", err)
+			}
+
+			if err := notifyNewMentions(ctx, conn, scope, task, "", task.Content, actorID); err != nil {
+				return fmt.Errorf("cannot notify new mentions: %w", err)
+			}
+
 			if err := emitTaskCreated(ctx, conn, scope, task); err != nil {
 				return fmt.Errorf("cannot emit task created webhook: %w", err)
 			}
@@ -280,7 +308,8 @@ func (s *Service) Create(
 }
 
 func (s *Service) Get(
-	ctx context.Context, scope coredata.Scoper,
+	ctx context.Context,
+	scope coredata.Scoper,
 	taskID gid.GID,
 ) (*coredata.Task, error) {
 	task := &coredata.Task{}
@@ -296,6 +325,34 @@ func (s *Service) Get(
 	}
 
 	return task, nil
+}
+
+// ResolveViewerNotifications marks the viewer's pending assignment and mention
+// rows for this task resolved. Task pages call it when the task is opened.
+// Other reads leave the rows pending so a follow-up email is not stopped early.
+func (s *Service) ResolveViewerNotifications(
+	ctx context.Context,
+	scope coredata.Scoper,
+	taskID gid.GID,
+	identityID gid.GID,
+) error {
+	task := &coredata.Task{}
+
+	err := s.pg.WithTx(
+		ctx,
+		func(ctx context.Context, tx pg.Tx) error {
+			if err := task.LoadByID(ctx, tx, scope, taskID); err != nil {
+				return fmt.Errorf("cannot load task: %w", err)
+			}
+
+			return resolveViewerTaskNotifications(ctx, tx, scope, task, identityID)
+		},
+	)
+	if err != nil {
+		return fmt.Errorf("cannot resolve task notifications: %w", err)
+	}
+
+	return nil
 }
 
 func (s *Service) GetByIDs(
@@ -391,7 +448,11 @@ func (s *Service) Assign(
 				return fmt.Errorf("cannot record task assignee event: %w", err)
 			}
 
-			if err := emitTaskUpdated(ctx, conn, scope, &oldTask, task); err != nil {
+			if err := notifyTaskAssignment(ctx, conn, scope, task, actorID); err != nil {
+				return fmt.Errorf("cannot notify task assignment: %w", err)
+			}
+
+			if err := emitTaskUpdated(ctx, conn, scope, &oldTask, task, nil); err != nil {
 				return fmt.Errorf("cannot emit task updated webhook: %w", err)
 			}
 
@@ -401,7 +462,7 @@ func (s *Service) Assign(
 					conn,
 					scope,
 					task.ID,
-					tasksync.SyncActionUpdate,
+					job.SyncActionUpdate,
 				); err != nil {
 					return fmt.Errorf("cannot enqueue task sync: %w", err)
 				}
@@ -475,7 +536,7 @@ func (s *Service) Unassign(
 				return fmt.Errorf("cannot record task unassign event: %w", err)
 			}
 
-			if err := emitTaskUpdated(ctx, conn, scope, &oldTask, task); err != nil {
+			if err := emitTaskUpdated(ctx, conn, scope, &oldTask, task, nil); err != nil {
 				return fmt.Errorf("cannot emit task updated webhook: %w", err)
 			}
 
@@ -514,7 +575,7 @@ func (s *Service) Update(
 			}
 
 			if req.Content != nil {
-				content, err := prosemirror.DefaultDocumentJSON(*req.Content)
+				content, err := richtext.DefaultDocumentJSON(*req.Content)
 				if err != nil {
 					return fmt.Errorf("cannot sanitize task content: %w", err)
 				}
@@ -544,19 +605,6 @@ func (s *Service) Update(
 					}
 
 					task.AssignedToID = *req.AssignedToID
-				}
-			}
-
-			if req.InternalControlID != nil {
-				if *req.InternalControlID == nil {
-					task.InternalControlID = nil
-				} else {
-					internalControl := &coredata.InternalControl{}
-					if err := internalControl.LoadByID(ctx, conn, scope, **req.InternalControlID); err != nil {
-						return fmt.Errorf("cannot load internalControl: %w", err)
-					}
-
-					task.InternalControlID = *req.InternalControlID
 				}
 			}
 
@@ -593,6 +641,29 @@ func (s *Service) Update(
 			}
 
 			now := time.Now()
+
+			var previousInternalControlIDs []gid.GID
+
+			var nextInternalControlIDs []gid.GID
+
+			internalControlsReplaced := false
+
+			if req.InternalControlIDs != nil {
+				loaded, err := loadTaskInternalControlIDs(ctx, conn, scope, task.ID)
+				if err != nil {
+					return fmt.Errorf("cannot load task internal controls: %w", err)
+				}
+
+				previousInternalControlIDs = loaded
+
+				nextInternalControlIDs = uniqueInternalControlIDs(*req.InternalControlIDs)
+				if err := replaceTaskInternalControls(ctx, conn, scope, task, nextInternalControlIDs); err != nil {
+					return fmt.Errorf("cannot replace task internal controls: %w", err)
+				}
+
+				internalControlsReplaced = true
+			}
+
 			task.UpdatedAt = now
 
 			targetRank := req.Rank
@@ -639,7 +710,45 @@ func (s *Service) Update(
 				return fmt.Errorf("cannot record task update events: %w", err)
 			}
 
-			if err := emitTaskUpdated(ctx, conn, scope, &oldTask, task); err != nil {
+			if !gidPtrEqual(oldTask.AssignedToID, task.AssignedToID) {
+				if err := notifyTaskAssignment(ctx, conn, scope, task, actorID); err != nil {
+					return fmt.Errorf("cannot notify task assignment: %w", err)
+				}
+			}
+
+			if req.Content != nil {
+				if err := notifyNewMentions(ctx, conn, scope, task, oldTask.Content, task.Content, actorID); err != nil {
+					return fmt.Errorf("cannot notify new mentions: %w", err)
+				}
+			}
+
+			if task.State.IsClosed() {
+				if err := resolveLinkedTaskNotifications(ctx, conn, scope, task); err != nil {
+					return fmt.Errorf("cannot resolve linked task notifications: %w", err)
+				}
+			}
+
+			if internalControlsReplaced {
+				if err := InsertInternalControlActivities(
+					ctx,
+					conn,
+					scope,
+					task,
+					actorID,
+					now,
+					previousInternalControlIDs,
+					nextInternalControlIDs,
+				); err != nil {
+					return fmt.Errorf("cannot record internal control activity: %w", err)
+				}
+			}
+
+			var previousForWebhook []gid.GID
+			if internalControlsReplaced {
+				previousForWebhook = previousInternalControlIDs
+			}
+
+			if err := emitTaskUpdated(ctx, conn, scope, &oldTask, task, previousForWebhook); err != nil {
 				return fmt.Errorf("cannot emit task updated webhook: %w", err)
 			}
 
@@ -657,7 +766,7 @@ func (s *Service) Update(
 					conn,
 					scope,
 					task.ID,
-					tasksync.SyncActionUpdate,
+					job.SyncActionUpdate,
 				); err != nil {
 					return fmt.Errorf("cannot enqueue task sync: %w", err)
 				}
@@ -674,7 +783,8 @@ func (s *Service) Update(
 }
 
 func (s *Service) Delete(
-	ctx context.Context, scope coredata.Scoper,
+	ctx context.Context,
+	scope coredata.Scoper,
 	taskID gid.GID,
 ) error {
 	task := &coredata.Task{ID: taskID}
@@ -692,7 +802,7 @@ func (s *Service) Delete(
 					conn,
 					scope,
 					taskID,
-					tasksync.SyncActionCancel,
+					job.SyncActionCancel,
 				); err != nil {
 					return fmt.Errorf("cannot enqueue task sync: %w", err)
 				}
@@ -700,6 +810,10 @@ func (s *Service) Delete(
 
 			if err := emitTaskDeleted(ctx, conn, scope, task); err != nil {
 				return fmt.Errorf("cannot emit task deleted webhook: %w", err)
+			}
+
+			if err := resolveDeletedTaskNotifications(ctx, conn, scope, task); err != nil {
+				return fmt.Errorf("cannot resolve deleted task notifications: %w", err)
 			}
 
 			if err := task.Delete(ctx, conn, scope); err != nil {
@@ -791,6 +905,63 @@ func (s *Service) CountForInternalControlID(
 	return count, nil
 }
 
+func (s *Service) CountForFindingID(
+	ctx context.Context,
+	scope coredata.Scoper,
+	findingID gid.GID,
+	filter *coredata.TaskFilter,
+) (int, error) {
+	var count int
+
+	err := s.pg.WithConn(
+		ctx,
+		func(ctx context.Context, conn pg.Querier) (err error) {
+			tasks := coredata.Tasks{}
+
+			count, err = tasks.CountByFindingID(ctx, conn, scope, findingID, filter)
+			if err != nil {
+				return fmt.Errorf("cannot count finding tasks: %w", err)
+			}
+
+			return nil
+		},
+	)
+	if err != nil {
+		return 0, err
+	}
+
+	return count, nil
+}
+
+func (s *Service) ListForFindingID(
+	ctx context.Context,
+	scope coredata.Scoper,
+	findingID gid.GID,
+	cursor *page.Cursor[coredata.TaskOrderField],
+	filter *coredata.TaskFilter,
+) (*page.Page[*coredata.Task, coredata.TaskOrderField], error) {
+	var tasks coredata.Tasks
+
+	err := s.pg.WithConn(
+		ctx,
+		func(ctx context.Context, conn pg.Querier) error {
+			return tasks.LoadByFindingID(
+				ctx,
+				conn,
+				scope,
+				findingID,
+				cursor,
+				filter,
+			)
+		},
+	)
+	if err != nil {
+		return nil, err
+	}
+
+	return page.NewPage(tasks, cursor), nil
+}
+
 func (s *Service) ListForInternalControlID(
 	ctx context.Context, scope coredata.Scoper,
 	internalControlID gid.GID,
@@ -841,4 +1012,151 @@ func syncedTaskFieldsChanged(
 	}
 
 	return !oldDeadline.Equal(*task.Deadline)
+}
+
+func resolveViewerTaskNotifications(
+	ctx context.Context,
+	tx pg.Tx,
+	scope coredata.Scoper,
+	task *coredata.Task,
+	identityID gid.GID,
+) error {
+	profile := &coredata.MembershipProfile{}
+
+	err := profile.LoadByIdentityIDAndOrganizationID(
+		ctx,
+		tx,
+		scope,
+		identityID,
+		task.OrganizationID,
+	)
+	if errors.Is(err, coredata.ErrResourceNotFound) {
+		return nil
+	}
+
+	if err != nil {
+		return fmt.Errorf("cannot load notification recipient: %w", err)
+	}
+
+	for _, notificationType := range []coredata.NotificationType{
+		coredata.NotificationTypeTaskAssigned,
+		coredata.NotificationTypeTaskMentioned,
+	} {
+		if err := notification.Resolve(
+			ctx,
+			tx,
+			scope,
+			task.OrganizationID,
+			profile.ID,
+			notificationType,
+			task.ID,
+		); err != nil {
+			return fmt.Errorf("cannot resolve %s notification: %w", notificationType, err)
+		}
+	}
+
+	return nil
+}
+
+func resolveLinkedTaskNotifications(
+	ctx context.Context,
+	conn pg.Tx,
+	scope coredata.Scoper,
+	task *coredata.Task,
+) error {
+	return notification.ResolveLinkedTaskNotifications(
+		ctx,
+		conn,
+		scope,
+		task.OrganizationID,
+		task.ID,
+	)
+}
+
+func resolveDeletedTaskNotifications(
+	ctx context.Context,
+	conn pg.Tx,
+	scope coredata.Scoper,
+	task *coredata.Task,
+) error {
+	return notification.ResolveDeletedTaskNotifications(
+		ctx,
+		conn,
+		scope,
+		task.OrganizationID,
+		task.ID,
+	)
+}
+
+func notifyTaskAssignment(
+	ctx context.Context,
+	conn pg.Tx,
+	scope coredata.Scoper,
+	task *coredata.Task,
+	actorID *gid.GID,
+) error {
+	if task.AssignedToID == nil {
+		return nil
+	}
+
+	if err := notification.InsertTaskAssignment(
+		ctx,
+		conn,
+		scope,
+		task.OrganizationID,
+		task.ID,
+		task.Name,
+		*task.AssignedToID,
+		actorID,
+	); err != nil {
+		return fmt.Errorf("cannot insert task assignment notification: %w", err)
+	}
+
+	if task.State.IsClosed() {
+		if err := resolveLinkedTaskNotifications(ctx, conn, scope, task); err != nil {
+			return fmt.Errorf("cannot resolve linked task notifications: %w", err)
+		}
+	}
+
+	return nil
+}
+
+func notifyNewMentions(
+	ctx context.Context,
+	conn pg.Tx,
+	scope coredata.Scoper,
+	task *coredata.Task,
+	oldContent string,
+	newContent string,
+	actorID *gid.GID,
+) error {
+	mentionedIDs, err := mention.NewProfileIDs(oldContent, newContent)
+	if err != nil {
+		return fmt.Errorf("cannot collect new mentions: %w", err)
+	}
+
+	if len(mentionedIDs) == 0 {
+		return nil
+	}
+
+	if err := notification.InsertTaskMentions(
+		ctx,
+		conn,
+		scope,
+		task.OrganizationID,
+		task.ID,
+		task.Name,
+		mentionedIDs,
+		actorID,
+	); err != nil {
+		return fmt.Errorf("cannot insert task mention notifications: %w", err)
+	}
+
+	if task.State.IsClosed() {
+		if err := resolveLinkedTaskNotifications(ctx, conn, scope, task); err != nil {
+			return fmt.Errorf("cannot resolve linked task notifications: %w", err)
+		}
+	}
+
+	return nil
 }

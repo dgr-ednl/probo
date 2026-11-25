@@ -24,10 +24,11 @@ import { useOrganizationId } from "#/hooks/useOrganizationId";
 import { NavPanelItem } from "#/pages/iam/organizations/_components/shell/NavPanelItem";
 
 import {
-  cookieBannerConfigurePath,
   cookieBannerInstallPath,
   cookieBannerPath,
   cookieBannerResourcesPath,
+  cookieBannerScansPath,
+  cookieBannerSettingsPath,
   cookieBannerTCFPath,
   cookieBannerTrackersPath,
   cookieBannerTrailPath,
@@ -47,12 +48,17 @@ export function CookieBannerNavItems({ cookieBannerId, tcf }: CookieBannerNavIte
   return (
     <>
       <NavPanelItem
-        label={t("nav.cookieBannersInstall")}
-        to={cookieBannerInstallPath(organizationId, cookieBannerId)}
+        label={t("nav.cookieBannersOverview")}
+        to={cookieBannerPath(organizationId, cookieBannerId)}
+        exact
       />
       <NavPanelItem
-        label={t("nav.cookieBannersConfigure")}
-        to={cookieBannerConfigurePath(organizationId, cookieBannerId)}
+        label={t("nav.cookieBannersSettings")}
+        to={cookieBannerSettingsPath(organizationId, cookieBannerId)}
+      />
+      <NavPanelItem
+        label={t("nav.cookieBannersInstall")}
+        to={cookieBannerInstallPath(organizationId, cookieBannerId)}
       />
       <NavPanelItem
         label={t("nav.cookieBannersTranslations")}
@@ -65,6 +71,10 @@ export function CookieBannerNavItems({ cookieBannerId, tcf }: CookieBannerNavIte
       <NavPanelItem
         label={t("nav.cookieBannersResources")}
         to={cookieBannerResourcesPath(organizationId, cookieBannerId)}
+      />
+      <NavPanelItem
+        label={t("nav.cookieBannersScans")}
+        to={cookieBannerScansPath(organizationId, cookieBannerId)}
       />
       <NavPanelItem
         label={t("nav.cookieBannersTrail")}

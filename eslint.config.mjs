@@ -5,8 +5,23 @@ import { defineConfig, globalIgnores } from "eslint/config";
 // sets below; everything else is ignored so a bare `eslint .` keeps the same
 // scope as the previous per-workspace configs.
 const appDirs = ["apps/console/**", "apps/compliance-portal/**", "apps/employee-portal/**"];
-const reactDirs = [...appDirs, "packages/ui/**", "packages/relay/**", "packages/routes/**"];
-const lintedDirs = [...reactDirs, "packages/eslint-config/**"];
+const reactDirs = [
+  ...appDirs,
+  "packages/ui/**",
+  "packages/hotkeys/**",
+  "packages/relay/**",
+  "packages/routes/**",
+  "packages/tasks/**",
+];
+const browserDirs = [
+  ...reactDirs,
+  "packages/collaboration/**",
+  "packages/faro/**",
+];
+// Node-side Vite helpers shared by the apps. Not a workspace package, so they
+// are not covered by the app globs above.
+const viteDirs = ["apps/vite/**"];
+const lintedDirs = [...browserDirs, "packages/eslint-config/**", ...viteDirs];
 
 export default defineConfig([
   // Keep `configs.base` global so its `globalIgnores` (dist, __generated__,
@@ -127,12 +142,12 @@ export default defineConfig([
     },
   },
   {
-    files: reactDirs,
+    files: browserDirs,
     ignores: ["packages/ui/tailwind.config.js"],
     extends: [configs.languageOptions.browser],
   },
   {
-    files: ["packages/eslint-config/**"],
+    files: ["packages/eslint-config/**", ...viteDirs],
     extends: [configs.languageOptions.node],
   },
   {

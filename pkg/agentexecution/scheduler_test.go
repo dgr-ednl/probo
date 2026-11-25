@@ -480,7 +480,8 @@ func TestScheduler_ConversationalShutdownRestoresCheckpoint(t *testing.T) {
 	close(toolRelease)
 
 	select {
-	case <-firstDone:
+	case err := <-firstDone:
+		require.ErrorIs(t, err, context.Canceled)
 	case <-time.After(5 * time.Second):
 		t.Fatal("first worker did not stop gracefully")
 	}
@@ -562,7 +563,7 @@ func TestRecoverStale_DeadLettersAllPendingInputsOnTerminalExecution(t *testing.
 				if err := claimed.SetProcessingInputIDs(
 					ctx,
 					conn,
-					coredata.NewScope(organizationID.TenantID()),
+					coredata.NewScope(organizationID.TenantID(), gid.Nil),
 					ownerToken,
 					[]string{batchInput.ID.String()},
 					now,

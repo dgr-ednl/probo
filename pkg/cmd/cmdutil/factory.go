@@ -21,15 +21,49 @@
 package cmdutil
 
 import (
+	"time"
+
 	"go.probo.inc/probo/pkg/cli/api"
 	"go.probo.inc/probo/pkg/cli/config"
 	"go.probo.inc/probo/pkg/cmd/iostreams"
+)
+
+const (
+	// ConsoleEndpoint is the console GraphQL API used by organization records.
+	ConsoleEndpoint = "/api/console/v1/graphql"
+
+	// ConnectEndpoint is the connect GraphQL API used by the signed-in user.
+	ConnectEndpoint = "/api/connect/v1/graphql"
 )
 
 type Factory struct {
 	IOStreams *iostreams.IOStreams
 	Version   string
 	Config    func() (*config.Config, error)
+}
+
+// GraphQLClient loads the active host and returns an authenticated client.
+// hc is the host configuration, including the saved default organization.
+func (f *Factory) GraphQLClient(endpoint string) (*api.Client, *config.HostConfig, error) {
+	cfg, err := f.Config()
+	if err != nil {
+		return nil, nil, err
+	}
+
+	host, hc, err := cfg.DefaultHost()
+	if err != nil {
+		return nil, nil, err
+	}
+
+	client := api.NewClient(
+		host,
+		hc.Token,
+		endpoint,
+		cfg.HTTPTimeoutDuration(),
+		TokenRefreshOption(cfg, host, hc),
+	)
+
+	return client, hc, nil
 }
 
 // TokenRefreshOption returns an api.Option that enables automatic access
@@ -48,12 +82,64 @@ func TokenRefreshOption(
 		RefreshToken:  hc.RefreshToken,
 		TokenEndpoint: hc.TokenEndpoint,
 		ClientID:      config.CLIClientID,
-		OnRefresh: func(accessToken, refreshToken string) error {
-			hc.Token = accessToken
-			hc.RefreshToken = refreshToken
+		ExpiresAt:     hc.ExpiresAt,
+		Lock:          config.Lock,
+		Current: func() (api.StoredCredentials, error) {
+			fresh, err := config.Load()
+			if err != nil {
+				return api.StoredCredentials{}, err
+			}
+
+			saved := fresh.Hosts[host]
+			if saved == nil {
+				return api.StoredCredentials{}, nil
+			}
+
+			return api.StoredCredentials{
+				AccessToken:  saved.Token,
+				RefreshToken: saved.RefreshToken,
+				ExpiresAt:    saved.ExpiresAt,
+			}, nil
+		},
+		OnRefresh: func(accessToken, refreshToken string, expiresAt time.Time) error {
+			fresh, err := config.Load()
+			if err != nil {
+				return err
+			}
+
+			saved := fresh.Hosts[host]
+			if saved == nil {
+				saved = &config.HostConfig{
+					TokenEndpoint: hc.TokenEndpoint,
+					Organization:  hc.Organization,
+				}
+			}
+
+			saved.Token = accessToken
+			if refreshToken != "" {
+				saved.RefreshToken = refreshToken
+			}
+
+			if !expiresAt.IsZero() {
+				saved.ExpiresAt = expiresAt
+			}
+
+			if saved.TokenEndpoint == "" {
+				saved.TokenEndpoint = hc.TokenEndpoint
+			}
+
+			fresh.Hosts[host] = saved
+			if err := fresh.Save(); err != nil {
+				return err
+			}
+
+			hc.Token = saved.Token
+			hc.RefreshToken = saved.RefreshToken
+			hc.TokenEndpoint = saved.TokenEndpoint
+			hc.ExpiresAt = saved.ExpiresAt
 			cfg.Hosts[host] = hc
 
-			return cfg.Save()
+			return nil
 		},
 	})
 }

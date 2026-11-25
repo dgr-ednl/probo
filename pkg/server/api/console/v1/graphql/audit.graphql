@@ -155,6 +155,7 @@ input FindingFilter {
     priority: FindingPriority
     ownerId: ID
     auditId: ID
+    query: String
 }
 
 type Audit implements Node {
@@ -162,7 +163,13 @@ type Audit implements Node {
     name: String
     firm: String
     organization: Organization @goField(forceResolver: true)
-    framework: Framework @goField(forceResolver: true)
+    frameworks(
+        first: Int
+        after: CursorKey
+        last: Int
+        before: CursorKey
+        orderBy: FrameworkOrder
+    ): FrameworkConnection! @goField(forceResolver: true)
     validity: Period
     auditDates: Period
     reportFile: File @goField(forceResolver: true)
@@ -203,6 +210,7 @@ type Finding implements Node {
     organization: Organization @goField(forceResolver: true)
     kind: FindingKind!
     referenceId: String!
+    title: String!
     description: String
     source: String
     audits(
@@ -221,6 +229,14 @@ type Finding implements Node {
     priority: FindingPriority!
     risk: Risk @goField(forceResolver: true)
     effectivenessCheck: String
+    tasks(
+        first: Int
+        after: CursorKey
+        last: Int
+        before: CursorKey
+        orderBy: TaskOrder
+        filter: TaskFilter
+    ): TaskConnection! @goField(forceResolver: true)
     createdAt: Datetime!
     updatedAt: Datetime!
     permission(action: String!): Boolean! @goField(forceResolver: true)
@@ -276,6 +292,18 @@ extend type Mutation {
     deleteFindingAuditMapping(
         input: DeleteFindingAuditMappingInput!
     ): DeleteFindingAuditMappingPayload
+    createFindingTaskMapping(
+        input: CreateFindingTaskMappingInput!
+    ): CreateFindingTaskMappingPayload!
+    deleteFindingTaskMapping(
+        input: DeleteFindingTaskMappingInput!
+    ): DeleteFindingTaskMappingPayload!
+    createAuditFrameworkMapping(
+        input: CreateAuditFrameworkMappingInput!
+    ): CreateAuditFrameworkMappingPayload
+    deleteAuditFrameworkMapping(
+        input: DeleteAuditFrameworkMappingInput!
+    ): DeleteAuditFrameworkMappingPayload
     publishFindingList(
         input: PublishFindingListInput!
     ): PublishFindingListPayload!
@@ -294,7 +322,7 @@ type PublishFindingListPayload {
 
 input CreateAuditInput {
     organizationId: ID!
-    frameworkId: ID!
+    frameworkIds: [ID!]!
     name: String
     firm: String
     validity: PeriodInput
@@ -328,6 +356,7 @@ input DeleteAuditReportInput {
 input CreateFindingInput {
     organizationId: ID!
     kind: FindingKind!
+    title: String!
     description: String
     source: String
     identifiedOn: Datetime
@@ -343,6 +372,7 @@ input CreateFindingInput {
 
 input UpdateFindingInput {
     id: ID!
+    title: String @goField(omittable: true)
     description: String @goField(omittable: true)
     source: String @goField(omittable: true)
     identifiedOn: Datetime @goField(omittable: true)
@@ -369,6 +399,26 @@ input CreateFindingAuditMappingInput {
 input DeleteFindingAuditMappingInput {
     findingId: ID!
     auditId: ID!
+}
+
+input CreateFindingTaskMappingInput {
+    findingId: ID!
+    taskId: ID!
+}
+
+type CreateFindingTaskMappingPayload {
+    findingEdge: FindingEdge!
+    taskEdge: TaskEdge!
+}
+
+input DeleteFindingTaskMappingInput {
+    findingId: ID!
+    taskId: ID!
+}
+
+type DeleteFindingTaskMappingPayload {
+    deletedFindingId: ID!
+    deletedTaskId: ID!
 }
 
 type CreateAuditPayload {
@@ -411,4 +461,24 @@ type CreateFindingAuditMappingPayload {
 type DeleteFindingAuditMappingPayload {
     deletedFindingId: ID
     deletedAuditId: ID
+}
+
+input CreateAuditFrameworkMappingInput {
+    auditId: ID!
+    frameworkId: ID!
+}
+
+input DeleteAuditFrameworkMappingInput {
+    auditId: ID!
+    frameworkId: ID!
+}
+
+type CreateAuditFrameworkMappingPayload {
+    auditEdge: AuditEdge
+    frameworkEdge: FrameworkEdge
+}
+
+type DeleteAuditFrameworkMappingPayload {
+    deletedAuditId: ID
+    deletedFrameworkId: ID
 }

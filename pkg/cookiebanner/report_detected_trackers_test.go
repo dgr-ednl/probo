@@ -24,6 +24,7 @@ import (
 	"context"
 	"math"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -546,7 +547,7 @@ func loadDetectedTrackersByPattern(
 		loaded, err := page.LoadAll(
 			ctx,
 			page.OrderBy[coredata.DetectedTrackerOrderField]{
-				Field:     coredata.DetectedTrackerOrderFieldLastDetectedAt,
+				Field:     coredata.DetectedTrackerOrderFieldCreatedAt,
 				Direction: page.OrderDirectionAsc,
 			},
 			func(ctx context.Context, cursor *page.Cursor[coredata.DetectedTrackerOrderField]) ([]*coredata.DetectedTracker, error) {
@@ -568,4 +569,111 @@ func loadDetectedTrackersByPattern(
 	}))
 
 	return trackers
+}
+
+// TestReportDetectedTrackers_PromotesSourceOnInsertConflict holds the
+// SCRIPT first-insert until PRE_EXISTING has committed, after both
+// lookups have seen no pattern. The SCRIPT report then loses
+// InsertIfNotExists and must still promote the PRE_EXISTING row.
+func TestReportDetectedTrackers_PromotesSourceOnInsertConflict(t *testing.T) {
+	t.Parallel()
+
+	client := test.PGClient(t)
+	ctx := context.Background()
+	fx := seedWorkerFixture(t, ctx, client)
+	svc := NewService(client, false, 0)
+
+	const name = "_ph_insert_conflict"
+
+	scriptLookedUp := make(chan struct{})
+	preExistingCommitted := make(chan struct{})
+
+	svc.afterPatternLookup = func(source *coredata.CookieSource) {
+		if source == nil {
+			return
+		}
+
+		switch *source {
+		case coredata.CookieSourcePreExisting:
+			<-scriptLookedUp
+		case coredata.CookieSourceScript:
+			select {
+			case <-scriptLookedUp:
+			default:
+				close(scriptLookedUp)
+			}
+
+			<-preExistingCommitted
+		}
+	}
+
+	var wg sync.WaitGroup
+
+	errs := make(chan error, 2)
+
+	wg.Add(2)
+
+	go func() {
+		defer wg.Done()
+
+		err := svc.ReportDetectedTrackers(
+			ctx,
+			fx.banner.ID,
+			ReportDetectedTrackersRequest{
+				Cookies: []DetectedCookie{{
+					Name:   name,
+					Source: coredata.CookieSourcePreExisting,
+				}},
+			},
+		)
+
+		close(preExistingCommitted)
+
+		errs <- err
+	}()
+
+	go func() {
+		defer wg.Done()
+
+		errs <- svc.ReportDetectedTrackers(
+			ctx,
+			fx.banner.ID,
+			ReportDetectedTrackersRequest{
+				Cookies: []DetectedCookie{{
+					Name:   name,
+					Source: coredata.CookieSourceScript,
+				}},
+			},
+		)
+	}()
+
+	wg.Wait()
+	close(errs)
+
+	for err := range errs {
+		require.NoError(t, err)
+	}
+
+	var loaded coredata.TrackerPattern
+
+	require.NoError(
+		t,
+		client.WithConn(
+			ctx,
+			func(ctx context.Context, conn pg.Querier) error {
+				return loaded.LoadByBannerIDTypeAndPattern(
+					ctx,
+					conn,
+					fx.scope,
+					fx.banner.ID,
+					coredata.TrackerTypeCookie,
+					name,
+					nil,
+				)
+			},
+		),
+	)
+
+	require.NotNil(t, loaded.Source)
+	assert.Equal(t, coredata.CookieSourceScript, *loaded.Source)
 }

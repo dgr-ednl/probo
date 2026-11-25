@@ -37,19 +37,20 @@ import (
 
 type (
 	Document struct {
-		ID                    gid.GID           `db:"id"`
-		OrganizationID        gid.GID           `db:"organization_id"`
-		CurrentPublishedMajor *int              `db:"current_published_major"`
-		CurrentPublishedMinor *int              `db:"current_published_minor"`
-		WriteMode             DocumentWriteMode `db:"write_mode"`
-		Status                DocumentStatus    `db:"status"`
-		ArchivedAt            *time.Time        `db:"archived_at"`
-		CreatedAt             time.Time         `db:"created_at"`
-		UpdatedAt             time.Time         `db:"updated_at"`
-
-		// ordering only
-		Title        string       `db:"title"`
-		DocumentType DocumentType `db:"document_type"`
+		ID                    gid.GID                    `db:"id"`
+		OrganizationID        gid.GID                    `db:"organization_id"`
+		CurrentPublishedMajor *int                       `db:"current_published_major"`
+		CurrentPublishedMinor *int                       `db:"current_published_minor"`
+		WriteMode             DocumentWriteMode          `db:"write_mode"`
+		Status                DocumentStatus             `db:"status"`
+		Title                 string                     `db:"title"`
+		Classification        DocumentClassification     `db:"classification"`
+		DocumentType          DocumentType               `db:"document_type"`
+		Orientation           DocumentVersionOrientation `db:"orientation"`
+		Content               string                     `db:"content"`
+		CreatedAt             time.Time                  `db:"created_at"`
+		UpdatedAt             time.Time                  `db:"updated_at"`
+		ArchivedAt            *time.Time                 `db:"archived_at"`
 	}
 
 	Documents []*Document
@@ -117,11 +118,6 @@ func (p *Document) LoadByID(
 	documentID gid.GID,
 ) error {
 	q := `
-WITH latest_versions AS (
-    SELECT DISTINCT ON (document_id) document_id, title, document_type
-    FROM document_versions
-    ORDER BY document_id, major DESC, minor DESC
-)
 SELECT
     documents.id,
     documents.organization_id,
@@ -132,11 +128,13 @@ SELECT
     documents.archived_at,
     documents.created_at,
     documents.updated_at,
-    COALESCE(lv.title, '') AS title,
-    COALESCE(lv.document_type, 'OTHER') AS document_type
+    documents.title,
+    documents.classification,
+    documents.document_type,
+    documents.orientation,
+    documents.content
 FROM
     documents
-LEFT JOIN latest_versions lv ON lv.document_id = documents.id
 WHERE
     %s
     AND documents.deleted_at IS NULL
@@ -176,11 +174,6 @@ func (p *Document) LoadByIDWithFilter(
 	filter *DocumentFilter,
 ) error {
 	q := `
-WITH latest_versions AS (
-    SELECT DISTINCT ON (document_id) document_id, title, document_type
-    FROM document_versions
-    ORDER BY document_id, major DESC, minor DESC
-)
 SELECT
     documents.id,
     documents.organization_id,
@@ -191,11 +184,13 @@ SELECT
     documents.archived_at,
     documents.created_at,
     documents.updated_at,
-    COALESCE(lv.title, '') AS title,
-    COALESCE(lv.document_type, 'OTHER') AS document_type
+    documents.title,
+    documents.classification,
+    documents.document_type,
+    documents.orientation,
+    documents.content
 FROM
     documents
-LEFT JOIN latest_versions lv ON lv.document_id = documents.id
 WHERE
     %s
     AND documents.deleted_at IS NULL
@@ -236,11 +231,6 @@ func (p *Documents) LoadByIDs(
 	documentIDs []gid.GID,
 ) error {
 	q := `
-WITH latest_versions AS (
-    SELECT DISTINCT ON (document_id) document_id, title, document_type
-    FROM document_versions
-    ORDER BY document_id, major DESC, minor DESC
-)
 SELECT
     documents.id,
     documents.organization_id,
@@ -251,11 +241,13 @@ SELECT
     documents.archived_at,
     documents.created_at,
     documents.updated_at,
-    COALESCE(lv.title, '') AS title,
-    COALESCE(lv.document_type, 'OTHER') AS document_type
+    documents.title,
+    documents.classification,
+    documents.document_type,
+    documents.orientation,
+    documents.content
 FROM
     documents
-LEFT JOIN latest_versions lv ON lv.document_id = documents.id
 WHERE
     %s
     AND documents.deleted_at IS NULL
@@ -330,12 +322,7 @@ func (p *Documents) LoadByOrganizationID(
 	filter *DocumentFilter,
 ) error {
 	q := `
-WITH latest_versions AS (
-    SELECT DISTINCT ON (document_id) document_id, title, document_type
-    FROM document_versions
-    ORDER BY document_id, major DESC, minor DESC
-),
-base AS (
+WITH base AS (
     SELECT
         documents.id,
         documents.organization_id,
@@ -346,11 +333,13 @@ base AS (
         documents.archived_at,
         documents.created_at,
         documents.updated_at,
-        COALESCE(lv.title, '') AS title,
-        COALESCE(lv.document_type, 'OTHER') AS document_type
+        documents.title,
+        documents.classification,
+        documents.document_type,
+        documents.orientation,
+        documents.content
     FROM
         documents
-    LEFT JOIN latest_versions lv ON lv.document_id = documents.id
     WHERE
         %s
         AND documents.deleted_at IS NULL
@@ -410,21 +399,21 @@ func (p *Documents) loadPublished(
 	filter *DocumentFilter,
 ) error {
 	q := `
-WITH latest_versions AS (
-	SELECT DISTINCT ON (document_id) document_id, title, document_type
-	FROM document_versions
-	ORDER BY document_id, major DESC, minor DESC
-),
-published_versions AS (
+WITH published_versions AS (
 	SELECT
 		dv.document_id,
-		dv.title AS published_title
+		dv.title,
+		dv.classification,
+		dv.document_type,
+		dv.orientation,
+		dv.content
 	FROM
 		document_versions dv
 		INNER JOIN documents d
 			ON dv.document_id = d.id
 			AND dv.major = d.current_published_major
 			AND dv.minor = d.current_published_minor
+			AND dv.status = @published_status
 	WHERE
 		d.deleted_at IS NULL
 		AND d.organization_id = @organization_id
@@ -440,12 +429,14 @@ base AS (
 		documents.archived_at,
 		documents.created_at,
 		documents.updated_at,
-		COALESCE(pv.published_title, lv.title, '') AS title,
-		COALESCE(lv.document_type, 'OTHER') AS document_type
+		pv.title,
+		pv.classification,
+		pv.document_type,
+		pv.orientation,
+		pv.content
 	FROM
 		documents
-	LEFT JOIN latest_versions lv ON lv.document_id = documents.id
-	LEFT JOIN published_versions pv ON pv.document_id = documents.id
+		INNER JOIN published_versions pv ON pv.document_id = documents.id
 	WHERE
 		%s
 		AND documents.deleted_at IS NULL
@@ -457,7 +448,8 @@ SELECT * FROM base WHERE %s
 	q = fmt.Sprintf(q, scope.SQLFragment(), filter.SQLFragment(), cursor.SQLFragment())
 
 	args := pgx.NamedArgs{
-		"organization_id": organizationID,
+		"organization_id":  organizationID,
+		"published_status": DocumentVersionStatusPublished,
 	}
 	maps.Copy(args, scope.SQLArguments())
 	maps.Copy(args, filter.SQLArguments())
@@ -478,6 +470,85 @@ SELECT * FROM base WHERE %s
 	return nil
 }
 
+// LoadPublishedByID loads the document and replaces the live title,
+// classification, type, orientation, and content with the published snapshot.
+func (p *Document) LoadPublishedByID(
+	ctx context.Context,
+	conn pg.Querier,
+	scope Scoper,
+	documentID gid.GID,
+) error {
+	q := `
+SELECT
+	documents.id,
+	documents.organization_id,
+	documents.current_published_major,
+	documents.current_published_minor,
+	documents.write_mode,
+	documents.status,
+	documents.archived_at,
+	documents.created_at,
+	documents.updated_at,
+	dv.title,
+	dv.classification,
+	dv.document_type,
+	dv.orientation,
+	dv.content
+FROM
+	(
+		SELECT
+			id,
+			tenant_id,
+			organization_id,
+			current_published_major,
+			current_published_minor,
+			write_mode,
+			status,
+			archived_at,
+			created_at,
+			updated_at
+		FROM
+			documents
+		WHERE
+			%s
+			AND deleted_at IS NULL
+			AND id = @document_id
+	) documents
+	INNER JOIN document_versions dv
+		ON dv.document_id = documents.id
+		AND dv.tenant_id = documents.tenant_id
+		AND dv.major = documents.current_published_major
+		AND dv.minor = documents.current_published_minor
+		AND dv.status = @published_status
+LIMIT 1
+`
+	q = fmt.Sprintf(q, scope.SQLFragment())
+
+	args := pgx.StrictNamedArgs{
+		"document_id":      documentID,
+		"published_status": DocumentVersionStatusPublished,
+	}
+	maps.Copy(args, scope.SQLArguments())
+
+	rows, err := conn.Query(ctx, q, args)
+	if err != nil {
+		return fmt.Errorf("cannot query published document: %w", err)
+	}
+
+	document, err := pgx.CollectExactlyOneRow(rows, pgx.RowToStructByName[Document])
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ErrResourceNotFound
+		}
+
+		return fmt.Errorf("cannot collect published document: %w", err)
+	}
+
+	*p = document
+
+	return nil
+}
+
 func (p Document) Insert(
 	ctx context.Context,
 	conn pg.Tx,
@@ -494,6 +565,11 @@ INSERT INTO
 		write_mode,
 		status,
 		archived_at,
+		title,
+		classification,
+		document_type,
+		orientation,
+		content,
 		created_at,
 		updated_at
     )
@@ -506,10 +582,30 @@ VALUES (
     @write_mode,
     @status,
     @archived_at,
+    @title,
+    @classification,
+    @document_type,
+    @orientation,
+    @content,
     @created_at,
     @updated_at
 );
 `
+
+	classification := p.Classification
+	if classification == "" {
+		classification = DocumentClassificationConfidential
+	}
+
+	documentType := p.DocumentType
+	if documentType == "" {
+		documentType = DocumentTypeOther
+	}
+
+	orientation := p.Orientation
+	if orientation == "" {
+		orientation = DocumentVersionOrientationPortrait
+	}
 
 	args := pgx.StrictNamedArgs{
 		"tenant_id":               scope.GetTenantID(),
@@ -520,6 +616,11 @@ VALUES (
 		"write_mode":              p.WriteMode,
 		"status":                  p.Status,
 		"archived_at":             p.ArchivedAt,
+		"title":                   p.Title,
+		"classification":          classification,
+		"document_type":           documentType,
+		"orientation":             orientation,
+		"content":                 p.Content,
 		"created_at":              p.CreatedAt,
 		"updated_at":              p.UpdatedAt,
 	}
@@ -560,6 +661,10 @@ SET
 	current_published_minor = @current_published_minor,
 	status = @status,
 	archived_at = @archived_at,
+	title = @title,
+	classification = @classification,
+	document_type = @document_type,
+	orientation = @orientation,
 	updated_at = @updated_at
 WHERE
 	%s
@@ -575,12 +680,57 @@ WHERE
 		"current_published_minor": p.CurrentPublishedMinor,
 		"status":                  p.Status,
 		"archived_at":             p.ArchivedAt,
+		"title":                   p.Title,
+		"classification":          p.Classification,
+		"document_type":           p.DocumentType,
+		"orientation":             p.Orientation,
 	}
 	maps.Copy(args, scope.SQLArguments())
 
 	_, err := conn.Exec(ctx, q, args)
 	if err != nil {
 		return fmt.Errorf("cannot update document: %w", err)
+	}
+
+	return nil
+}
+
+// UpdateContent writes the live projection and leaves metadata, publication
+// pointers, and archived_at untouched. An archive that landed after the
+// caller read the row stays archived.
+func (p *Document) UpdateContent(
+	ctx context.Context,
+	conn pg.Tx,
+	scope Scoper,
+) error {
+	q := `
+UPDATE
+	documents
+SET
+	content = @content,
+	updated_at = @updated_at
+WHERE
+	%s
+	AND id = @document_id
+	AND deleted_at IS NULL
+	AND archived_at IS NULL
+`
+	q = fmt.Sprintf(q, scope.SQLFragment())
+
+	args := pgx.StrictNamedArgs{
+		"document_id": p.ID,
+		"content":     p.Content,
+		"updated_at":  time.Now(),
+	}
+	maps.Copy(args, scope.SQLArguments())
+
+	result, err := conn.Exec(ctx, q, args)
+	if err != nil {
+		return fmt.Errorf("cannot update document content: %w", err)
+	}
+
+	if result.RowsAffected() == 0 {
+		return ErrResourceNotFound
 	}
 
 	return nil
@@ -632,12 +782,7 @@ func (p *Documents) LoadByControlID(
 	filter *DocumentFilter,
 ) error {
 	q := `
-WITH latest_versions AS (
-	SELECT DISTINCT ON (document_id) document_id, title, document_type
-	FROM document_versions
-	ORDER BY document_id, major DESC, minor DESC
-),
-scoped_documents AS (
+WITH scoped_documents AS (
 	SELECT *
 	FROM documents
 	WHERE %s
@@ -655,11 +800,13 @@ base AS (
 		sd.archived_at,
 		sd.created_at,
 		sd.updated_at,
-		COALESCE(lv.title, '') AS title,
-		COALESCE(lv.document_type, 'OTHER') AS document_type
+		sd.title,
+		sd.classification,
+		sd.document_type,
+		sd.orientation,
+		sd.content
 	FROM scoped_documents sd
 	INNER JOIN controls_documents cp ON sd.id = cp.document_id
-	LEFT JOIN latest_versions lv ON lv.document_id = sd.id
 	WHERE cp.control_id = @control_id
 )
 SELECT * FROM base WHERE %s
@@ -732,12 +879,7 @@ func (p *Documents) LoadByRiskID(
 	filter *DocumentFilter,
 ) error {
 	q := `
-WITH latest_versions AS (
-	SELECT DISTINCT ON (document_id) document_id, title, document_type
-	FROM document_versions
-	ORDER BY document_id, major DESC, minor DESC
-),
-scoped_documents AS (
+WITH scoped_documents AS (
 	SELECT *
 	FROM documents
 	WHERE %s
@@ -755,11 +897,13 @@ base AS (
 		sd.archived_at,
 		sd.created_at,
 		sd.updated_at,
-		COALESCE(lv.title, '') AS title,
-		COALESCE(lv.document_type, 'OTHER') AS document_type
+		sd.title,
+		sd.classification,
+		sd.document_type,
+		sd.orientation,
+		sd.content
 	FROM scoped_documents sd
 	INNER JOIN risks_documents rp ON sd.id = rp.document_id
-	LEFT JOIN latest_versions lv ON lv.document_id = sd.id
 	WHERE rp.risk_id = @risk_id
 )
 SELECT * FROM base WHERE %s
@@ -832,12 +976,7 @@ func (p *Documents) LoadByInternalControlID(
 	filter *DocumentFilter,
 ) error {
 	q := `
-WITH latest_versions AS (
-	SELECT DISTINCT ON (document_id) document_id, title, document_type
-	FROM document_versions
-	ORDER BY document_id, major DESC, minor DESC
-),
-scoped_documents AS (
+WITH scoped_documents AS (
 	SELECT *
 	FROM documents
 	WHERE %s
@@ -855,11 +994,13 @@ base AS (
 		sd.archived_at,
 		sd.created_at,
 		sd.updated_at,
-		COALESCE(lv.title, '') AS title,
-		COALESCE(lv.document_type, 'OTHER') AS document_type
+		sd.title,
+		sd.classification,
+		sd.document_type,
+		sd.orientation,
+		sd.content
 	FROM scoped_documents sd
 	INNER JOIN internal_controls_documents md ON sd.id = md.document_id
-	LEFT JOIN latest_versions lv ON lv.document_id = sd.id
 	WHERE md.internal_control_id = @internal_control_id
 )
 SELECT * FROM base WHERE %s

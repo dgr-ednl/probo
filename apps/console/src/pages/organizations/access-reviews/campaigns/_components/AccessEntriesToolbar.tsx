@@ -18,17 +18,18 @@
 // OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 // SOFTWARE.
 
-import { IconMagnifyingGlass, Input } from "@probo/ui";
 import { useTranslation } from "react-i18next";
+
+import { SearchField } from "#/components/SearchField/SearchField";
 
 import { FilterMultiSelect, type FilterMultiSelectOption } from "./FilterMultiSelect";
 
 type Props = {
   emailFilter: string;
   onEmailFilterChange: (value: string) => void;
-  connectorOptions: ReadonlyArray<FilterMultiSelectOption>;
-  connectorFilter: ReadonlyArray<string>;
-  onConnectorFilterChange: (value: string[]) => void;
+  providerOptions: ReadonlyArray<FilterMultiSelectOption>;
+  providerFilter: ReadonlyArray<string>;
+  onProviderFilterChange: (value: string[]) => void;
   mfaFilter: ReadonlyArray<string>;
   onMfaFilterChange: (value: string[]) => void;
   authMethodFilter: ReadonlyArray<string>;
@@ -44,9 +45,9 @@ type Props = {
 export function AccessEntriesToolbar({
   emailFilter,
   onEmailFilterChange,
-  connectorOptions,
-  connectorFilter,
-  onConnectorFilterChange,
+  providerOptions,
+  providerFilter,
+  onProviderFilterChange,
   mfaFilter,
   onMfaFilterChange,
   authMethodFilter,
@@ -62,10 +63,10 @@ export function AccessEntriesToolbar({
     <div className="flex min-h-10 flex-wrap items-center gap-3">
       <div className="w-44 max-sm:w-full">
         <FilterMultiSelect
-          placeholder={t("campaignDetailPage.filters.allConnectors")}
-          options={connectorOptions}
-          value={connectorFilter}
-          onChange={onConnectorFilterChange}
+          placeholder={t("campaignDetailPage.filters.allProviders")}
+          options={providerOptions}
+          value={providerFilter}
+          onChange={onProviderFilterChange}
         />
       </div>
       <div className="w-40 max-sm:w-full">
@@ -124,8 +125,8 @@ export function AccessEntriesToolbar({
         />
       </div>
       <div className="min-w-60 flex-1 max-sm:w-full max-sm:min-w-0">
-        <Input
-          icon={IconMagnifyingGlass}
+        <SearchField
+          className="w-full"
           value={emailFilter}
           onValueChange={onEmailFilterChange}
           placeholder={t("campaignDetailPage.filters.searchEmail")}

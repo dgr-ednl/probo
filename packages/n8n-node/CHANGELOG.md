@@ -4,6 +4,350 @@ All notable changes to the `@probo/n8n-nodes-probo` package will be documented i
 
 ## Unreleased
 
+## [0.273.0] - 2026-11-17
+
+### Added
+
+- Cookie Banner `Get` returns `dailyPageLoads`, one entry per UTC day
+  in the requested window, oldest first
+- Cookie Banner `Get` and Tracker Pattern `Get` take a `Days` field:
+  how many UTC days to count, today included. The default is 7 and
+  the maximum is 90
+- Tracker Pattern `Get` returns `dailyHits`, one entry per UTC day
+  in the requested window, oldest first
+
+### Changed
+
+- **Breaking**: Cookie Banner `Get` returns `dailyPageLoads` instead of
+  `latestSample`. Saved workflows that read `latestSample` must read
+  `dailyPageLoads`
+- **Breaking**: Tracker Pattern `Get` returns `dailyHits` instead of
+  `sampleHits`. Saved workflows that read `sampleHits` must read
+  `dailyHits`
+
+### Removed
+
+- **Breaking**: Cookie Banner `Start Sample`, `Stop Sample`, and
+  `Get Samples`. Page views are always counted, by UTC day. Saved
+  workflows that use these operations must remove them
+
+## [0.272.0] - 2026-11-17
+
+### Added
+
+- Risk Analysis `Create` takes a Score Levels mapping of level and
+  minimum score for the selected matrix size. It is prefilled with the
+  default bands, and `Update` replaces the mapping when it is set
+- Risk Analysis `Get`, `Get Many`, and `Fork` return the Score Levels
+  of each analysis
+
+## [0.271.0] - 2026-11-16
+
+### Added
+
+- Document Suggestion `Start` takes a quote, a replacement, a comment,
+  and a quote occurrence to start with a redline
+- Document Suggestion `Add Change`, `Add Table Change`, and
+  `Add Format Change` operations add redlines to an open suggestion
+- Document Suggestion `Change Text`, `Change Format`, `Change Table`,
+  and `Change Block` operations apply a change to a document, or
+  suggest it on an open suggestion
+
+## [0.270.0] - 2026-11-13
+
+### Added
+
+- Tracker Pattern `Get` and `Get Many` return the banner that promoted
+  a tracker source, as `sourceCookieBanner` with its `id` and `origin`
+
+## [0.269.0] - 2026-11-13
+
+### Added
+
+- Task `Publish To Asana` and `Link To Asana` operations
+- Task `List Asana Teams`, `List Asana Projects`, and `List Asana Tasks`
+  operations search Asana
+- Task `Get Asana Project Setup`, `Update Asana Project Mapping`, and
+  `Update Asana Settings` operations configure the Asana sync
+
+## [0.268.0] - 2026-11-12
+
+### Added
+
+- Document Comment resource with `Create`, `Get`, `Get Many`,
+  `Reply`, `Update`, `Delete`, `Resolve`, and `Reopen` operations.
+  `Get` returns every comment of the thread
+- Document Suggestion resource with `Start`, `Get`, `Get Many`,
+  `Reply`, `Accept`, and `Reject` operations
+
+### Removed
+
+- Document `Delete Draft Version` operation, which called a mutation
+  the API does not expose
+
+## [0.267.0] - 2026-11-11
+
+### Added
+
+- Finding `Link Task` and `Unlink Task` operations connect a task to
+  a finding
+- Finding `Get All` accepts a `Query` filter that searches by title or
+  reference ID
+- Finding `Create` and `Update` take a `Title`, and `Get` returns it
+
+### Changed
+
+- **Breaking**: finding `Create` requires `Title`
+
+## [0.266.0] - 2026-11-03
+
+### Added
+
+- Cookie Banner `Request Scan`, `Get Scan`, and `Get Scans`
+  operations
+- Cookie Banner `Get Scan Resources` and `Get Scan Trackers` list
+  what a scan found
+
+## [0.265.0] - 2026-11-02
+
+### Added
+
+- Access Review `Retry Source Fetch` queues a new fetch for a
+  campaign source whose fetch failed
+- People, organizations, documents, document versions, and other
+  named records can be picked from a searchable list. `By ID`
+  still takes an expression or a value from a previous node
+- Pending signature and approval operations report who is
+  waiting, on which document, and for how long
+
+### Changed
+
+- List operations return one item per record, with parent IDs
+  and the same person fields, including email. Version lists
+  omit the body unless Simplify is turned off
+- Signatory account status is labeled separately from
+  signature status, and document status defaults are shown
+
+### Removed
+
+- Connector `Create (Client Credentials)` no longer has a
+  `Token Endpoint` parameter. The server names the endpoint
+
+### Fixed
+
+- Pending lists with a small limit fetch a bounded page instead
+  of a 100-by-100 tree, and return-all is no longer cut off
+  after 100 pages. A fractional limit is rounded down instead
+  of being rejected
+
+## [0.264.0] - 2026-10-30
+
+### Added
+
+- Employee Portal `Add Document` shares a published document with
+  an employee portal. `List Documents` lists those documents.
+  `Delete Document` stops sharing one
+
+## [0.263.0] - 2026-10-28
+
+### Added
+
+- Internal Control `Get Many` filters by category, implementation
+  statuses, owner, and needs attention, and sorts by created at, name,
+  or next due date. Query matches the name or the code
+- Audit Log `Get Many` filters by action, actor, resource type, and
+  resource ID
+
+## [0.262.0] - 2026-10-27
+
+### Added
+
+- Cookie Banner Update accepts a Force Opt-In field, and Get and Get
+  Many return `forceOptIn`
+
+## [0.261.0] - 2026-10-26
+
+### Changed
+
+- The Probo API credential label is Access Token. It still sends the
+  value as a Bearer token, and the stored field name is unchanged, so
+  saved workflows still load. Create the token from the user menu
+  under OAuth tokens
+
+## [0.260.0] - 2026-10-22
+
+### Changed
+
+- Document operations return `content` as an object with a
+  `prosemirror` field. The `Draft` version status filter is replaced
+  by `Rejected` and `Voided`
+
+## [0.259.0] - 2026-10-22
+
+### Added
+
+- Compliance Portal `Get` returns the public URL, custom domain, and
+  Slack status, and `Create` returns the custom domain DNS records
+
+## [0.258.0] - 2026-10-22
+
+### Added
+
+- Cookie Banner `Start Sample`, `Stop Sample`, and `Get Samples` open,
+  freeze, and list sample windows
+- Probo Trigger payloads include `actor`: profile id, full name,
+  email address, and role. `actor` is null when no member can be
+  identified
+
+### Changed
+
+- Cookie Banner `Get` returns `latestSample` (id, created time, frozen
+  time, and page loads) instead of `discoveryPageLoads` and
+  `discoveryFrozenAt`. Saved workflows that read the old fields must
+  read `latestSample`
+- Tracker Pattern `Get` returns `sampleHits` instead of
+  `discoveryHits`. Saved workflows that read `discoveryHits` must read
+  `sampleHits`
+
+## [0.257.0] - 2026-10-21
+
+### Removed
+
+- Tracker Pattern `Create` no longer takes `Display Name`, and tracker
+  pattern operations no longer return `displayName`. Saved workflows
+  that set the field must remove it
+
+## [0.256.0] - 2026-10-20
+
+### Added
+
+- Connector `Update API Key` replaces a connector's customer API key
+  without deleting the connector or losing its enabled accounts
+
+## [0.255.0] - 2026-10-19
+
+### Changed
+
+- Risk `Create` and `Update` no longer take `Treatment`, likelihood,
+  impact, or `Owner ID`; these now live on treatment plans. Saved
+  workflows that set those fields must remove them
+
+## [0.254.0] - 2026-10-19
+
+### Changed
+
+- Device `Get Many` filters by several `States`, `Platforms`, and
+  `Agent Versions` (comma-separated). These options replace the single
+  `State`, `Platform`, and `Agent Version` fields, so saved workflows
+  that set the old fields must select the filters again
+
+## [0.253.0] - 2026-10-16
+
+### Added
+
+- Audit `Link Framework` and `Unlink Framework` operations
+
+### Changed
+
+- Audit `Create` takes `Framework IDs` instead of a single
+  `Framework ID`. Saved workflows that set the old field keep working
+
+## [0.252.0] - 2026-10-16
+
+### Added
+
+- Task `Create` accepts a Linear team ID. Leave it empty to use the
+  organization's default Linear team. Enter `none` to create the task
+  with no Linear team
+- Task `Update Linear Settings` sets the organization's default Linear
+  team and whether new issues on that team are imported
+
+### Changed
+
+- Task `Create` still returns the created task when the Linear publish
+  attempt fails. The GraphQL error is included in the node output
+
+### Fixed
+
+- Audit operations select `reportFile` instead of the removed
+  `reportUrl`, so those queries succeed and still return a download URL
+
+## [0.251.0] - 2026-10-15
+
+### Added
+
+- Device operation to download the PDF snapshot of device postures
+- Device list filters by owner, state, platform, and agent version
+- Revoke and delete several devices in a single all-or-nothing call
+
+## [0.250.0] - 2026-10-15
+
+### Changed
+
+- Access review source options show the account name
+
+## [0.249.0] - 2026-10-14
+
+### Added
+
+- Attachment `Upload` uploads a private file for an image or file in
+  rich text. Document, task, task comment, and risk analysis content
+  can reference that file
+
+## [0.248.0] - 2026-10-14
+
+### Removed
+
+- Last-seen timestamp from the Tracker Pattern `Get` and `Get Many`
+  operations
+
+## [0.247.0] - 2026-10-13
+
+### Added
+
+- Connector `Create API Key` and `Create Client Credentials` for providers
+  that need no extra setting, plus `Create AWS Workload Identity
+  Federation`, `Create GCP Workload Identity Federation`, and `Create
+  Azure Workload Identity Federation`
+
+### Changed
+
+- **Breaking**: Access Review Source `Create` no longer takes a cloud
+  provider and its credentials. Pass a connector that already exists, or
+  CSV data
+- Connector `Create Organization Connector` is marked deprecated. Saved
+  workflows that already use it keep working
+
+### Fixed
+
+- A node fails when the GraphQL response contains errors, instead of
+  continuing with an error payload
+
+## [0.246.0] - 2026-10-09
+
+### Added
+
+- Cookie Banner `Get` returns discovery page loads by browser family, and
+  Tracker Pattern `Get` returns discovery hits by browser family
+
+
+## [0.245.0] - 2026-10-09
+
+### Added
+
+- Connector `Update` operation renames a connector
+
+### Changed
+
+- **Breaking**: Connector `Create Org` and Access Review Source `Create` require a `Name` that identifies the connector, so several connections to one provider stay distinct. Connector `Get` and `Get Many` return it
+
+## [0.244.0] - 2026-10-08
+
+### Added
+
+- Employee Portal resource with `Get`, `Get Many`, and `Update`
+  operations
+
 ## [0.243.0] - 2026-10-07
 
 ### Changed

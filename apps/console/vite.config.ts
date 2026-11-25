@@ -24,10 +24,13 @@ import { createRequire } from "node:module";
 import { isIP } from "node:net";
 import { fileURLToPath, URL } from "node:url";
 
+import { omitFaroCollectorOrigin, omitFaroDevPlaceholders } from "@probo/faro/vite";
 import babel from "@rolldown/plugin-babel";
 import tailwindcss from "@tailwindcss/vite";
 import react from "@vitejs/plugin-react";
 import { defineConfig, loadEnv, type ProxyOptions } from "vite";
+
+import { pdfjsAliases, pdfjsWorkerUrlId } from "../vite/pdfjsDistDir";
 
 const require = createRequire(import.meta.url);
 
@@ -39,8 +42,9 @@ const cspTemplatePath = fileURLToPath(
 // React Fast Refresh inline preamble is allowed without unsafe-inline.
 const viteDevCspNonce = randomBytes(16).toString("base64");
 
-// Same policy as production (apps/console/csp.go), with a script nonce for
-// Fast Refresh and ws:/wss: on connect-src for Vite HMR.
+// Production policy (apps/console/csp.go), plus a script nonce for Fast
+// Refresh and ws:/wss: for Vite HMR. Omits the Faro collector origin: the
+// dev index.html never renders the Faro meta tags.
 function consoleContentSecurityPolicy(
   appOrigin: string,
   fileStorageOrigin: string,
@@ -48,13 +52,13 @@ function consoleContentSecurityPolicy(
 ): string {
   const template = readFileSync(cspTemplatePath, "utf8");
   // Collapse newlines: Node rejects CR/LF in header values (Vite setHeader).
-  return template
+  return omitFaroCollectorOrigin(template)
     .replaceAll("{{.AppOrigin}}", appOrigin)
     .replaceAll("{{.FileStorageOrigin}}", fileStorageOrigin)
     .trim()
     .replace(
-      /script-src 'self';/,
-      `script-src 'self' 'nonce-${scriptNonce}';`,
+      /script-src 'self'([^;]*);/,
+      `script-src 'self' 'nonce-${scriptNonce}'$1;`,
     )
     .replace(
       /connect-src 'self' ([^;]+);/,
@@ -81,6 +85,7 @@ function apiProxyTo(
   return {
     target,
     changeOrigin: true,
+    ws: true,
     configure(proxy) {
       proxy.on("proxyRes", (proxyResponse) => {
         const location = proxyResponse.headers.location;
@@ -288,6 +293,7 @@ export default defineConfig(({ mode, command }) => {
       ),
     },
     plugins: [
+      omitFaroDevPlaceholders(),
       react(),
       babel({
         exclude: [/[/\\]node_modules[/\\]/, /\0rolldown[/\\]runtime\.js/, iamFiles],
@@ -318,6 +324,9 @@ export default defineConfig(({ mode, command }) => {
     // Dev-only: Vite stamps scripts (incl. React Fast Refresh preamble) with
     // this nonce; production Go CSP does not use nonces.
     html: command === "serve" ? { cspNonce: viteDevCspNonce } : undefined,
+    build: {
+      sourcemap: true,
+    },
     server: {
       headers: {
         "Content-Security-Policy": consoleContentSecurityPolicy(
@@ -344,11 +353,47 @@ export default defineConfig(({ mode, command }) => {
         "/employee-portal": proxyTo("http://localhost:5175"),
       },
     },
+    // Dev only. `vite build` emits Automerge's wasm as its own asset,
+    // which Chrome loads. The base64 entry avoids the dev server's wasm
+    // loader (it throws WebAssembly.Exception) but would inline the
+    // module into production bundles.
+    ...(command === "serve"
+      ? {
+          optimizeDeps: {
+            exclude: ["@automerge/automerge", pdfjsWorkerUrlId, "@probo/faro"],
+          },
+        }
+      : {}),
     resolve: {
-      alias: {
-        "#": fileURLToPath(new URL("./src", import.meta.url)),
-        "mermaid": require.resolve("mermaid/dist/mermaid.esm.min.mjs"),
-      },
+      alias: [
+        ...(command === "serve"
+          ? [{
+              find: /^@automerge\/automerge$/,
+              replacement: fileURLToPath(
+                new URL(
+                  "../../node_modules/@automerge/automerge/dist/mjs/entrypoints/fullfat_base64.js",
+                  import.meta.url,
+                ),
+              ),
+            }]
+          : []),
+        {
+          find: "#",
+          replacement: fileURLToPath(new URL("./src", import.meta.url)),
+        },
+        {
+          find: "mermaid",
+          replacement: require.resolve("mermaid/dist/mermaid.esm.min.mjs"),
+        },
+        // cbor-x (via @automerge/automerge-repo) probes `new Function('')` at
+        // load time, which CSP reports as a script-src violation. The
+        // no-eval build never touches Function.
+        {
+          find: /^cbor-x$/,
+          replacement: require.resolve("cbor-x/index-no-eval"),
+        },
+        ...pdfjsAliases(import.meta.url),
+      ],
     },
   };
 });

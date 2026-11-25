@@ -21,7 +21,6 @@
 package listgvlcatalog
 
 import (
-	"encoding/json"
 	"fmt"
 
 	"github.com/spf13/cobra"
@@ -30,7 +29,7 @@ import (
 )
 
 const listQuery = `
-query($first: Int, $after: CursorKey, $filter: CommonGVLVendorFilter) {
+query CookieBannerListGvlCatalog($first: Int, $after: CursorKey, $filter: CommonGVLVendorFilter) {
   commonGVLVendors(first: $first, after: $after, filter: $filter) {
     totalCount
     edges {
@@ -62,6 +61,7 @@ func NewCmdListGVLCatalog(f *cmdutil.Factory) *cobra.Command {
 		flagCookieBannerID string
 		flagMembership     string
 		flagLimit          int
+		flagAfter          string
 		flagOutput         *string
 	)
 
@@ -78,23 +78,10 @@ func NewCmdListGVLCatalog(f *cmdutil.Factory) *cobra.Command {
 				return err
 			}
 
-			cfg, err := f.Config()
+			client, _, err := f.GraphQLClient(cmdutil.ConsoleEndpoint)
 			if err != nil {
 				return err
 			}
-
-			host, hc, err := cfg.DefaultHost()
-			if err != nil {
-				return err
-			}
-
-			client := api.NewClient(
-				host,
-				hc.Token,
-				"/api/console/v1/graphql",
-				cfg.HTTPTimeoutDuration(),
-				cmdutil.TokenRefreshOption(cfg, host, hc),
-			)
 
 			filter := map[string]any{}
 			if flagQuery != "" {
@@ -119,53 +106,38 @@ func NewCmdListGVLCatalog(f *cmdutil.Factory) *cobra.Command {
 				variables["filter"] = filter
 			}
 
-			vendors, totalCount, err := api.Paginate(
+			vendors, totalCount, nextCursor, err := api.Paginate(
 				client,
 				listQuery,
 				variables,
 				flagLimit,
-				func(data json.RawMessage) (*api.Connection[vendor], error) {
-					var resp struct {
-						CommonGVLVendors api.Connection[vendor] `json:"commonGVLVendors"`
-					}
-					if err := json.Unmarshal(data, &resp); err != nil {
-						return nil, err
-					}
-
-					return &resp.CommonGVLVendors, nil
-				},
+				flagAfter,
+				api.RootConnection[vendor]("commonGVLVendors"),
 			)
 			if err != nil {
 				return err
 			}
 
-			if *flagOutput == cmdutil.OutputJSON {
-				return cmdutil.PrintJSON(f.IOStreams.Out, vendors)
-			}
+			return cmdutil.PrintList(
+				f.IOStreams,
+				*flagOutput,
+				vendors,
+				totalCount,
+				cmdutil.ListView[vendor]{
+					Empty:      "No GVL vendors found. Run gvl-import to populate the catalog.",
+					Noun:       "GVL vendors",
+					NextCursor: nextCursor,
+					Headers:    []string{"IAB ID", "NAME", "POLICY URL"},
+					Row: func(v vendor) ([]string, error) {
+						policy := ""
+						if v.PolicyURL != nil {
+							policy = *v.PolicyURL
+						}
 
-			if len(vendors) == 0 {
-				_, _ = fmt.Fprintln(f.IOStreams.Out, "No GVL vendors found. Run gvl-import to populate the catalog.")
-				return nil
-			}
-
-			rows := make([][]string, 0, len(vendors))
-			for _, v := range vendors {
-				policy := ""
-				if v.PolicyURL != nil {
-					policy = *v.PolicyURL
-				}
-
-				rows = append(rows, []string{fmt.Sprintf("%d", v.IabVendorID), v.Name, policy})
-			}
-
-			t := cmdutil.NewTable("IAB ID", "NAME", "POLICY URL").Rows(rows...)
-			_, _ = fmt.Fprintln(f.IOStreams.Out, t)
-
-			if totalCount > len(vendors) {
-				_, _ = fmt.Fprintf(f.IOStreams.ErrOut, "\nShowing %d of %d GVL vendors\n", len(vendors), totalCount)
-			}
-
-			return nil
+						return []string{fmt.Sprintf("%d", v.IabVendorID), v.Name, policy}, nil
+					},
+				},
+			)
 		},
 	}
 
@@ -173,6 +145,7 @@ func NewCmdListGVLCatalog(f *cmdutil.Factory) *cobra.Command {
 	cmd.Flags().StringVar(&flagCookieBannerID, "cookie-banner-id", "", "Cookie banner ID (required with --membership)")
 	cmd.Flags().StringVar(&flagMembership, "membership", "", "Filter by banner membership: ON_BANNER or NOT_ON_BANNER")
 	cmd.Flags().IntVar(&flagLimit, "limit", 50, "Maximum number of vendors to return")
+	cmdutil.AddAfterFlag(cmd, &flagAfter)
 	flagOutput = cmdutil.AddOutputFlag(cmd)
 
 	return cmd

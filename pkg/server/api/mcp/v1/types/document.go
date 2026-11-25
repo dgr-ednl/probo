@@ -27,6 +27,7 @@ import (
 	"go.probo.inc/probo/pkg/coredata"
 	"go.probo.inc/probo/pkg/page"
 	"go.probo.inc/probo/pkg/prosemirror"
+	"go.probo.inc/probo/pkg/richtext"
 )
 
 func proseMirrorJSONToMarkdown(pmJSON string) (string, error) {
@@ -39,7 +40,7 @@ func proseMirrorJSONToMarkdown(pmJSON string) (string, error) {
 		return "", fmt.Errorf("cannot parse prosemirror json: %w", err)
 	}
 
-	md, err := prosemirror.RenderMarkdown(node)
+	md, err := richtext.DocumentMarkdown.Render(node)
 	if err != nil {
 		return "", fmt.Errorf("cannot render markdown: %w", err)
 	}
@@ -48,6 +49,7 @@ func proseMirrorJSONToMarkdown(pmJSON string) (string, error) {
 }
 
 // richTextToMarkdown converts stored ProseMirror JSON to markdown.
+// Used by task and other MCP surfaces that still expose markdown.
 func richTextToMarkdown(s string) (string, error) {
 	return proseMirrorJSONToMarkdown(s)
 }
@@ -69,6 +71,11 @@ func NewDocument(d *coredata.Document) *Document {
 	return &Document{
 		ID:                    d.ID,
 		OrganizationID:        d.OrganizationID,
+		Title:                 d.Title,
+		Classification:        d.Classification,
+		DocumentType:          d.DocumentType,
+		Orientation:           d.Orientation,
+		Content:               d.Content,
 		CurrentPublishedMajor: d.CurrentPublishedMajor,
 		CurrentPublishedMinor: d.CurrentPublishedMinor,
 		WriteMode:             d.WriteMode,
@@ -77,6 +84,13 @@ func NewDocument(d *coredata.Document) *Document {
 		CreatedAt:             d.CreatedAt,
 		UpdatedAt:             d.UpdatedAt,
 	}
+}
+
+func NewDocumentWithHeads(d *coredata.Document, heads []string) *Document {
+	document := NewDocument(d)
+	document.CollaborationHeads = heads
+
+	return document
 }
 
 func NewListControlDocumentsOutput(documentPage *page.Page[*coredata.Document, coredata.DocumentOrderField]) ListControlDocumentsOutput {
@@ -136,19 +150,13 @@ func NewListDocumentsOutput(documentPage *page.Page[*coredata.Document, coredata
 	}
 }
 
-func NewAddDocumentOutput(doc *coredata.Document, docVersion *coredata.DocumentVersion) AddDocumentOutput {
+func NewAddDocumentOutput(doc *coredata.Document) AddDocumentOutput {
 	return AddDocumentOutput{
-		Document:        NewDocument(doc),
-		DocumentVersion: NewDocumentVersion(docVersion),
+		Document: NewDocument(doc),
 	}
 }
 
 func NewDocumentVersion(dv *coredata.DocumentVersion) *DocumentVersion {
-	contentMD, err := proseMirrorJSONToMarkdown(dv.Content)
-	if err != nil {
-		panic(fmt.Errorf("cannot convert document version content to markdown: %w", err))
-	}
-
 	return &DocumentVersion{
 		ID:             dv.ID,
 		OrganizationID: dv.OrganizationID,
@@ -158,7 +166,7 @@ func NewDocumentVersion(dv *coredata.DocumentVersion) *DocumentVersion {
 		Minor:          dv.Minor,
 		Classification: dv.Classification,
 		DocumentType:   dv.DocumentType,
-		Content:        contentMD,
+		Content:        dv.Content,
 		Changelog:      dv.Changelog,
 		Status:         dv.Status,
 		PublishedAt:    dv.PublishedAt,
@@ -293,6 +301,7 @@ func NewSyncGoogleDriveDocumentOutput(doc *coredata.Document, dv *coredata.Docum
 	if dv != nil {
 		version = NewDocumentVersion(dv)
 	}
+
 	return SyncGoogleDriveDocumentOutput{
 		Document:        NewDocument(doc),
 		DocumentVersion: version,

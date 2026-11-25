@@ -92,13 +92,23 @@ func TestValidateDocumentContentJSON_Schema(t *testing.T) {
 			wantErr: false,
 		},
 		{
-			name:    "valid table",
-			in:      `{"type":"doc","content":[{"type":"table","content":[{"type":"tableRow","content":[{"type":"tableCell","content":[{"type":"paragraph"}]}]}]}]}`,
+			name:    "valid task list",
+			in:      `{"type":"doc","content":[{"type":"taskList","content":[{"type":"taskItem","attrs":{"checked":false},"content":[{"type":"paragraph","content":[{"type":"text","text":"open"}]}]},{"type":"taskItem","attrs":{"checked":true},"content":[{"type":"paragraph","content":[{"type":"text","text":"done"}]}]}]}]}`,
 			wantErr: false,
 		},
 		{
-			name:    "valid image block",
-			in:      `{"type":"doc","content":[{"type":"image","attrs":{"src":"https://example.com/img.png"}}]}`,
+			name:    "task item in bullet list",
+			in:      `{"type":"doc","content":[{"type":"bulletList","content":[{"type":"taskItem","attrs":{"checked":false},"content":[{"type":"paragraph"}]}]}]}`,
+			wantErr: true,
+		},
+		{
+			name:    "task item checked is not a bool",
+			in:      `{"type":"doc","content":[{"type":"taskList","content":[{"type":"taskItem","attrs":{"checked":"yes"},"content":[{"type":"paragraph"}]}]}]}`,
+			wantErr: true,
+		},
+		{
+			name:    "valid table",
+			in:      `{"type":"doc","content":[{"type":"table","content":[{"type":"tableRow","content":[{"type":"tableCell","content":[{"type":"paragraph"}]}]}]}]}`,
 			wantErr: false,
 		},
 	}
@@ -107,7 +117,7 @@ func TestValidateDocumentContentJSON_Schema(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 
-			err := ValidateDocumentContentJSON(tt.in)
+			err := testDocumentSchema.ValidateJSON(tt.in)
 			if tt.wantErr {
 				require.Error(t, err)
 				return
@@ -123,54 +133,31 @@ func TestValidateDocumentContentJSON_TestdataDocument(t *testing.T) {
 
 	raw, err := json.Marshal(loadTestDocument(t))
 	require.NoError(t, err)
-	require.NoError(t, ValidateDocumentContentJSON(string(raw)))
+	require.NoError(t, testDocumentSchema.ValidateJSON(string(raw)))
 }
 
-func TestDefaultDocumentJSON_EmptyBecomesDoc(t *testing.T) {
+func TestLinkMark_InvalidAttrs(t *testing.T) {
 	t.Parallel()
 
-	empty := FromPlainText("")
+	raw := `{"type":"doc","content":[{"type":"paragraph","content":[{"type":"text","text":"x","marks":[{"type":"link","attrs":{"href":1}}]}]}]}`
 
-	got, err := DefaultDocumentJSON(nil)
-	require.NoError(t, err)
-	assert.Equal(t, empty, got)
-
-	blank := "   "
-	got, err = DefaultDocumentJSON(&blank)
-	require.NoError(t, err)
-	assert.Equal(t, empty, got)
-}
-
-func TestDefaultDocumentJSON_InvalidJSON(t *testing.T) {
-	t.Parallel()
-
-	raw := "not json"
-	_, err := DefaultDocumentJSON(&raw)
+	err := testDocumentSchema.ValidateJSON(raw)
 	require.Error(t, err)
-}
+	assert.ErrorContains(t, err, "cannot parse link attrs")
 
-func TestDefaultDocumentJSON_Sanitizes(t *testing.T) {
-	t.Parallel()
-
-	raw := `{"type":"doc","content":[{"type":"paragraph","content":[{"type":"text","marks":[{"type":"link","attrs":{"href":"javascript:alert(1)"}}],"text":"click"}]}]}`
-	got, err := DefaultDocumentJSON(&raw)
+	got, err := testDocumentSchema.Sanitize(raw)
 	require.NoError(t, err)
-
-	var doc Node
-	require.NoError(t, json.Unmarshal([]byte(got), &doc))
-	attrs, err := doc.Content[0].Content[0].Marks[0].LinkAttrs()
-	require.NoError(t, err)
-	assert.Equal(t, "#", attrs.Href)
+	assert.Contains(t, got, `"href":"#"`)
 }
 
 func TestSanitizeDocumentJSON_EmptyUnchanged(t *testing.T) {
 	t.Parallel()
 
-	got, err := SanitizeDocumentJSON("")
+	got, err := testDocumentSchema.Sanitize("")
 	require.NoError(t, err)
 	assert.Equal(t, "", got)
 
-	got, err = SanitizeDocumentJSON("   ")
+	got, err = testDocumentSchema.Sanitize("   ")
 	require.NoError(t, err)
 	assert.Equal(t, "   ", got)
 }
@@ -178,14 +165,14 @@ func TestSanitizeDocumentJSON_EmptyUnchanged(t *testing.T) {
 func TestSanitizeDocumentJSON_NonJSONError(t *testing.T) {
 	t.Parallel()
 
-	_, err := SanitizeDocumentJSON("plain text is not valid document JSON")
+	_, err := testDocumentSchema.Sanitize("plain text is not valid document JSON")
 	require.Error(t, err)
 }
 
 func TestSanitizeDocumentJSON_NonDocRootError(t *testing.T) {
 	t.Parallel()
 
-	_, err := SanitizeDocumentJSON(`{"type":"paragraph","content":[]}`)
+	_, err := testDocumentSchema.Sanitize(`{"type":"paragraph","content":[]}`)
 	require.Error(t, err)
 }
 
@@ -194,7 +181,7 @@ func TestSanitizeDocumentJSON_LinkHref(t *testing.T) {
 
 	raw := `{"type":"doc","content":[{"type":"paragraph","content":[{"type":"text","marks":[{"type":"link","attrs":{"href":"javascript:alert(1)","target":"_blank"}}],"text":"click"}]}]}`
 
-	out, err := SanitizeDocumentJSON(raw)
+	out, err := testDocumentSchema.Sanitize(raw)
 	require.NoError(t, err)
 
 	var doc Node
@@ -213,7 +200,7 @@ func TestSanitizeDocumentJSON_PreservesSafeHref(t *testing.T) {
 
 	raw := `{"type":"doc","content":[{"type":"paragraph","content":[{"type":"text","marks":[{"type":"link","attrs":{"href":"https://example.com"}}],"text":"ok"}]}]}`
 
-	out, err := SanitizeDocumentJSON(raw)
+	out, err := testDocumentSchema.Sanitize(raw)
 	require.NoError(t, err)
 
 	var doc Node
@@ -222,38 +209,4 @@ func TestSanitizeDocumentJSON_PreservesSafeHref(t *testing.T) {
 	attrs, err := txt.Marks[0].LinkAttrs()
 	require.NoError(t, err)
 	assert.Equal(t, "https://example.com", attrs.Href)
-}
-
-func TestSanitizeDocumentJSON_ImageSrc(t *testing.T) {
-	t.Parallel()
-
-	raw := `{"type":"doc","content":[{"type":"image","attrs":{"src":"javascript:alert(1)","alt":"xss"}}]}`
-
-	out, err := SanitizeDocumentJSON(raw)
-	require.NoError(t, err)
-
-	var doc Node
-	require.NoError(t, json.Unmarshal([]byte(out), &doc))
-	img := doc.Content[0]
-	attrs, err := img.ImageAttrs()
-	require.NoError(t, err)
-	assert.Equal(t, "", attrs.Src)
-	require.NotNil(t, attrs.Alt)
-	assert.Equal(t, "xss", *attrs.Alt)
-}
-
-func TestSanitizeDocumentJSON_PreservesSafeImageSrc(t *testing.T) {
-	t.Parallel()
-
-	raw := `{"type":"doc","content":[{"type":"image","attrs":{"src":"https://example.com/img.png","alt":"ok"}}]}`
-
-	out, err := SanitizeDocumentJSON(raw)
-	require.NoError(t, err)
-
-	var doc Node
-	require.NoError(t, json.Unmarshal([]byte(out), &doc))
-	img := doc.Content[0]
-	attrs, err := img.ImageAttrs()
-	require.NoError(t, err)
-	assert.Equal(t, "https://example.com/img.png", attrs.Src)
 }

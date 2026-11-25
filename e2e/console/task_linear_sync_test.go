@@ -29,6 +29,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"slices"
 	"testing"
 	"time"
 
@@ -216,6 +217,20 @@ func TestTaskLinearSync_UpdateEnqueuesOutboundAndInboundDoesNotLoop(t *testing.T
 	assert.Equal(t, 1, countTaskComments(t, taskID))
 	assert.Equal(t, jobsAfterUpdate, countTaskSyncJobs(t, taskID))
 
+	commentActivities := listTaskActivities(t, owner, taskID)
+
+	var inboundComment *taskActivityNode
+
+	for _, edge := range commentActivities.Node.Activities.Edges {
+		node := edge.Node
+		if node.ActivityType == "COMMENTED" {
+			inboundComment = &node
+			break
+		}
+	}
+
+	require.NotNil(t, inboundComment, "inbound Linear comment must write a comment activity")
+
 	const commentQuery = `
 		query($id: ID!) {
 			node(id: $id) {
@@ -223,6 +238,7 @@ func TestTaskLinearSync_UpdateEnqueuesOutboundAndInboundDoesNotLoop(t *testing.T
 					comments(first: 1) {
 						edges {
 							node {
+								id
 								owner {
 									id
 								}
@@ -239,6 +255,7 @@ func TestTaskLinearSync_UpdateEnqueuesOutboundAndInboundDoesNotLoop(t *testing.T
 			Comments struct {
 				Edges []struct {
 					Node struct {
+						ID    string `json:"id"`
 						Owner *struct {
 							ID string `json:"id"`
 						} `json:"owner"`
@@ -253,6 +270,8 @@ func TestTaskLinearSync_UpdateEnqueuesOutboundAndInboundDoesNotLoop(t *testing.T
 	require.NotNil(t, commentResult.Node)
 	require.Len(t, commentResult.Node.Comments.Edges, 1)
 	assert.Nil(t, commentResult.Node.Comments.Edges[0].Node.Owner)
+	require.NotNil(t, inboundComment.NewValue)
+	assert.Equal(t, commentResult.Node.Comments.Edges[0].Node.ID, *inboundComment.NewValue)
 
 	duplicateStatus := postLinearWebhook(t, deliveryID, map[string]any{
 		"action":           "update",
@@ -448,6 +467,192 @@ func seedSyncedTaskComment(t *testing.T, taskID, externalCommentID string) {
 	})
 }
 
+func TestTaskLinearSync_AssigneeNotification(t *testing.T) {
+	t.Parallel()
+
+	t.Run("assignee change inserts one notification", func(t *testing.T) {
+		t.Parallel()
+
+		owner, employee, taskID, externalID := seedAssignedLinearTask(t)
+		status := postAssigneeWebhook(t, externalID, "Inbound assignment", owner.GetEmail(), employee.GetEmail(), time.Hour)
+		require.Equal(t, http.StatusOK, status)
+
+		require.Eventually(t, func() bool {
+			return taskAssignedNotificationCount(t, employee, taskID) == 1
+		}, 30*time.Second, 200*time.Millisecond)
+	})
+
+	t.Run("unchanged assignee inserts none", func(t *testing.T) {
+		t.Parallel()
+
+		owner, employee, taskID, externalID := seedAssignedLinearTask(t)
+		status := postAssigneeWebhook(t, externalID, "Inbound assignment", owner.GetEmail(), employee.GetEmail(), time.Hour)
+		require.Equal(t, http.StatusOK, status)
+
+		require.Eventually(t, func() bool {
+			return taskAssignedNotificationCount(t, employee, taskID) == 1
+		}, 30*time.Second, 200*time.Millisecond)
+
+		status = postAssigneeWebhook(t, externalID, "Inbound assignment renamed", owner.GetEmail(), employee.GetEmail(), 2*time.Hour)
+		require.Equal(t, http.StatusOK, status)
+
+		require.Eventually(t, func() bool {
+			return taskName(t, owner, taskID) == "Inbound assignment renamed"
+		}, 30*time.Second, 200*time.Millisecond)
+
+		assert.Equal(t, 1, taskAssignedNotificationCount(t, employee, taskID))
+	})
+
+	t.Run("actor who is the new assignee inserts none", func(t *testing.T) {
+		t.Parallel()
+
+		owner, employee, taskID, externalID := seedAssignedLinearTask(t)
+		status := postAssigneeWebhook(t, externalID, "Self assignment", employee.GetEmail(), employee.GetEmail(), time.Hour)
+		require.Equal(t, http.StatusOK, status)
+
+		require.Eventually(t, func() bool {
+			return taskName(t, owner, taskID) == "Self assignment"
+		}, 30*time.Second, 200*time.Millisecond)
+
+		assert.Equal(t, 0, taskAssignedNotificationCount(t, employee, taskID))
+	})
+
+	t.Run("closed state resolves the assignment", func(t *testing.T) {
+		t.Parallel()
+
+		owner, employee, taskID, externalID := seedAssignedLinearTask(t)
+		status := postAssigneeWebhookWithState(t, externalID, "Inbound closed", owner.GetEmail(), employee.GetEmail(), "completed", time.Hour)
+		require.Equal(t, http.StatusOK, status)
+
+		require.Eventually(t, func() bool {
+			return slices.Equal(taskNotificationStatuses(t, employee, taskID, "TASK_ASSIGNED"), []string{"RESOLVED"})
+		}, 30*time.Second, 200*time.Millisecond)
+	})
+
+	t.Run("assignment on an already closed task is resolved", func(t *testing.T) {
+		t.Parallel()
+
+		owner, employee, taskID, externalID := seedAssignedLinearTask(t)
+		next := testutil.NewClientInOrg(t, testutil.RoleEmployee, owner)
+
+		status := postAssigneeWebhookWithState(t, externalID, "Inbound closed", owner.GetEmail(), employee.GetEmail(), "completed", time.Hour)
+		require.Equal(t, http.StatusOK, status)
+
+		require.Eventually(t, func() bool {
+			return slices.Equal(taskNotificationStatuses(t, employee, taskID, "TASK_ASSIGNED"), []string{"RESOLVED"})
+		}, 30*time.Second, 200*time.Millisecond)
+
+		status = postAssigneeWebhookWithState(t, externalID, "Inbound closed again", owner.GetEmail(), next.GetEmail(), "completed", 2*time.Hour)
+		require.Equal(t, http.StatusOK, status)
+
+		require.Eventually(t, func() bool {
+			return slices.Equal(taskNotificationStatuses(t, next, taskID, "TASK_ASSIGNED"), []string{"RESOLVED"})
+		}, 30*time.Second, 200*time.Millisecond)
+	})
+}
+
+func seedAssignedLinearTask(t *testing.T) (owner *testutil.Client, employee *testutil.Client, taskID string, externalID string) {
+	t.Helper()
+
+	owner = testutil.NewClient(t, testutil.RoleOwner)
+	employee = testutil.NewClientInOrg(t, testutil.RoleEmployee, owner)
+	taskID = factory.NewTaskWithoutInternalControl(owner).
+		WithName("Linear assignee source").
+		Create()
+	externalID = "linear-issue-" + factory.SafeName("assignee")
+	seedTaskLinearLink(t, owner, taskID, externalID)
+
+	return owner, employee, taskID, externalID
+}
+
+func postAssigneeWebhook(t *testing.T, externalID, title, actorEmail, assigneeEmail string, updatedAfter time.Duration) int {
+	t.Helper()
+
+	return postAssigneeWebhookWithState(t, externalID, title, actorEmail, assigneeEmail, "started", updatedAfter)
+}
+
+func postAssigneeWebhookWithState(
+	t *testing.T,
+	externalID, title, actorEmail, assigneeEmail, stateType string,
+	updatedAfter time.Duration,
+) int {
+	t.Helper()
+
+	return postLinearWebhook(t, factory.SafeName("delivery"), map[string]any{
+		"action":           "update",
+		"type":             "Issue",
+		"organizationId":   e2eLinearOrganizationID,
+		"webhookTimestamp": time.Now().UnixMilli(),
+		"actor": map[string]any{
+			"id":    "linear-user-" + factory.SafeName("actor"),
+			"email": actorEmail,
+		},
+		"data": map[string]any{
+			"id":          externalID,
+			"identifier":  "ENG-99",
+			"title":       title,
+			"description": "Inbound body",
+			"priority":    1,
+			"updatedAt":   time.Now().Add(updatedAfter).Format(time.RFC3339),
+			"url":         "https://linear.app/eng/issue/ENG-99",
+			"state":       map[string]any{"type": stateType},
+			"assignee": map[string]any{
+				"id":    "linear-assignee",
+				"email": assigneeEmail,
+			},
+		},
+	})
+}
+
+func taskAssignedNotificationCount(t *testing.T, client *testutil.Client, taskID string) int {
+	t.Helper()
+
+	const query = `
+		query($organizationId: ID!) {
+			viewer {
+				notifications(
+					organizationId: $organizationId
+					filter: { types: [TASK_ASSIGNED] }
+					first: 20
+				) {
+					edges {
+						node {
+							subjectId
+						}
+					}
+				}
+			}
+		}
+	`
+
+	var result struct {
+		Viewer struct {
+			Notifications struct {
+				Edges []struct {
+					Node struct {
+						SubjectID string `json:"subjectId"`
+					} `json:"node"`
+				} `json:"edges"`
+			} `json:"notifications"`
+		} `json:"viewer"`
+	}
+
+	err := client.Execute(query, map[string]any{
+		"organizationId": client.GetOrganizationID().String(),
+	}, &result)
+	require.NoError(t, err)
+
+	count := 0
+
+	for _, edge := range result.Viewer.Notifications.Edges {
+		if edge.Node.SubjectID == taskID {
+			count++
+		}
+	}
+
+	return count
+}
+
 func seedTaskLinearLink(t *testing.T, owner *testutil.Client, taskID, externalID string) {
 	t.Helper()
 
@@ -472,9 +677,9 @@ func seedTaskLinearLink(t *testing.T, owner *testutil.Client, taskID, externalID
 
 	_, err = conn.Exec(ctx, `
 		INSERT INTO connectors (
-			id, tenant_id, organization_id, provider, protocol, settings, encrypted_connection, created_at, updated_at
+			id, tenant_id, organization_id, provider, protocol, name, settings, encrypted_connection, created_at, updated_at
 		) VALUES (
-			$1, $2, $3, 'LINEAR_SYNC', 'OAUTH2', '{}', '\x', $4, $4
+			$1, $2, $3, 'LINEAR_SYNC', 'OAUTH2', 'Linear sync', '{}', '\x', $4, $4
 		)
 	`, connectorID, tenantID, orgID, now)
 	require.NoError(t, err)
@@ -797,4 +1002,40 @@ func TestTaskLinearSync_InvalidSignatureRejected(t *testing.T) {
 	defer func() { _ = resp.Body.Close() }()
 
 	assert.Equal(t, http.StatusUnauthorized, resp.StatusCode)
+}
+
+func TestTask_UpdateLinearSettingsWhenNotConnected(t *testing.T) {
+	t.Parallel()
+
+	owner := testutil.NewClient(t, testutil.RoleOwner)
+	viewer := testutil.NewClientInOrg(t, testutil.RoleViewer, owner)
+
+	const mutation = `
+		mutation($input: UpdateLinearSettingsInput!) {
+			updateLinearSettings(input: $input) {
+				organization {
+					linearSettings {
+						issueImport
+					}
+				}
+			}
+		}
+	`
+
+	ownerErr := owner.ExecuteShouldFail(mutation, map[string]any{
+		"input": map[string]any{
+			"organizationId": owner.GetOrganizationID().String(),
+			"defaultTeamId":  "team-id",
+			"issueImport":    "ACTIVE",
+		},
+	})
+	testutil.RequireErrorCode(t, ownerErr, "INVALID")
+
+	viewerErr := viewer.ExecuteShouldFail(mutation, map[string]any{
+		"input": map[string]any{
+			"organizationId": owner.GetOrganizationID().String(),
+			"issueImport":    "ACTIVE",
+		},
+	})
+	testutil.RequireForbiddenError(t, viewerErr)
 }

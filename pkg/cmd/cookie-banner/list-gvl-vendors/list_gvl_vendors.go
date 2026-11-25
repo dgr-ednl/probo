@@ -21,7 +21,6 @@
 package listgvlvendors
 
 import (
-	"encoding/json"
 	"fmt"
 
 	"github.com/spf13/cobra"
@@ -30,7 +29,7 @@ import (
 )
 
 const listQuery = `
-query($id: ID!, $first: Int, $after: CursorKey) {
+query CookieBannerListGvlVendors($id: ID!, $first: Int, $after: CursorKey) {
   node(id: $id) {
     __typename
     ... on CookieBanner {
@@ -64,6 +63,7 @@ type vendor struct {
 func NewCmdListGVLVendors(f *cmdutil.Factory) *cobra.Command {
 	var (
 		flagLimit  int
+		flagAfter  string
 		flagOutput *string
 	)
 
@@ -80,88 +80,50 @@ func NewCmdListGVLVendors(f *cmdutil.Factory) *cobra.Command {
 				return err
 			}
 
-			cfg, err := f.Config()
+			client, _, err := f.GraphQLClient(cmdutil.ConsoleEndpoint)
 			if err != nil {
 				return err
 			}
-
-			host, hc, err := cfg.DefaultHost()
-			if err != nil {
-				return err
-			}
-
-			client := api.NewClient(
-				host,
-				hc.Token,
-				"/api/console/v1/graphql",
-				cfg.HTTPTimeoutDuration(),
-				cmdutil.TokenRefreshOption(cfg, host, hc),
-			)
 
 			variables := map[string]any{"id": args[0]}
 
-			vendors, totalCount, err := api.Paginate(
+			vendors, totalCount, nextCursor, err := api.Paginate(
 				client,
 				listQuery,
 				variables,
 				flagLimit,
-				func(data json.RawMessage) (*api.Connection[vendor], error) {
-					var resp struct {
-						Node *struct {
-							Typename   string                 `json:"__typename"`
-							GVLVendors api.Connection[vendor] `json:"gvlVendors"`
-						} `json:"node"`
-					}
-					if err := json.Unmarshal(data, &resp); err != nil {
-						return nil, err
-					}
-
-					if resp.Node == nil {
-						return nil, fmt.Errorf("cookie banner %s not found", args[0])
-					}
-
-					if resp.Node.Typename != "CookieBanner" {
-						return nil, fmt.Errorf("expected CookieBanner node, got %s", resp.Node.Typename)
-					}
-
-					return &resp.Node.GVLVendors, nil
-				},
+				flagAfter,
+				api.NodeConnection[vendor]("gvlVendors", "CookieBanner", fmt.Sprintf("cookie banner %s not found", args[0])),
 			)
 			if err != nil {
 				return err
 			}
 
-			if *flagOutput == cmdutil.OutputJSON {
-				return cmdutil.PrintJSON(f.IOStreams.Out, vendors)
-			}
+			return cmdutil.PrintList(
+				f.IOStreams,
+				*flagOutput,
+				vendors,
+				totalCount,
+				cmdutil.ListView[vendor]{
+					Empty:      "No GVL vendors selected on this cookie banner.",
+					Noun:       "GVL vendors",
+					NextCursor: nextCursor,
+					Headers:    []string{"IAB ID", "NAME", "POLICY URL"},
+					Row: func(v vendor) ([]string, error) {
+						policy := ""
+						if v.PolicyURL != nil {
+							policy = *v.PolicyURL
+						}
 
-			if len(vendors) == 0 {
-				_, _ = fmt.Fprintln(f.IOStreams.Out, "No GVL vendors selected on this cookie banner.")
-				return nil
-			}
-
-			rows := make([][]string, 0, len(vendors))
-			for _, v := range vendors {
-				policy := ""
-				if v.PolicyURL != nil {
-					policy = *v.PolicyURL
-				}
-
-				rows = append(rows, []string{fmt.Sprintf("%d", v.IabVendorID), v.Name, policy})
-			}
-
-			t := cmdutil.NewTable("IAB ID", "NAME", "POLICY URL").Rows(rows...)
-			_, _ = fmt.Fprintln(f.IOStreams.Out, t)
-
-			if totalCount > len(vendors) {
-				_, _ = fmt.Fprintf(f.IOStreams.ErrOut, "\nShowing %d of %d GVL vendors\n", len(vendors), totalCount)
-			}
-
-			return nil
+						return []string{fmt.Sprintf("%d", v.IabVendorID), v.Name, policy}, nil
+					},
+				},
+			)
 		},
 	}
 
 	cmd.Flags().IntVar(&flagLimit, "limit", 50, "Maximum number of vendors to return")
+	cmdutil.AddAfterFlag(cmd, &flagAfter)
 	flagOutput = cmdutil.AddOutputFlag(cmd)
 
 	return cmd

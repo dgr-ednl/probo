@@ -47,15 +47,12 @@ func TestMCP_Risk_CRUD(t *testing.T) {
 		} `json:"risk"`
 	}
 	mc.CallToolInto("addRisk", map[string]any{
-		"organization_id":     orgID,
-		"name":                factory.SafeName("Risk"),
-		"category":            "SECURITY",
-		"treatment":           "MITIGATED",
-		"inherent_likelihood": 2,
-		"inherent_impact":     2,
-		"availability":        "PRIMARY",
-		"integrity":           "SECONDARY",
-		"confidentiality":     "NOT_APPLICABLE",
+		"organization_id": orgID,
+		"name":            factory.SafeName("Risk"),
+		"category":        "SECURITY",
+		"availability":    "PRIMARY",
+		"integrity":       "SECONDARY",
+		"confidentiality": "NOT_APPLICABLE",
 	}, &addResult)
 	require.NotEmpty(t, addResult.Risk.ID)
 	assert.Regexp(t, `^RSK-\d{3,}$`, addResult.Risk.ReferenceID)
@@ -147,12 +144,9 @@ func TestMCP_Risk_PermissionDenied(t *testing.T) {
 	viewerMC := testutil.NewMCPClient(t, viewer)
 
 	msg := viewerMC.CallToolExpectToolError("addRisk", map[string]any{
-		"organization_id":     orgID,
-		"name":                factory.SafeName("Risk"),
-		"category":            "SECURITY",
-		"treatment":           "MITIGATED",
-		"inherent_likelihood": 2,
-		"inherent_impact":     2,
+		"organization_id": orgID,
+		"name":            factory.SafeName("Risk"),
+		"category":        "SECURITY",
 	})
 	assert.Contains(t, msg, "permission denied")
 }
@@ -169,12 +163,9 @@ func TestMCP_Risk_ListInternalControls(t *testing.T) {
 		} `json:"risk"`
 	}
 	mc.CallToolInto("addRisk", map[string]any{
-		"organization_id":     orgID,
-		"name":                factory.SafeName("Risk"),
-		"category":            "SECURITY",
-		"treatment":           "MITIGATED",
-		"inherent_likelihood": 2,
-		"inherent_impact":     2,
+		"organization_id": orgID,
+		"name":            factory.SafeName("Risk"),
+		"category":        "SECURITY",
 	}, &riskResult)
 	require.NotEmpty(t, riskResult.Risk.ID)
 

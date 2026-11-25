@@ -44,7 +44,7 @@ export class ProboApi implements ICredentialType {
 			description: 'The server to connect to.',
 		},
 		{
-			displayName: 'API Key',
+			displayName: 'Access Token',
 			name: 'apiKey',
 			type: 'string',
 			typeOptions: { password: true },
@@ -70,7 +70,8 @@ export class ProboApi implements ICredentialType {
 				'Content-Type': 'application/json',
 			},
 			body: {
-				query: 'query { viewer { id } }',
+				query: 'query ProboViewer { viewer { id } }',
+				operationName: 'ProboViewer',
 			},
 		},
 	};

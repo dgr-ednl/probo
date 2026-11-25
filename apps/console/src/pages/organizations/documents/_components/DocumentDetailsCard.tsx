@@ -20,7 +20,8 @@
 
 import { documentClassifications, documentTypes } from "@probo/helpers";
 import { dateFormat } from "@probo/i18n";
-import { Badge, Button, Card, IconCheckmark1, IconCrossLargeX, IconPencil, useToast } from "@probo/ui";
+import { Badge, Button, Card, IconCheckmark1, IconCrossLargeX, IconPencil } from "@probo/ui";
+import useToast from "@probo/ui/src/v2/Toaster/useToast";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useFragment, useMutation } from "react-relay";
@@ -42,7 +43,12 @@ import { z } from "#/lib/zod";
 const documentFragment = graphql`
   fragment DocumentDetailsCard_documentFragment on Document {
     id
+    documentType
+    classification
+    updatedAt
     archivedAt
+    currentPublishedMajor
+    currentPublishedMinor
     canUpdate: permission(action: "core:document:update")
     defaultApprovers {
       id
@@ -69,14 +75,8 @@ const updateDocumentTypeMutation = graphql`
     updateDocument(input: $input) {
       document {
         id
-        versions(first: 1, orderBy: { field: CREATED_AT, direction: DESC }) {
-          edges {
-            node {
-              id
-              documentType
-            }
-          }
-        }
+        documentType
+        updatedAt
       }
     }
   }
@@ -87,14 +87,8 @@ const updateClassificationMutation = graphql`
     updateDocument(input: $input) {
       document {
         id
-        versions(first: 1, orderBy: { field: CREATED_AT, direction: DESC }) {
-          edges {
-            node {
-              id
-              classification
-            }
-          }
-        }
+        classification
+        updatedAt
       }
     }
   }
@@ -129,9 +123,10 @@ const approversSchema = z.object({
 
 export function DocumentDetailsCard(props: {
   documentFragmentRef: DocumentDetailsCard_documentFragment$key;
-  versionFragmentRef: DocumentDetailsCard_versionFragment$key;
+  versionFragmentRef: DocumentDetailsCard_versionFragment$key | null;
   isEditable: boolean;
   isLatestVersion?: boolean;
+  hasPendingApproval: boolean;
   onDocumentUpdated: () => void;
 }) {
   const {
@@ -139,6 +134,7 @@ export function DocumentDetailsCard(props: {
     versionFragmentRef,
     isEditable,
     isLatestVersion = true,
+    hasPendingApproval,
     onDocumentUpdated,
   } = props;
 
@@ -149,19 +145,23 @@ export function DocumentDetailsCard(props: {
   const [isEditingClassification, setIsEditingClassification] = useState(false);
   const [isEditingApprovers, setIsEditingApprovers] = useState(false);
 
-  const { toast } = useToast();
+  const toast = useToast();
   const document = useFragment<DocumentDetailsCard_documentFragment$key>(documentFragment, documentFragmentRef);
   const version = useFragment<DocumentDetailsCard_versionFragment$key>(versionFragment, versionFragmentRef);
 
+  const source = version ?? document;
+  const publishedMajor = version?.major ?? document.currentPublishedMajor;
+  const publishedMinor = version?.minor ?? document.currentPublishedMinor;
+
   const canEdit = document.canUpdate && isEditable;
   const canEditVersionFields = canEdit;
-  const canEditApprovers = document.canUpdate && isLatestVersion;
+  const canEditApprovers = document.canUpdate && isLatestVersion && !hasPendingApproval;
 
   const { control, handleSubmit, reset } = useFormWithSchema(
     schema,
     {
       values: {
-        documentType: version.documentType,
+        documentType: source.documentType,
       },
     },
   );
@@ -174,7 +174,7 @@ export function DocumentDetailsCard(props: {
     classificationSchema,
     {
       values: {
-        classification: version.classification,
+        classification: source.classification,
       },
     },
   );
@@ -201,6 +201,10 @@ export function DocumentDetailsCard(props: {
   const [updateApprovers, isUpdatingApprovers]
     = useMutation<DocumentDetailsCard_updateApproversMutation>(updateApproversMutation);
 
+  if (isEditingApprovers && !canEditApprovers) {
+    setIsEditingApprovers(false);
+  }
+
   const handleUpdateDocumentType = (data: {
     documentType: (typeof documentTypes)[number];
   }) => {
@@ -214,17 +218,17 @@ export function DocumentDetailsCard(props: {
       onCompleted: () => {
         setIsEditingType(false);
         onDocumentUpdated();
-        toast({
+        toast.add({
           title: t("documentDetails.messages.successTitle"),
           description: t("documentDetails.messages.typeUpdated"),
-          variant: "success",
+          type: "success",
         });
       },
       onError: () => {
-        toast({
+        toast.add({
           title: t("documentDetails.errors.title"),
           description: t("documentDetails.errors.updateType"),
-          variant: "error",
+          type: "error",
         });
       },
     });
@@ -243,23 +247,27 @@ export function DocumentDetailsCard(props: {
       onCompleted: () => {
         setIsEditingClassification(false);
         onDocumentUpdated();
-        toast({
+        toast.add({
           title: t("documentDetails.messages.successTitle"),
           description: t("documentDetails.messages.classificationUpdated"),
-          variant: "success",
+          type: "success",
         });
       },
       onError: () => {
-        toast({
+        toast.add({
           title: t("documentDetails.errors.title"),
           description: t("documentDetails.errors.updateClassification"),
-          variant: "error",
+          type: "error",
         });
       },
     });
   };
 
   const handleUpdateApprovers = (data: { approverIds: string[] }) => {
+    if (!canEditApprovers) {
+      return;
+    }
+
     updateApprovers({
       variables: {
         input: {
@@ -269,17 +277,17 @@ export function DocumentDetailsCard(props: {
       },
       onCompleted: () => {
         setIsEditingApprovers(false);
-        toast({
+        toast.add({
           title: t("documentDetails.messages.successTitle"),
           description: t("documentDetails.messages.approversUpdated"),
-          variant: "success",
+          type: "success",
         });
       },
       onError: () => {
-        toast({
+        toast.add({
           title: t("documentDetails.errors.title"),
           description: t("documentDetails.errors.updateApprovers"),
-          variant: "error",
+          type: "error",
         });
       },
     });
@@ -323,7 +331,7 @@ export function DocumentDetailsCard(props: {
             : (
                 <div className="flex items-center gap-2">
                   <div className="text-sm text-txt-primary">
-                    {t(`documentDetails.documentTypes.${version.documentType.toLowerCase()}`)}
+                    {t(`documentDetails.documentTypes.${source.documentType.toLowerCase()}`)}
                   </div>
                   {canEditVersionFields && (
                     <Button
@@ -370,7 +378,7 @@ export function DocumentDetailsCard(props: {
             : (
                 <div className="flex items-center gap-2">
                   <div className="text-sm text-txt-primary">
-                    {t(`documentDetails.classifications.${version.classification.toLowerCase()}`)}
+                    {t(`documentDetails.classifications.${source.classification.toLowerCase()}`)}
                   </div>
                   {canEditVersionFields && (
                     <Button
@@ -387,7 +395,7 @@ export function DocumentDetailsCard(props: {
             <div className="text-xs text-txt-tertiary font-semibold mb-1">
               {t("documentDetails.fields.approvers")}
             </div>
-            {isEditingApprovers
+            {isEditingApprovers && canEditApprovers
               ? (
                   <div className="flex items-center gap-2">
                     <div className="flex-1">
@@ -444,9 +452,9 @@ export function DocumentDetailsCard(props: {
             {t("documentDetails.fields.version")}
           </div>
           <div className="text-sm text-txt-primary">
-            {version.major}
+            {publishedMajor ?? "—"}
             .
-            {version.minor}
+            {publishedMinor ?? "—"}
           </div>
         </div>
         <div>
@@ -454,11 +462,11 @@ export function DocumentDetailsCard(props: {
             {t("documentDetails.fields.lastModified")}
           </div>
           <div className="text-sm text-txt-primary">
-            {dateFormat(i18n.language, version.updatedAt)}
+            {dateFormat(i18n.language, source.updatedAt)}
           </div>
         </div>
         <div>
-          {version.publishedAt && (
+          {version?.publishedAt && (
             <>
               <div className="text-xs text-txt-tertiary font-semibold mb-1">
                 {t("documentDetails.fields.publishedDate")}

@@ -42,6 +42,36 @@ enum CookieSource
         )
 }
 
+enum DetectedTrackerObserver
+    @goModel(
+        model: "go.probo.inc/probo/pkg/coredata.DetectedTrackerObserver"
+    ) {
+    SDK
+        @goEnum(
+            value: "go.probo.inc/probo/pkg/coredata.DetectedTrackerObserverSDK"
+        )
+    SCANNER
+        @goEnum(
+            value: "go.probo.inc/probo/pkg/coredata.DetectedTrackerObserverScanner"
+        )
+}
+
+enum CookieSameSite
+    @goModel(model: "go.probo.inc/probo/pkg/coredata.CookieSameSite") {
+    STRICT
+        @goEnum(
+            value: "go.probo.inc/probo/pkg/coredata.CookieSameSiteStrict"
+        )
+    LAX
+        @goEnum(
+            value: "go.probo.inc/probo/pkg/coredata.CookieSameSiteLax"
+        )
+    NONE
+        @goEnum(
+            value: "go.probo.inc/probo/pkg/coredata.CookieSameSiteNone"
+        )
+}
+
 enum TrackerType
     @goModel(model: "go.probo.inc/probo/pkg/coredata.TrackerType") {
     COOKIE
@@ -154,6 +184,203 @@ type CookieBannerCapabilities
     corsless: Boolean!
 }
 
+enum BrowserFamily
+    @goModel(
+        model: "go.probo.inc/probo/pkg/coredata.BrowserFamily"
+    ) {
+    CHROME
+        @goEnum(
+            value: "go.probo.inc/probo/pkg/coredata.BrowserFamilyChrome"
+        )
+    EDGE
+        @goEnum(
+            value: "go.probo.inc/probo/pkg/coredata.BrowserFamilyEdge"
+        )
+    FIREFOX
+        @goEnum(
+            value: "go.probo.inc/probo/pkg/coredata.BrowserFamilyFirefox"
+        )
+    SAFARI
+        @goEnum(
+            value: "go.probo.inc/probo/pkg/coredata.BrowserFamilySafari"
+        )
+    OTHER
+        @goEnum(
+            value: "go.probo.inc/probo/pkg/coredata.BrowserFamilyOther"
+        )
+}
+
+type BrowserFamilyCount
+    @goModel(
+        model: "go.probo.inc/probo/pkg/cookiebanner.BrowserFamilyCount"
+    ) {
+    family: BrowserFamily!
+    count: Int!
+}
+
+type DailyPageLoads
+    @goModel(
+        model: "go.probo.inc/probo/pkg/cookiebanner.DailyPageLoads"
+    ) {
+    day: Datetime!
+    pageLoads: [BrowserFamilyCount!]!
+}
+
+type DailyHits
+    @goModel(
+        model: "go.probo.inc/probo/pkg/cookiebanner.DailyHits"
+    ) {
+    day: Datetime!
+    hits: [BrowserFamilyCount!]!
+}
+
+enum CookieBannerScanState
+    @goModel(model: "go.probo.inc/probo/pkg/coredata.CookieBannerScanState") {
+    PENDING
+        @goEnum(
+            value: "go.probo.inc/probo/pkg/coredata.CookieBannerScanStatePending"
+        )
+    RUNNING
+        @goEnum(
+            value: "go.probo.inc/probo/pkg/coredata.CookieBannerScanStateRunning"
+        )
+    PAUSED
+        @goEnum(
+            value: "go.probo.inc/probo/pkg/coredata.CookieBannerScanStatePaused"
+        )
+    COMPLETED
+        @goEnum(
+            value: "go.probo.inc/probo/pkg/coredata.CookieBannerScanStateCompleted"
+        )
+    FAILED
+        @goEnum(
+            value: "go.probo.inc/probo/pkg/coredata.CookieBannerScanStateFailed"
+        )
+}
+
+enum CookieBannerScanFailureReason
+    @goModel(
+        model: "go.probo.inc/probo/pkg/coredata.CookieBannerScanFailureReason"
+    ) {
+    UNREACHABLE
+        @goEnum(
+            value: "go.probo.inc/probo/pkg/coredata.CookieBannerScanFailureReasonUnreachable"
+        )
+    BLOCKED
+        @goEnum(
+            value: "go.probo.inc/probo/pkg/coredata.CookieBannerScanFailureReasonBlocked"
+        )
+    NO_PAGES_LOADED
+        @goEnum(
+            value: "go.probo.inc/probo/pkg/coredata.CookieBannerScanFailureReasonNoPagesLoaded"
+        )
+    INTERRUPTED
+        @goEnum(
+            value: "go.probo.inc/probo/pkg/coredata.CookieBannerScanFailureReasonInterrupted"
+        )
+    INTERNAL
+        @goEnum(
+            value: "go.probo.inc/probo/pkg/coredata.CookieBannerScanFailureReasonInternal"
+        )
+    BANNER_NOT_INSTALLED
+        @goEnum(
+            value: "go.probo.inc/probo/pkg/coredata.CookieBannerScanFailureReasonBannerNotInstalled"
+        )
+    DIFFERENT_BANNER
+        @goEnum(
+            value: "go.probo.inc/probo/pkg/coredata.CookieBannerScanFailureReasonDifferentBanner"
+        )
+}
+
+enum CookieBannerScanOrderField
+    @goModel(
+        model: "go.probo.inc/probo/pkg/coredata.CookieBannerScanOrderField"
+    ) {
+    CREATED_AT
+        @goEnum(
+            value: "go.probo.inc/probo/pkg/coredata.CookieBannerScanOrderFieldCreatedAt"
+        )
+}
+
+input CookieBannerScanOrder
+    @goModel(
+        model: "go.probo.inc/probo/pkg/server/api/console/v1/types.CookieBannerScanOrderBy"
+    ) {
+    field: CookieBannerScanOrderField!
+    direction: OrderDirection!
+}
+
+input CookieBannerScanFilter {
+    """
+    Only scans in this state. Null means every state.
+    """
+    state: CookieBannerScanState
+}
+
+type CookieBannerScanCheckpointQueueItem {
+    url: String!
+}
+
+"""
+The latest crawl frontier. The worker overwrites this; it is not a history.
+"""
+type CookieBannerScanCheckpoint {
+    visitedTemplates: [String!]!
+    queue: [CookieBannerScanCheckpointQueueItem!]!
+    coveredHosts: [String!]!
+    pagesScanned: Int!
+    elapsedMs: Int!
+    truncated: Boolean!
+}
+
+type CookieBannerScan implements Node {
+    id: ID!
+    cookieBanner: CookieBanner! @goField(forceResolver: true)
+    state: CookieBannerScanState!
+    failureReason: CookieBannerScanFailureReason
+    truncated: Boolean!
+    pagesScanned: Int!
+    cookiesFound: Int!
+    storageFound: Int!
+    resourcesFound: Int!
+    startedAt: Datetime
+    completedAt: Datetime
+    createdAt: Datetime!
+    updatedAt: Datetime!
+    checkpoint: CookieBannerScanCheckpoint
+
+    detectedTrackers(
+        first: Int
+        after: CursorKey
+        last: Int
+        before: CursorKey
+        orderBy: DetectedTrackerOrder
+        filter: DetectedTrackerFilter
+    ): DetectedTrackerConnection! @goField(forceResolver: true)
+
+    trackerResources(
+        first: Int
+        after: CursorKey
+        last: Int
+        before: CursorKey
+        orderBy: TrackerResourceOrder
+    ): TrackerResourceConnection! @goField(forceResolver: true)
+}
+
+type CookieBannerScanConnection
+    @goModel(
+        model: "go.probo.inc/probo/pkg/server/api/console/v1/types.CookieBannerScanConnection"
+    ) {
+    totalCount: Int! @goField(forceResolver: true)
+    edges: [CookieBannerScanEdge!]!
+    pageInfo: PageInfo!
+}
+
+type CookieBannerScanEdge {
+    cursor: CursorKey!
+    node: CookieBannerScan!
+}
+
 type CookieBanner implements Node {
     id: ID!
     name: String!
@@ -163,6 +390,7 @@ type CookieBanner implements Node {
     cookiePolicyUrl: String!
     consentExpiryDays: Int!
     showBranding: Boolean!
+    forceOptIn: Boolean!
     capabilities: CookieBannerCapabilities!
     defaultLanguage: String!
     publisherCountryCode: String!
@@ -234,6 +462,14 @@ type CookieBanner implements Node {
 
     gvlVendorIds: [Int!]! @goField(forceResolver: true)
 
+    """
+    Page loads per browser family for each of the last `days` UTC days,
+    today included and oldest first. Days with no loads are included
+    with an empty list. Defaults to 7 days; at most 90.
+    """
+    dailyPageLoads(days: Int): [DailyPageLoads!]!
+        @goField(forceResolver: true)
+
     uncategorisedTrackerResources(
         first: Int
         after: CursorKey
@@ -242,6 +478,20 @@ type CookieBanner implements Node {
         orderBy: TrackerResourceOrder
         filter: TrackerResourceFilter
     ): TrackerResourceConnection @goField(forceResolver: true)
+
+    """
+    The PENDING, RUNNING, or PAUSED scan for this banner, if one exists.
+    """
+    activeScan: CookieBannerScan @goField(forceResolver: true)
+
+    scans(
+        first: Int
+        after: CursorKey
+        last: Int
+        before: CursorKey
+        orderBy: CookieBannerScanOrder
+        filter: CookieBannerScanFilter
+    ): CookieBannerScanConnection! @goField(forceResolver: true)
 
     createdAt: Datetime!
     updatedAt: Datetime!
@@ -339,10 +589,6 @@ enum TrackerPatternOrderField
         @goEnum(
             value: "go.probo.inc/probo/pkg/coredata.TrackerPatternOrderFieldName"
         )
-    LAST_MATCHED_AT
-        @goEnum(
-            value: "go.probo.inc/probo/pkg/coredata.TrackerPatternOrderFieldLastMatchedAt"
-        )
     UPDATED_AT
         @goEnum(
             value: "go.probo.inc/probo/pkg/coredata.TrackerPatternOrderFieldUpdatedAt"
@@ -362,13 +608,22 @@ type TrackerPattern implements Node
     trackerType: TrackerType!
     pattern: String!
     matchType: TrackerPatternMatchType!
-    displayName: String!
     maxAgeSeconds: Int
     description: String!
     source: CookieSource
+    """
+    The sibling banner in the same CMP domain whose detection promoted
+    source. Null when the source was observed on this pattern's own banner.
+    """
+    sourceCookieBanner: CookieBanner @goField(forceResolver: true)
     excluded: Boolean!
     detectedCount: Int! @goField(forceResolver: true)
-    lastMatchedAt: Datetime
+    """
+    Detections of this pattern per browser family for each of the last
+    `days` UTC days, today included and oldest first. Days with no hits
+    are included with an empty list. Defaults to 7 days; at most 90.
+    """
+    dailyHits(days: Int): [DailyHits!]! @goField(forceResolver: true)
     createdAt: Datetime!
     updatedAt: Datetime!
 
@@ -396,6 +651,13 @@ type TrackerPattern implements Node
     even if a catalog row is already linked.
     """
     attribution: CommonTrackerPatternAttribution
+        @goField(forceResolver: true)
+
+    """
+    Distinct observers that reported a detection of this pattern.
+    Empty when the pattern has no detections.
+    """
+    observedBy: [DetectedTrackerObserver!]!
         @goField(forceResolver: true)
 
     detectedTrackers(
@@ -455,6 +717,11 @@ input TrackerPatternFilter
     When false, only uncategorised patterns.
     """
     categorized: Boolean
+    """
+    Only patterns with at least one detection from any of these
+    observers. Null or empty disables the filter.
+    """
+    observedBy: [DetectedTrackerObserver!]
 }
 
 type DetectedTracker implements Node {
@@ -465,7 +732,13 @@ type DetectedTracker implements Node {
     hostOnly: Boolean
     maxAgeSeconds: Int
     source: CookieSource
-    lastDetectedAt: Datetime!
+    observedBy: DetectedTrackerObserver!
+    valueSize: Int
+    httpOnly: Boolean
+    secure: Boolean
+    sameSite: CookieSameSite
+    partitioned: Boolean
+    setByUrl: String
     createdAt: Datetime!
 }
 
@@ -473,14 +746,24 @@ enum DetectedTrackerOrderField
     @goModel(
         model: "go.probo.inc/probo/pkg/coredata.DetectedTrackerOrderField"
     ) {
+    CREATED_AT
+        @goEnum(
+            value: "go.probo.inc/probo/pkg/coredata.DetectedTrackerOrderFieldCreatedAt"
+        )
     INITIATOR_URL
         @goEnum(
             value: "go.probo.inc/probo/pkg/coredata.DetectedTrackerOrderFieldInitiatorURL"
         )
-    LAST_DETECTED_AT
-        @goEnum(
-            value: "go.probo.inc/probo/pkg/coredata.DetectedTrackerOrderFieldLastDetectedAt"
-        )
+}
+
+input DetectedTrackerFilter
+    @goModel(
+        model: "go.probo.inc/probo/pkg/server/api/console/v1/types.DetectedTrackerFilter"
+    ) {
+    """
+    Only detections of these tracker types. Null or an empty list returns every scanner detection.
+    """
+    trackerTypes: [TrackerType!]
 }
 
 input DetectedTrackerOrder
@@ -553,10 +836,6 @@ enum TrackerResourceOrderField
         @goEnum(
             value: "go.probo.inc/probo/pkg/coredata.TrackerResourceOrderFieldCreatedAt"
         )
-    LAST_DETECTED_AT
-        @goEnum(
-            value: "go.probo.inc/probo/pkg/coredata.TrackerResourceOrderFieldLastDetectedAt"
-        )
     ORIGIN
         @goEnum(
             value: "go.probo.inc/probo/pkg/coredata.TrackerResourceOrderFieldOrigin"
@@ -576,7 +855,6 @@ type TrackerResource implements Node {
     displayName: String!
     description: String!
     excluded: Boolean!
-    lastDetectedAt: Datetime
     createdAt: Datetime!
     updatedAt: Datetime!
 
@@ -748,6 +1026,18 @@ extend type Mutation {
     removeCookieBannerGVLVendor(
         input: RemoveCookieBannerGVLVendorInput!
     ): RemoveCookieBannerGVLVendorPayload!
+    requestCookieBannerScan(
+        input: RequestCookieBannerScanInput!
+    ): RequestCookieBannerScanPayload!
+}
+
+input RequestCookieBannerScanInput {
+    cookieBannerId: ID!
+}
+
+type RequestCookieBannerScanPayload {
+    cookieBannerScan: CookieBannerScan!
+    cookieBanner: CookieBanner!
 }
 
 input CreateCookieBannerInput {
@@ -772,6 +1062,7 @@ input UpdateCookieBannerInput {
     defaultLanguage: String
     publisherCountryCode: String
     capabilities: CookieBannerCapabilitiesInput
+    forceOptIn: Boolean
 }
 
 input DeleteCookieBannerInput {
@@ -885,7 +1176,6 @@ input CreateTrackerPatternInput {
     trackerType: TrackerType
     pattern: String!
     matchType: TrackerPatternMatchType!
-    displayName: String!
     maxAgeSeconds: Int
     description: String
 }

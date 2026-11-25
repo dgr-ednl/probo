@@ -26,12 +26,26 @@ import { TextSkeleton } from "@probo/ui/src/v2/typography/TextSkeleton";
 
 import { taskDetailsPageSkeleton } from "./variants";
 
-export function TaskDetailsPageSkeleton() {
-  const { root, header, titleRow, title, body, main, description, engagement }
-    = taskDetailsPageSkeleton();
+interface TaskDetailsPageSkeletonProps {
+  showEngagement?: boolean;
+}
+
+export function TaskDetailsPageSkeleton({
+  showEngagement = true,
+}: TaskDetailsPageSkeletonProps) {
+  const {
+    root,
+    header,
+    titleRow,
+    title,
+    body,
+    main,
+    engagement,
+  } = taskDetailsPageSkeleton();
 
   return (
     <div className={root()}>
+      <TextSkeleton size={2} className="w-16" />
       <div className={header()}>
         <div className={titleRow()}>
           <div className={title()}>
@@ -41,15 +55,13 @@ export function TaskDetailsPageSkeleton() {
       </div>
       <div className={body()}>
         <div className={main()}>
-          <div className={description()}>
-            <TextSkeleton size={2} className="w-full" />
-            <TextSkeleton size={2} className="w-5/6" />
-            <TextSkeleton size={2} className="w-2/3" />
-          </div>
-          <div className={engagement()}>
-            <TabsSkeleton count={2} />
-            <ListSkeleton count={2} />
-          </div>
+          <CardSkeleton size={5} />
+          {showEngagement && (
+            <div className={engagement()}>
+              <TabsSkeleton count={2} />
+              <ListSkeleton count={2} />
+            </div>
+          )}
         </div>
         <CardSkeleton size={2} />
       </div>

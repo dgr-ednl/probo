@@ -31,11 +31,11 @@ import (
 
 	"go.gearno.de/kit/log"
 	"go.probo.inc/probo/pkg/accessreview/drivers"
-	"go.probo.inc/probo/pkg/connector"
-	"go.probo.inc/probo/pkg/connector/provider"
+	"go.probo.inc/probo/pkg/connectorprotocol"
+	"go.probo.inc/probo/pkg/connectorprotocol/provider"
 	"go.probo.inc/probo/pkg/coredata"
 	"go.probo.inc/probo/pkg/server/api/console/v1/types"
-	"go.probo.inc/probo/pkg/server/gqlutils"
+	"go.probo.inc/probo/pkg/server/gqlx"
 )
 
 // These helpers live outside connector_resolvers.go because that file is
@@ -49,7 +49,7 @@ import (
 // key to be configured, which is what keeps the provider deactivated, and
 // ignores any client-supplied value. For all other providers it requires
 // the client-supplied key. The returned error is surfaced verbatim to the
-// client via gqlutils.Invalid, so it contains only provider/field names,
+// client via gqlx.Invalid, so it contains only provider/field names,
 // never the key itself.
 func (r *Resolver) resolveAPIKeyConnectorCredential(provider coredata.ConnectorProvider, clientKey *string) (string, error) {
 	if reg, ok := r.providerRegistry.Get(provider); ok && reg.IsManagedAPIKey() {
@@ -84,7 +84,7 @@ func (r *Resolver) resolveAPIKeyConnectorCredential(provider coredata.ConnectorP
 // their connection through it, so a key accepted at validation time
 // authenticates exactly as the persisted connector will: a new auth flag cannot
 // be added to one path and silently missed on the other.
-func (r *Resolver) newAPIKeyConnection(provider coredata.ConnectorProvider, key string) *connector.APIKeyConnection {
+func (r *Resolver) newAPIKeyConnection(provider coredata.ConnectorProvider, key string) *connectorprotocol.APIKeyConnection {
 	return r.providerRegistry.NewAPIKeyConnection(provider, key)
 }
 
@@ -115,7 +115,7 @@ func (r *Resolver) resolveTallySettingsWith(ctx context.Context, apiKey string, 
 	if !ok {
 		r.logger.ErrorCtx(ctx, "tally connector provider not registered")
 
-		return nil, gqlutils.Internal(ctx)
+		return nil, gqlx.Internal(ctx)
 	}
 
 	// The validation client authenticates exactly as the persisted connector
@@ -126,24 +126,24 @@ func (r *Resolver) resolveTallySettingsWith(ctx context.Context, apiKey string, 
 	if err != nil {
 		r.logger.ErrorCtx(ctx, "cannot build tally validation client", log.Error(err))
 
-		return nil, gqlutils.Internal(ctx)
+		return nil, gqlx.Internal(ctx)
 	}
 
 	user, err := fetch(ctx, httpClient, reg.Endpoints.APIBase)
 
 	switch {
 	case errors.Is(err, drivers.ErrTallyUnauthorized):
-		return nil, gqlutils.Invalidf(ctx, "Tally rejected the API key: create a key under Settings > API keys and try again")
+		return nil, gqlx.Invalidf(ctx, "Tally rejected the API key: create a key under Settings > API keys and try again")
 	case err != nil:
 		r.logger.ErrorCtx(ctx, "cannot fetch tally current user", log.Error(err))
 
-		return nil, gqlutils.Internal(ctx)
+		return nil, gqlx.Internal(ctx)
 	}
 
 	if user.OrganizationID == "" {
 		r.logger.ErrorCtx(ctx, "tally current user has no organization id")
 
-		return nil, gqlutils.Internal(ctx)
+		return nil, gqlx.Internal(ctx)
 	}
 
 	return json.Marshal(&coredata.TallyConnectorSettings{OrganizationID: user.OrganizationID})
@@ -158,7 +158,7 @@ func settingRejectedError(ctx context.Context, rejected *drivers.SettingRejected
 		field = "apiKey"
 	}
 
-	return gqlutils.InvalidField(ctx, field, rejected.Code, rejected.Message)
+	return gqlx.InvalidField(ctx, field, rejected.Code, rejected.Message)
 }
 
 // instanceBaseURL trims space and one trailing slash. A query or fragment
@@ -203,7 +203,7 @@ func instanceBaseURL(raw *string, provider, field string, required bool) (string
 // nil) for providers without extra settings.
 //
 // Returned errors are surfaced verbatim to the client via
-// gqlutils.Invalid: they must contain only field names and structural
+// gqlx.Invalid: they must contain only field names and structural
 // information, never user-supplied values.
 func apiKeyConnectorSettings(input types.CreateAPIKeyConnectorInput) (json.RawMessage, error) {
 	switch input.Provider {
@@ -269,6 +269,18 @@ func apiKeyConnectorSettings(input types.CreateAPIKeyConnectorInput) (json.RawMe
 		}
 
 		return json.Marshal(&coredata.TwingateConnectorSettings{Network: network})
+	case coredata.ConnectorProviderUniFi:
+		if input.UnifiConsoleID == nil || *input.UnifiConsoleID == "" {
+			return nil, fmt.Errorf("cannot create unifi connector: unifiConsoleId is required")
+		}
+
+		// The console ID becomes a path segment on api.ui.com.
+		consoleID, err := drivers.UniFiConsoleID(*input.UnifiConsoleID)
+		if err != nil {
+			return nil, fmt.Errorf("cannot create unifi connector: unifiConsoleId must be a UniFi console ID")
+		}
+
+		return json.Marshal(&coredata.UniFiConnectorSettings{ConsoleID: consoleID})
 	case coredata.ConnectorProviderRetool:
 		// Optional: Retool Cloud routes every organization through the shared
 		// api.retool.com gateway, so only a self-hosted customer has a URL to
@@ -350,7 +362,7 @@ func apiKeyConnectorSettings(input types.CreateAPIKeyConnectorInput) (json.RawMe
 		// stored value is the bare org domain (e.g. "acme.okta.com"). Use a
 		// static error message — this string is surfaced verbatim to the
 		// client and must never echo the operator-supplied input.
-		domain, err := connector.NormalizeOktaDomain(*input.OktaDomain)
+		domain, err := connectorprotocol.NormalizeOktaDomain(*input.OktaDomain)
 		if err != nil {
 			return nil, fmt.Errorf("cannot create okta connector: oktaDomain must be a valid Okta domain (e.g. acme.okta.com)")
 		}
@@ -393,6 +405,21 @@ func apiKeyConnectorSettings(input types.CreateAPIKeyConnectorInput) (json.RawMe
 		}
 
 		return json.Marshal(&coredata.ScalewayConnectorSettings{OrganizationID: *input.ScalewayOrganizationID})
+	case coredata.ConnectorProviderDatadog:
+		site := ""
+		if input.DatadogSite != nil {
+			site = strings.ToUpper(strings.TrimSpace(*input.DatadogSite))
+		}
+
+		// The site selects the API host and is not discoverable from the
+		// token; resolving it against the fixed allow-list keeps an
+		// unexpected value from reaching a URL.
+		domain, ok := connectorprotocol.DatadogAPIDomain(site)
+		if !ok {
+			return nil, fmt.Errorf("cannot create datadog connector: datadogSite must be a known Datadog site")
+		}
+
+		return json.Marshal(&coredata.DatadogConnectorSettings{Region: site, Domain: domain})
 	case coredata.ConnectorProviderSegment:
 		region := ""
 		if input.SegmentRegion != nil {
@@ -426,13 +453,23 @@ func clientCredentialsConnectorSettings(input types.CreateClientCredentialsConne
 	switch input.Provider {
 	case coredata.ConnectorProviderOnePassword:
 		if input.OnePasswordAccountID == nil || *input.OnePasswordAccountID == "" ||
-			input.OnePasswordRegion == nil || *input.OnePasswordRegion == "" {
+			input.OnePasswordRegion == nil || strings.TrimSpace(*input.OnePasswordRegion) == "" {
 			return nil, fmt.Errorf("cannot create 1password connector: onePasswordAccountId and onePasswordRegion are required")
 		}
 
+		region := strings.ToUpper(strings.TrimSpace(*input.OnePasswordRegion))
+		if !drivers.IsOnePasswordRegion(region) {
+			return nil, fmt.Errorf("cannot create 1password connector: onePasswordRegion must be US, EU, CA or ENT")
+		}
+
+		accountID := strings.ToUpper(strings.TrimSpace(*input.OnePasswordAccountID))
+		if !drivers.IsOnePasswordAccountID(accountID) {
+			return nil, fmt.Errorf("cannot create 1password connector: onePasswordAccountId must be the 26-character account ID")
+		}
+
 		return json.Marshal(&coredata.OnePasswordUsersAPISettings{
-			AccountID: *input.OnePasswordAccountID,
-			Region:    *input.OnePasswordRegion,
+			AccountID: accountID,
+			Region:    region,
 		})
 	}
 
@@ -440,8 +477,7 @@ func clientCredentialsConnectorSettings(input types.CreateClientCredentialsConne
 }
 
 // pinnedClientCredentialsTokenURL returns the token endpoint a provider fixes
-// at compile time, or "" when its token host varies per connection and only
-// the customer can supply it.
+// at compile time, or "" when it derives one from each connector's settings.
 func pinnedClientCredentialsTokenURL(reg *provider.Registration) string {
 	if reg == nil || !reg.SupportsClientCredentials() {
 		return ""
@@ -453,16 +489,23 @@ func pinnedClientCredentialsTokenURL(reg *provider.Registration) string {
 // clientCredentialsScope decides which scope a client-credentials connector
 // requests. A provider that declares scopes wins outright: the registration
 // already knows what the grant needs, and the customer has no way to know
-// better. Only a provider that declares none falls back to the input.
+// better. So does one that derives its token endpoint, whose request sends no
+// scope. Only the rest fall back to the input.
 // A token endpoint may require one: OVHcloud answers invalid_scope with none.
 func clientCredentialsScope(
 	registry *provider.Registry,
 	p coredata.ConnectorProvider,
 	supplied *string,
 ) string {
-	if reg, ok := registry.Get(p); ok && reg.OAuth2 != nil {
-		if scope := connector.FormatScopeString(reg.OAuth2.Scopes); scope != "" {
-			return scope
+	if reg, ok := registry.Get(p); ok {
+		if reg.DerivesClientCredentialsTokenURL() {
+			return ""
+		}
+
+		if reg.OAuth2 != nil {
+			if scope := connectorprotocol.FormatScopeString(reg.OAuth2.Scopes); scope != "" {
+				return scope
+			}
 		}
 	}
 
@@ -474,43 +517,18 @@ func clientCredentialsScope(
 }
 
 // clientCredentialsTokenURL decides which token endpoint a client-credentials
-// connector will POST its client secret to.
-//
-// A provider that pins one wins outright and the client-supplied value is
-// discarded: the server already knows the URL and the customer has no way to
-// know a better one. Only a provider whose token host varies per connection
-// falls back to the input, and that value is checked to be an absolute https
-// URL first — it is the address a client secret is sent to, and nothing else
-// in the request constrains it.
-func clientCredentialsTokenURL(
-	registry *provider.Registry,
-	p coredata.ConnectorProvider,
-	supplied *string,
-) (string, error) {
-	// An unregistered provider has no registration to consult, so there is no
-	// basis for deciding whether it pins an endpoint. Trusting client input
-	// here would let an unknown provider name a token endpoint freely.
-	reg, ok := registry.Get(p)
-	if !ok {
-		return "", fmt.Errorf("unknown connector provider")
+// connector will POST its client secret to: the one its registration pins, or
+// derives from the settings the connector is created with. The customer never
+// names it, so a client-supplied tokenUrl is ignored.
+func clientCredentialsTokenURL(registry *provider.Registry, c *coredata.Connector) (string, error) {
+	reg, ok := registry.Get(c.Provider)
+	if !ok || !reg.SupportsClientCredentials() {
+		return "", fmt.Errorf("provider does not support client credentials")
 	}
 
-	if pinned := pinnedClientCredentialsTokenURL(reg); pinned != "" {
-		return pinned, nil
-	}
-
-	if supplied == nil || strings.TrimSpace(*supplied) == "" {
-		return "", fmt.Errorf("tokenUrl is required for this provider")
-	}
-
-	tokenURL := strings.TrimSpace(*supplied)
-
-	// Hostname() rather than Host: "https://:443/token" parses with a non-empty
-	// Host that carries only a port, which would persist a token endpoint the
-	// exchange can never reach.
-	parsed, err := url.Parse(tokenURL)
-	if err != nil || parsed.Scheme != "https" || parsed.Hostname() == "" {
-		return "", fmt.Errorf("tokenUrl must be an absolute https URL")
+	tokenURL, err := reg.ClientCredentialsTokenURL(c)
+	if err != nil {
+		return "", fmt.Errorf("cannot derive the token endpoint from the connector settings")
 	}
 
 	return tokenURL, nil

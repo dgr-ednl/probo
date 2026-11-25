@@ -32,7 +32,7 @@ import (
 )
 
 const createMutation = `
-mutation($input: CreateBusinessFunctionInput!) {
+mutation BusinessFunctionCreate($input: CreateBusinessFunctionInput!) {
   createBusinessFunction(input: $input) {
     businessFunctionEdge {
       node {
@@ -108,12 +108,9 @@ func NewCmdCreate(f *cmdutil.Factory) *cobra.Command {
 				cmdutil.TokenRefreshOption(cfg, host, hc),
 			)
 
-			if flagOrg == "" {
-				flagOrg = hc.Organization
-			}
-
-			if flagOrg == "" {
-				return fmt.Errorf("organization is required; pass --org or set a default with 'prb auth login'")
+			flagOrg, err = cmdutil.ResolveOrganization(flagOrg, hc.Organization)
+			if err != nil {
+				return err
 			}
 
 			if f.IOStreams.IsInteractive() {
@@ -280,7 +277,7 @@ func NewCmdCreate(f *cmdutil.Factory) *cobra.Command {
 		},
 	}
 
-	cmd.Flags().StringVar(&flagOrg, "org", "", "Organization ID")
+	cmdutil.AddOrganizationFlag(cmd, &flagOrg, "Organization ID")
 	cmd.Flags().StringVar(&flagName, "name", "", "Business function name (required)")
 	cmd.Flags().StringVar(&flagClassification, "classification", "", "Classification: CRITICAL, IMPORTANT, SECONDARY, STANDARD (required)")
 	cmd.Flags().IntVar(&flagMTDMinutes, "mtd-minutes", 0, "Maximum tolerable downtime in minutes (required)")

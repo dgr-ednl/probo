@@ -40,11 +40,14 @@ import { Cloudflare } from "./Cloudflare";
 import { Crisp } from "./Crisp";
 import { Cursor } from "./Cursor";
 import { Datadog } from "./Datadog";
+import { Daytona } from "./Daytona";
 import { Deepgram } from "./Deepgram";
 import { DocuSign } from "./DocuSign";
 import { Dotfile } from "./Dotfile";
+import { ElasticCloud } from "./ElasticCloud";
 import { ElevenLabs } from "./ElevenLabs";
 import { Figma } from "./Figma";
+import { Front } from "./Front";
 import { GCP } from "./GCP";
 import { GitHub } from "./GitHub";
 import { GitLab } from "./GitLab";
@@ -73,6 +76,7 @@ import { OpenAI } from "./OpenAI";
 import { OpenRouter } from "./OpenRouter";
 import { OVHcloud } from "./OVHcloud";
 import { PagerDuty } from "./PagerDuty";
+import { PlanetScale } from "./PlanetScale";
 import { PostHog } from "./PostHog";
 import { Pylon } from "./Pylon";
 import { Qovery } from "./Qovery";
@@ -91,6 +95,7 @@ import { Supabase } from "./Supabase";
 import { Tailscale } from "./Tailscale";
 import { Tally } from "./Tally";
 import { Twingate } from "./Twingate";
+import { UniFi } from "./UniFi";
 import { UpCloud } from "./UpCloud";
 import { Vercel } from "./Vercel";
 import { Yousign } from "./Yousign";
@@ -117,11 +122,14 @@ const thirdParties: Record<string, FC<ComponentProps<"svg">>> = {
   CRISP: Crisp,
   CURSOR: Cursor,
   DATADOG: Datadog,
+  DAYTONA: Daytona,
   DEEPGRAM: Deepgram,
   DOCUSIGN: DocuSign,
   DOTFILE: Dotfile,
+  ELASTIC_CLOUD: ElasticCloud,
   ELEVENLABS: ElevenLabs,
   FIGMA: Figma,
+  FRONT: Front,
   GCP: GCP,
   GITHUB: GitHub,
   GITLAB: GitLab,
@@ -136,6 +144,7 @@ const thirdParties: Record<string, FC<ComponentProps<"svg">>> = {
   INTERCOM: Intercom,
   LANGFUSE: Langfuse,
   LINEAR: Linear,
+  LINEAR_SYNC: Linear,
   MERCURY: Mercury,
   METABASE: Metabase,
   MICROSOFT: Microsoft,
@@ -153,7 +162,9 @@ const thirdParties: Record<string, FC<ComponentProps<"svg">>> = {
   OPENAI: OpenAI,
   OPENROUTER: OpenRouter,
   OVHCLOUD: OVHcloud,
+  OVHCLOUD_US: OVHcloud,
   PAGERDUTY: PagerDuty,
+  PLANETSCALE: PlanetScale,
   POSTHOG: PostHog,
   PYLON: Pylon,
   QOVERY: Qovery,
@@ -172,6 +183,7 @@ const thirdParties: Record<string, FC<ComponentProps<"svg">>> = {
   TAILSCALE: Tailscale,
   TALLY: Tally,
   TWINGATE: Twingate,
+  UNIFI: UniFi,
   UPCLOUD: UpCloud,
   VERCEL: Vercel,
   YOUSIGN: Yousign,

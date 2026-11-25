@@ -19,38 +19,24 @@
 // SOFTWARE.
 
 import { usePageTitle } from "@probo/hooks";
-import { Button, PageHeader, ThirdPartyLogo, useToast } from "@probo/ui";
-import { Callout } from "@probo/ui/src/v2/Callout/Callout";
-import { useEffect, type ReactNode } from "react";
-import { Trans, useTranslation } from "react-i18next";
+import useToast from "@probo/ui/src/v2/Toaster/useToast";
+import { useEffect, useRef } from "react";
+import { useTranslation } from "react-i18next";
 import { graphql, type PreloadedQuery, usePreloadedQuery } from "react-relay";
-import { Link, useSearchParams } from "react-router";
+import { useSearchParams } from "react-router";
 
 import type { IntegrationsPageQuery } from "#/__generated__/core/IntegrationsPageQuery.graphql";
-import { useOrganizationId } from "#/hooks/useOrganizationId";
 import { NotFoundError } from "#/lib/relay/errors";
 
-import { ConnectorListItem } from "./_components/ConnectorListItem";
-import { ConnectorProviderListItem } from "./_components/ConnectorProviderListItem";
-import { connectProviderPath } from "./_lib/integrationPath";
-import { integrationSection, integrationsPage } from "./variants";
+import { IntegrationsConnectors } from "./_components/IntegrationsConnectors";
 
 export const integrationsPageQuery = graphql`
-  query IntegrationsPageQuery($organizationId: ID!) {
-    accessReviewDrivers {
-      provider
-      displayName
-      ...ConnectorProviderListItem_provider
-    }
+  query IntegrationsPageQuery($organizationId: ID!, $filter: ConnectorFilter) {
+    ...IntegrationsConnectors_query
     organization: node(id: $organizationId) {
       __typename
       ... on Organization {
-        canCreateSource: permission(action: "access-review:source:create")
-        connectors {
-          id
-          provider
-          ...ConnectorListItem_connector
-        }
+        ...IntegrationsConnectors_organization @arguments(filter: $filter)
       }
     }
   }
@@ -62,167 +48,73 @@ interface IntegrationsPageProps {
 
 export function IntegrationsPage({ queryRef }: IntegrationsPageProps) {
   const { t } = useTranslation("organizations/settings/integrations");
-  const organizationId = useOrganizationId();
-  const { organization, accessReviewDrivers }
-    = usePreloadedQuery<IntegrationsPageQuery>(integrationsPageQuery, queryRef);
-
-  const { toast } = useToast();
+  const toast = useToast();
   const [searchParams, setSearchParams] = useSearchParams();
-  const callbackError = searchParams.get("error");
-
-  useEffect(() => {
-    if (callbackError) {
-      toast({
-        title: t("listPage.messages.error", { defaultValue: "Connection error" }),
-        description: callbackError,
-        variant: "error",
-      });
-      setSearchParams(
-        prev => {
-          const next = new URLSearchParams(prev);
-          next.delete("error");
-          return next;
-        },
-        { replace: true },
-      );
-    }
-  }, [callbackError, setSearchParams, t, toast]);
+  const data = usePreloadedQuery<IntegrationsPageQuery>(integrationsPageQuery, queryRef);
+  const { organization } = data;
 
   usePageTitle(t("listPage.title"));
+
+  const callbackConnectorId = searchParams.get("connector_id");
+  const callbackError = searchParams.get("error");
+  // useToast() returns a new object whenever a toast is added. Listing it
+  // in the effect deps re-enters this callback and adds another toast until
+  // React hits its maximum update depth.
+  const handledOAuthCallback = useRef(false);
+
+  useEffect(() => {
+    if (handledOAuthCallback.current) {
+      return;
+    }
+
+    if (callbackConnectorId) {
+      handledOAuthCallback.current = true;
+
+      if (callbackError) {
+        toast.add({
+          title: t("listPage.messages.error"),
+          description: callbackError,
+          type: "error",
+        });
+      }
+
+      setSearchParams((params) => {
+        params.delete("connector_id");
+        params.delete("provider");
+        params.delete("error");
+        return params;
+      }, { replace: true });
+      return;
+    }
+
+    if (callbackError) {
+      handledOAuthCallback.current = true;
+      toast.add({
+        title: t("listPage.messages.error"),
+        description: callbackError,
+        type: "error",
+      });
+      setSearchParams((params) => {
+        params.delete("error");
+        return params;
+      }, { replace: true });
+    }
+  }, [
+    callbackConnectorId,
+    callbackError,
+    setSearchParams,
+    t,
+    toast,
+  ]);
 
   if (organization.__typename !== "Organization") {
     throw new NotFoundError(t("listPage.notFound"));
   }
 
-  const connectors = organization.connectors;
-  const connected = new Set(connectors.map(({ provider }) => provider));
-  const hasGoogleDrive = connected.has("GOOGLE_DRIVE");
-  const availableProviders = accessReviewDrivers
-    .filter(({ provider }) => !connected.has(provider))
-    .sort((a, b) => a.displayName.localeCompare(b.displayName));
-
-  const { root, sections } = integrationsPage();
-  const { item, content, trailing } = integrationSection();
-
   return (
-    <div className={root()}>
-      <PageHeader
-        title={t("listPage.title")}
-        description={t("listPage.description")}
-      />
-
-      <div className={sections()}>
-        <IntegrationSection
-          title={t("listPage.sections.connected")}
-          count={connectors.length}
-          empty={t("listPage.emptyConnected")}
-        >
-          {connectors.map(connector => (
-            <ConnectorListItem key={connector.id} connectorKey={connector} />
-          ))}
-        </IntegrationSection>
-
-        {organization.canCreateSource && (
-          <IntegrationSection
-            title={t("listPage.sections.available")}
-            count={availableProviders.length + (!hasGoogleDrive ? 1 : 0)}
-            empty={t("listPage.emptyAvailable")}
-            notice={(
-              <Callout color="sky">
-                <Trans
-                  ns="organizations/settings/integrations"
-                  i18nKey="listPage.connectElsewhere"
-                  components={{
-                    connections: (
-                      <Link
-                        to={connectProviderPath(organizationId)}
-                        className="font-medium underline hover:no-underline"
-                      />
-                    ),
-                  }}
-                />
-              </Callout>
-            )}
-          >
-            {!hasGoogleDrive && (
-              <li className={item()}>
-                <ThirdPartyLogo
-                  thirdParty="GOOGLE_DRIVE"
-                  className="size-6 shrink-0"
-                />
-                <div className={content()}>
-                  <span className="text-sm font-medium text-txt-primary">
-                    Google Drive
-                  </span>
-                  <span className="text-xs text-txt-secondary">
-                    {t("listPage.googleDrive.description")}
-                  </span>
-                </div>
-                <div className={trailing()}>
-                  <Button
-                    variant="primary"
-                    onClick={() => {
-                      const continueUrl = encodeURIComponent(window.location.href);
-                      window.location.href = `/api/console/v1/connectors/initiate?provider=GOOGLE_DRIVE&organization_id=${organizationId}&continue=${continueUrl}&continue_url=${continueUrl}`;
-                    }}
-                  >
-                    {t("listPage.actions.connect")}
-                  </Button>
-                </div>
-              </li>
-            )}
-            {availableProviders.map(provider => (
-              <ConnectorProviderListItem
-                key={provider.provider}
-                providerKey={provider}
-              />
-            ))}
-          </IntegrationSection>
-        )}
-      </div>
-    </div>
-  );
-}
-
-function IntegrationSection({
-  title,
-  count,
-  empty,
-  notice,
-  children,
-}: {
-  title: string;
-  count: number;
-  empty: string;
-  notice?: ReactNode;
-  children: ReactNode;
-}) {
-  const {
-    root,
-    header,
-    title: titleClass,
-    count: countClass,
-    list,
-    item,
-    description,
-  } = integrationSection();
-
-  return (
-    <section className={root()}>
-      <div className={header()}>
-        <h2 className={titleClass()}>{title}</h2>
-        <span className={countClass()}>{count}</span>
-      </div>
-      {notice}
-      <ul className={list()}>
-        {count > 0
-          ? children
-          : (
-              <li className={item()}>
-                <span className={description()}>{empty}</span>
-              </li>
-            )}
-      </ul>
-    </section>
+    <IntegrationsConnectors
+      queryKey={data}
+      organizationKey={organization}
+    />
   );
 }

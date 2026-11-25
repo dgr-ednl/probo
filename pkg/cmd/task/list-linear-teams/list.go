@@ -21,7 +21,6 @@
 package listlinearteams
 
 import (
-	"encoding/json"
 	"fmt"
 
 	"github.com/spf13/cobra"
@@ -30,7 +29,7 @@ import (
 )
 
 const listQuery = `
-query($id: ID!, $first: Int, $after: String, $query: String) {
+query TaskListLinearTeams($id: ID!, $first: Int, $after: String, $query: String) {
   node(id: $id) {
     __typename
     ... on Organization {
@@ -62,6 +61,7 @@ func NewCmdListLinearTeams(f *cmdutil.Factory) *cobra.Command {
 	var (
 		flagQuery string
 		flagLimit int
+		flagAfter string
 	)
 
 	cmd := &cobra.Command{
@@ -73,23 +73,10 @@ func NewCmdListLinearTeams(f *cmdutil.Factory) *cobra.Command {
 				return err
 			}
 
-			cfg, err := f.Config()
+			client, _, err := f.GraphQLClient(cmdutil.ConsoleEndpoint)
 			if err != nil {
 				return err
 			}
-
-			host, hc, err := cfg.DefaultHost()
-			if err != nil {
-				return err
-			}
-
-			client := api.NewClient(
-				host,
-				hc.Token,
-				"/api/console/v1/graphql",
-				cfg.HTTPTimeoutDuration(),
-				cmdutil.TokenRefreshOption(cfg, host, hc),
-			)
 
 			variables := map[string]any{
 				"id": args[0],
@@ -98,32 +85,20 @@ func NewCmdListLinearTeams(f *cmdutil.Factory) *cobra.Command {
 				variables["query"] = flagQuery
 			}
 
-			teams, _, err := api.Paginate(
+			// LinearTeamConnection has no totalCount; Linear's team search
+			// does not report one. Pass len(teams) as the total so the
+			// "Showing N of M" line never prints and only Next cursor does.
+			teams, _, nextCursor, err := api.Paginate(
 				client,
 				listQuery,
 				variables,
 				flagLimit,
-				func(data json.RawMessage) (*api.Connection[linearTeam], error) {
-					var resp struct {
-						Node *struct {
-							Typename    string                     `json:"__typename"`
-							LinearTeams api.Connection[linearTeam] `json:"linearTeams"`
-						} `json:"node"`
-					}
-					if err := json.Unmarshal(data, &resp); err != nil {
-						return nil, fmt.Errorf("cannot parse Linear teams: %w", err)
-					}
-
-					if resp.Node == nil {
-						return nil, fmt.Errorf("organization %s not found", args[0])
-					}
-
-					if resp.Node.Typename != "Organization" {
-						return nil, fmt.Errorf("expected Organization node, got %s", resp.Node.Typename)
-					}
-
-					return &resp.Node.LinearTeams, nil
-				},
+				flagAfter,
+				api.NodeConnection[linearTeam](
+					"linearTeams",
+					"Organization",
+					fmt.Sprintf("organization %s not found", args[0]),
+				),
 			)
 			if err != nil {
 				return fmt.Errorf("cannot list Linear teams: %w", err)
@@ -132,6 +107,8 @@ func NewCmdListLinearTeams(f *cmdutil.Factory) *cobra.Command {
 			if len(teams) == 0 {
 				_, _ = fmt.Fprintln(f.IOStreams.Out, "No Linear teams found.")
 
+				cmdutil.WritePageFooter(f.IOStreams, 0, 0, "teams", nextCursor)
+
 				return nil
 			}
 
@@ -139,12 +116,15 @@ func NewCmdListLinearTeams(f *cmdutil.Factory) *cobra.Command {
 				_, _ = fmt.Fprintf(f.IOStreams.Out, "%s\t%s\t%s\n", team.ID, team.Key, team.Name)
 			}
 
+			cmdutil.WritePageFooter(f.IOStreams, len(teams), len(teams), "teams", nextCursor)
+
 			return nil
 		},
 	}
 
 	cmd.Flags().StringVar(&flagQuery, "query", "", "Search teams by name or key")
 	cmd.Flags().IntVarP(&flagLimit, "limit", "L", 30, "Maximum number of teams to list")
+	cmdutil.AddAfterFlag(cmd, &flagAfter)
 
 	return cmd
 }

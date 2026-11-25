@@ -30,7 +30,6 @@ import * as getVersionOp from './getVersion.operation';
 import * as getLatestPublishedVersionIdOp from './getLatestPublishedVersionId.operation';
 import * as getAllVersionsOp from './getAllVersions.operation';
 import * as updateVersionOp from './updateVersion.operation';
-import * as deleteDraftVersionOp from './deleteDraftVersion.operation';
 import * as publishOp from './publish.operation';
 import * as voidApprovalOp from './voidApproval.operation';
 import * as getSignatureOp from './getSignature.operation';
@@ -41,6 +40,8 @@ import * as getApprovalQuorumOp from './getApprovalQuorum.operation';
 import * as getAllApprovalQuorumsOp from './getAllApprovalQuorums.operation';
 import * as getApprovalDecisionOp from './getApprovalDecision.operation';
 import * as getAllApprovalDecisionsOp from './getAllApprovalDecisions.operation';
+import * as getPendingApprovalsOp from './getPendingApprovals.operation';
+import * as getPendingSignaturesOp from './getPendingSignatures.operation';
 import * as linkGoogleDriveOp from './linkGoogleDrive.operation';
 import * as syncGoogleDriveOp from './syncGoogleDrive.operation';
 
@@ -79,12 +80,6 @@ export const description: INodeProperties[] = [
 				value: 'delete',
 				description: 'Delete a document',
 				action: 'Delete a document',
-			},
-			{
-				name: 'Delete Draft Version',
-				value: 'deleteDraftVersion',
-				description: 'Delete a draft document version',
-				action: 'Delete a draft document version',
 			},
 			{
 				name: 'Get',
@@ -141,6 +136,18 @@ export const description: INodeProperties[] = [
 				action: 'Get many document versions',
 			},
 			{
+				name: 'Get Pending Approvals',
+				value: 'getPendingApprovals',
+				description: 'Get approval decisions that are still waiting',
+				action: 'Get pending document approvals',
+			},
+			{
+				name: 'Get Pending Signatures',
+				value: 'getPendingSignatures',
+				description: 'Get signature requests that are still waiting',
+				action: 'Get pending document signatures',
+			},
+			{
 				name: 'Get Signature',
 				value: 'getSignature',
 				description: 'Get a document version signature',
@@ -156,7 +163,7 @@ export const description: INodeProperties[] = [
 				name: 'Link Google Drive Document',
 				value: 'linkGoogleDrive',
 				description: 'Link a Google Drive file as a document',
-				action: 'Link a Google Drive document',
+				action: 'Link a google drive document',
 			},
 			{
 				name: 'Publish',
@@ -174,7 +181,7 @@ export const description: INodeProperties[] = [
 				name: 'Sync Google Drive Document',
 				value: 'syncGoogleDrive',
 				description: 'Sync latest content and PDF from Google Drive for a linked document',
-				action: 'Sync a Google Drive document',
+				action: 'Sync a google drive document',
 			},
 			{
 				name: 'Unarchive',
@@ -214,7 +221,6 @@ export const description: INodeProperties[] = [
 	...getLatestPublishedVersionIdOp.description,
 	...getAllVersionsOp.description,
 	...updateVersionOp.description,
-	...deleteDraftVersionOp.description,
 	...publishOp.description,
 	...voidApprovalOp.description,
 	...getSignatureOp.description,
@@ -225,6 +231,8 @@ export const description: INodeProperties[] = [
 	...getAllApprovalQuorumsOp.description,
 	...getApprovalDecisionOp.description,
 	...getAllApprovalDecisionsOp.description,
+	...getPendingApprovalsOp.description,
+	...getPendingSignaturesOp.description,
 	...linkGoogleDriveOp.description,
 	...syncGoogleDriveOp.description,
 ];
@@ -241,7 +249,6 @@ export {
 	getLatestPublishedVersionIdOp as getLatestPublishedVersionId,
 	getAllVersionsOp as getAllVersions,
 	updateVersionOp as updateVersion,
-	deleteDraftVersionOp as deleteDraftVersion,
 	publishOp as publish,
 	voidApprovalOp as voidApproval,
 	getSignatureOp as getSignature,
@@ -252,6 +259,8 @@ export {
 	getAllApprovalQuorumsOp as getAllApprovalQuorums,
 	getApprovalDecisionOp as getApprovalDecision,
 	getAllApprovalDecisionsOp as getAllApprovalDecisions,
+	getPendingApprovalsOp as getPendingApprovals,
+	getPendingSignaturesOp as getPendingSignatures,
 	linkGoogleDriveOp as linkGoogleDrive,
 	syncGoogleDriveOp as syncGoogleDrive,
 };

@@ -29,6 +29,7 @@ import (
 	"go.gearno.de/kit/httpserver"
 	"go.gearno.de/kit/log"
 	"go.probo.inc/probo/pkg/connector"
+	"go.probo.inc/probo/pkg/connectorprotocol"
 	"go.probo.inc/probo/pkg/coredata"
 	"go.probo.inc/probo/pkg/gid"
 	"go.probo.inc/probo/pkg/iam"
@@ -45,11 +46,12 @@ func handleConnectorInitiate(
 	logger *log.Logger,
 	proboSvc *probo.Service,
 	iamSvc *iam.Service,
-	connectorRegistry *connector.Registry,
+	connectorRegistry *connectorprotocol.Registry,
 	safeRedirect *saferedirect.SafeRedirect,
 ) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		provider := r.URL.Query().Get("provider")
+		requestedProtocol := r.URL.Query().Get("protocol")
 
 		continueURL := r.URL.Query().Get("continue")
 		if continueURL == "" {
@@ -82,11 +84,6 @@ func handleConnectorInitiate(
 			return
 		}
 
-		if authn.APIKeyFromContext(r.Context()) != nil {
-			fail(http.StatusBadRequest, fmt.Errorf("api key authentication cannot be used for this endpoint"))
-			return
-		}
-
 		identity := authn.IdentityFromContext(r.Context())
 		if identity == nil {
 			fail(http.StatusUnauthorized, fmt.Errorf("authentication required"))
@@ -116,103 +113,111 @@ func handleConnectorInitiate(
 			return
 		}
 
-		if saConnRaw, err := connectorRegistry.Lookup(provider, connector.ProtocolServiceAccount); err == nil {
-			if saConnector, ok := saConnRaw.(*connector.ServiceAccountConnector); ok {
-				if connectorProvider == coredata.ConnectorProviderGoogleDrive {
-					driveSvc, err := drive.NewService(
-						r.Context(),
-						option.WithCredentialsJSON([]byte(saConnector.CredentialsJSON)),
-						option.WithScopes(drive.DriveReadonlyScope),
-					)
-					if err != nil {
-						fail(http.StatusBadRequest, fmt.Errorf("invalid Google Drive service account credentials: %w", err))
+		_, oauthConfiguredErr := connectorRegistry.Lookup(provider, connectorprotocol.ProtocolOAuth2)
+		useServiceAccount := requestedProtocol == string(connectorprotocol.ProtocolServiceAccount) ||
+			(requestedProtocol == "" && oauthConfiguredErr != nil)
+
+		if useServiceAccount {
+			if saConnRaw, err := connectorRegistry.Lookup(provider, connectorprotocol.ProtocolServiceAccount); err == nil {
+				if saConnector, ok := saConnRaw.(*connectorprotocol.ServiceAccountConnector); ok {
+					if connectorProvider == coredata.ConnectorProviderGoogleDrive {
+						driveSvc, err := drive.NewService(
+							r.Context(),
+							option.WithCredentialsJSON([]byte(saConnector.CredentialsJSON)),
+							option.WithScopes(drive.DriveReadonlyScope),
+						)
+						if err != nil {
+							fail(http.StatusBadRequest, fmt.Errorf("invalid Google Drive service account credentials: %w", err))
+							return
+						}
+
+						_, err = driveSvc.Files.List().
+							PageSize(1).
+							SupportsAllDrives(true).
+							IncludeItemsFromAllDrives(true).
+							Corpora("allDrives").
+							Context(r.Context()).
+							Do()
+						if err != nil {
+							fail(http.StatusBadRequest, fmt.Errorf("cannot access Google Drive with service account: %w", err))
+							return
+						}
+					}
+
+					existing, err := loadExistingConnector(r, proboSvc, scope)
+					if err != nil && !errors.Is(err, coredata.ErrResourceNotFound) {
+						fail(http.StatusBadRequest, err)
 						return
 					}
 
-					_, err = driveSvc.Files.List().
-						PageSize(1).
-						SupportsAllDrives(true).
-						IncludeItemsFromAllDrives(true).
-						Corpora("allDrives").
-						Context(r.Context()).
-						Do()
-					if err != nil {
-						fail(http.StatusBadRequest, fmt.Errorf("cannot access Google Drive with service account: %w", err))
-						return
-					}
-				}
-
-				existing, err := loadExistingConnector(r, proboSvc, scope)
-				if err != nil && !errors.Is(err, coredata.ErrResourceNotFound) {
-					fail(http.StatusBadRequest, err)
-					return
-				}
-
-				if existing == nil {
-					allConns, err := proboSvc.Connectors.ListAllForOrganizationID(r.Context(), scope, organizationID)
-					if err == nil {
-						for _, c := range allConns {
-							if c.Provider == connectorProvider {
-								existing, _ = proboSvc.Connectors.GetWithConnection(r.Context(), scope, c.ID)
-								break
+					if existing == nil {
+						allConns, err := proboSvc.Connectors.ListAllForOrganizationID(r.Context(), scope, organizationID, nil)
+						if err == nil {
+							for _, c := range allConns {
+								if c.Provider == connectorProvider {
+									existing, _ = proboSvc.Connectors.GetWithConnection(r.Context(), scope, c.ID)
+									break
+								}
 							}
 						}
 					}
-				}
 
-				connObj := &connector.ServiceAccountConnection{
-					FolderID: saConnector.FolderID,
-				}
+					connObj := &connectorprotocol.ServiceAccountConnection{
+						FolderID: saConnector.FolderID,
+					}
 
-				if existing != nil {
-					_, err = proboSvc.Connectors.Reconnect(r.Context(), scope, probo.ReconnectConnectorRequest{
-						ConnectorID:    existing.ID,
-						OrganizationID: organizationID,
-						Provider:       connectorProvider,
-						Connection:     connObj,
-					})
-					if err != nil {
-						logger.ErrorCtx(r.Context(), "cannot reconnect service account connector", log.Error(err))
-						fail(http.StatusInternalServerError, fmt.Errorf("cannot reconnect connector: %w", err))
+					if existing != nil {
+						_, err = proboSvc.Connectors.Reconnect(r.Context(), scope, connector.ReconnectConnectorRequest{
+							ConnectorID:    existing.ID,
+							OrganizationID: organizationID,
+							Provider:       connectorProvider,
+							Connection:     connObj,
+						})
+						if err != nil {
+							logger.ErrorCtx(r.Context(), "cannot reconnect service account connector", log.Error(err))
+							fail(http.StatusInternalServerError, fmt.Errorf("cannot reconnect connector: %w", err))
+							return
+						}
+					} else {
+						name, err := initiateConnectorName(r, false)
+						if err != nil {
+							fail(http.StatusBadRequest, err)
+							return
+						}
+
+						_, err = proboSvc.Connectors.Create(r.Context(), scope, connector.CreateConnectorRequest{
+							OrganizationID: organizationID,
+							Name:           name,
+							Provider:       connectorProvider,
+							Protocol:       coredata.ConnectorProtocolServiceAccount,
+							Connection:     connObj,
+						})
+						if err != nil {
+							logger.ErrorCtx(r.Context(), "cannot create service account connector", log.Error(err))
+							fail(http.StatusInternalServerError, fmt.Errorf("cannot create connector: %w", err))
+							return
+						}
+					}
+
+					if continueURL != "" && safeRedirect != nil {
+						safeRedirect.Redirect(w, r, continueURL, "/", http.StatusSeeOther)
 						return
 					}
-				} else {
-					_, err = proboSvc.Connectors.Create(r.Context(), scope, probo.CreateConnectorRequest{
-						OrganizationID: organizationID,
-						Provider:       connectorProvider,
-						Protocol:       coredata.ConnectorProtocolServiceAccount,
-						Connection:     connObj,
-					})
-					if err != nil {
-						logger.ErrorCtx(r.Context(), "cannot create service account connector", log.Error(err))
-						fail(http.StatusInternalServerError, fmt.Errorf("cannot create connector: %w", err))
-						return
-					}
-				}
 
-				if continueURL != "" && safeRedirect != nil {
-					safeRedirect.Redirect(w, r, continueURL, "/", http.StatusSeeOther)
+					http.Redirect(w, r, fmt.Sprintf("/organizations/%s", organizationID), http.StatusSeeOther)
 					return
 				}
-
-				http.Redirect(w, r, fmt.Sprintf("/organizations/%s", organizationID), http.StatusSeeOther)
-				return
 			}
 		}
 
-		if _, err := connectorRegistry.Lookup(provider, connector.ProtocolOAuth2); err != nil {
-			fail(http.StatusBadRequest, fmt.Errorf("provider %q is not configured on this server (missing OAuth2 or Service Account credentials)", provider))
+		if oauthConfiguredErr != nil {
+			fail(http.StatusBadRequest, fmt.Errorf("unsupported provider: %q", provider))
 			return
 		}
 
 		requestedScopes := r.URL.Query()["scope"]
 		prb := proboSvc
 
-		// Look up the connector this flow reconnects, if any, so we can
-		// union its stored scopes into the new auth request.
-		// Cross-org/provider/protocol mismatches are caught inside
-		// Reconnect at callback time; this handler only needs the scope
-		// set.
 		existing, err := loadExistingConnector(r, prb, scope)
 		if err != nil {
 			if errors.Is(err, coredata.ErrResourceNotFound) {
@@ -226,17 +231,22 @@ func handleConnectorInitiate(
 			}
 
 			logger.ErrorCtx(r.Context(), "cannot look up existing connector", log.Error(err))
-			fail(http.StatusInternalServerError, fmt.Errorf("cannot look up existing connector: %w", err))
+			fail(http.StatusInternalServerError, fmt.Errorf("internal error"))
 
 			return
 		}
 
-		// Hand the earlier grant to the connector rather than unioning it
-		// here: whether a reconnect may widen the request or must ask for
-		// exactly the registered scopes is a per-provider OAuth trait. No
-		// short-circuit either way — every reconnect runs the full OAuth
-		// flow so revoked or stale tokens are never silently reused.
-		opts := connector.InitiateOptions{Scopes: requestedScopes, Site: r.URL.Query().Get("site")}
+		name, err := initiateConnectorName(r, existing != nil)
+		if err != nil {
+			fail(http.StatusBadRequest, err)
+			return
+		}
+
+		opts := connectorprotocol.InitiateOptions{
+			Scopes: requestedScopes,
+			Site:   r.URL.Query().Get("site"),
+			Name:   name,
+		}
 		if existing != nil {
 			opts.GrantedScopes = existing.Connection.Scopes()
 			opts.IncludeGrantedScopes = true
@@ -252,7 +262,7 @@ func handleConnectorInitiate(
 		)
 		if err != nil {
 			logger.ErrorCtx(r.Context(), "cannot initiate connector", log.Error(err))
-			fail(http.StatusInternalServerError, fmt.Errorf("cannot initiate connector: %w", err))
+			fail(http.StatusInternalServerError, fmt.Errorf("internal error"))
 
 			return
 		}
@@ -261,13 +271,6 @@ func handleConnectorInitiate(
 	}
 }
 
-// loadExistingConnector returns the connector the initiate handler
-// should reconnect, or nil for a fresh connect. Reconnect is explicit:
-// only a connector_id query parameter selects a row — a bare initiate
-// always creates a new connector, so an organization can connect the
-// same provider several times. Callers must distinguish
-// ErrResourceNotFound (explicit id not found — 400) from nil
-// (fresh-connect path).
 func loadExistingConnector(
 	r *http.Request,
 	prb *probo.Service,
@@ -284,4 +287,22 @@ func loadExistingConnector(
 	}
 
 	return prb.Connectors.GetWithConnection(r.Context(), scope, parsedID)
+}
+
+func initiateConnectorName(r *http.Request, reconnecting bool) (string, error) {
+	if reconnecting {
+		return "", nil
+	}
+
+	rawName := r.URL.Query().Get("name")
+	if rawName == "" && r.URL.Query().Get("provider") == string(coredata.ConnectorProviderGoogleDrive) {
+		rawName = "Google Drive"
+	}
+
+	name, err := connector.NormalizeConnectorName(rawName)
+	if err != nil {
+		return "", fmt.Errorf("invalid name parameter")
+	}
+
+	return name, nil
 }

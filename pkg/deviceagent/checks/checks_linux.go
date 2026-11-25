@@ -21,7 +21,9 @@
 package checks
 
 import (
+	"bytes"
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -699,6 +701,14 @@ func linuxRunAsUser(ctx context.Context, user, name string, args ...string) CmdR
 }
 
 func linuxFirewall(ctx context.Context) Result {
+	var verdict *Result
+
+	keep := func(r Result) {
+		if verdict == nil || verdict.Status != StatusUnknown || r.Status == StatusUnknown {
+			verdict = &r
+		}
+	}
+
 	if CommandExists("ufw") {
 		out := RunCommand(ctx, "ufw", "status")
 		if out.Err == nil {
@@ -709,7 +719,7 @@ func linuxFirewall(ctx context.Context) Result {
 				return pass(ev)
 			}
 
-			return fail(ev)
+			keep(fail(ev))
 		}
 	}
 
@@ -721,7 +731,7 @@ func linuxFirewall(ctx context.Context) Result {
 			return pass(ev)
 		}
 
-		return fail(ev)
+		keep(fail(ev))
 	}
 
 	if CommandExists("nft") {
@@ -731,43 +741,46 @@ func linuxFirewall(ctx context.Context) Result {
 			"backend":       "nftables",
 			"rules_excerpt": truncate(out.Stdout, 400),
 		}
-		if out.Err != nil {
+
+		switch {
+		case out.Err != nil:
 			ev["error"] = out.Err.Error()
-			return unknown(ev)
-		}
-
-		if strings.Contains(out.Stdout, "chain ") {
+			keep(unknown(ev))
+		case strings.Contains(out.Stdout, "chain "):
 			return pass(ev)
+		default:
+			keep(fail(ev))
 		}
-
-		return fail(ev)
 	}
 
 	if CommandExists("iptables") {
 		out := RunCommand(ctx, "iptables", "-S", "INPUT")
 
-		ev := map[string]any{"backend": "iptables"}
-		if out.Err != nil {
-			ev["error"] = out.Err.Error()
-			return unknown(ev)
-		}
-
 		policy, rules := parseIptablesInput(out.Stdout)
-		ev["input_policy"] = policy
 
-		ev["input_rules"] = rules
-		if policy == "DROP" || policy == "REJECT" {
+		ev := map[string]any{
+			"backend":      "iptables",
+			"input_policy": policy,
+			"input_rules":  rules,
+		}
+
+		switch {
+		case out.Err != nil:
+			keep(unknown(map[string]any{"backend": "iptables", "error": out.Err.Error()}))
+		case policy == "DROP" || policy == "REJECT":
 			return pass(ev)
+		case rules == 0:
+			keep(fail(ev))
+		default:
+			// ACCEPT policy with some rules means the operator is filtering,
+			// but we cannot tell from -S whether the rules are restrictive
+			// or permissive without modelling the chain.
+			keep(unknown(ev))
 		}
+	}
 
-		if rules == 0 {
-			return fail(ev)
-		}
-
-		// ACCEPT policy with some rules means the operator is filtering,
-		// but we cannot tell from -S whether the rules are restrictive
-		// or permissive without modelling the chain.
-		return unknown(ev)
+	if verdict != nil {
+		return *verdict
 	}
 
 	return unknown(
@@ -836,6 +849,22 @@ func linuxOSVersion(ctx context.Context) Result {
 		"id":          kvLookup(body, "ID"),
 	}
 
+	kernel, kernelErr := os.ReadFile("/proc/sys/kernel/osrelease")
+	switch kernelErr {
+	case nil:
+		ev["kernel_version"] = string(bytes.TrimSpace(kernel))
+
+	default:
+		res := RunCommand(ctx, "uname", "-r")
+
+		switch res.Err {
+		case nil:
+			ev["kernel_version"] = strings.TrimSpace(res.Stdout)
+		default:
+			ev["kernel_version_error"] = fmt.Errorf("%w; %w", kernelErr, res.Err).Error()
+		}
+	}
+
 	return pass(ev)
 }
 
@@ -884,29 +913,7 @@ func linuxPasswordPolicy(ctx context.Context) Result {
 	minLen := loginDefsLookup(body, "PASS_MIN_LEN")
 	maxDays := loginDefsLookup(body, "PASS_MAX_DAYS")
 
-	ev := map[string]any{
-		"pass_min_len":  minLen,
-		"pass_max_days": maxDays,
-	}
-	if minLen == "" {
-		ev["parse_error"] = "PASS_MIN_LEN not set"
-		return fail(ev)
-	}
-
-	minLenValue, err := strconv.Atoi(minLen)
-	if err != nil {
-		ev["parse_error"] = "invalid PASS_MIN_LEN value"
-		return unknown(ev)
-	}
-
-	if minLenValue >= 8 {
-		ev["pass_min_len_value"] = minLenValue
-		return pass(ev)
-	}
-
-	ev["pass_min_len_value"] = minLenValue
-
-	return fail(ev)
+	return linuxPasswordPolicyFromDefs(minLen, maxDays)
 }
 
 func linuxRemoteLogin(ctx context.Context) Result {
@@ -923,16 +930,16 @@ func linuxRemoteLogin(ctx context.Context) Result {
 	}
 
 	ev := map[string]any{"is_active": merged}
-	switch merged {
-	case "active":
+	switch linuxRemoteLoginStatus(merged) {
+	case StatusFail:
 		return fail(ev)
-	case "inactive", "failed":
+	case StatusPass:
 		return pass(ev)
-	case "":
+	case StatusNotApplicable:
 		return notApplicable(ev)
+	default:
+		return unknown(ev)
 	}
-
-	return unknown(ev)
 }
 
 // linuxMalwareProtection tracks AV/EDR agent services, not MAC frameworks.

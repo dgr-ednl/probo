@@ -27,9 +27,9 @@ import {
   DialogFooter,
   Field,
   Input,
-  RichEditor,
   useDialogRef,
 } from "@probo/ui";
+import { useState } from "react";
 import { Controller, useForm } from "react-hook-form";
 import { useTranslation } from "react-i18next";
 import { graphql, useFragment } from "react-relay";
@@ -37,9 +37,19 @@ import { graphql, useFragment } from "react-relay";
 import type { UpdateRiskAnalysisDialog_riskAnalysis$key } from "#/__generated__/core/UpdateRiskAnalysisDialog_riskAnalysis.graphql";
 import type { UpdateRiskAnalysisDialogMutation } from "#/__generated__/core/UpdateRiskAnalysisDialogMutation.graphql";
 import { useMutation } from "#/lib/relay/useMutation";
+import { RichEditor } from "#/pages/organizations/_components/RichEditor";
 import { isRichEditorContentEmpty } from "#/pages/organizations/_lib/richEditorContent";
 
 import { riskAnalysisDescriptionField } from "../variants";
+
+import {
+  draftFromScoreLevels,
+  type ScoreLevelDraft,
+  scoreLevelDraftError,
+  type ScoreLevelError,
+  scoreLevelsFromDraft,
+} from "./scoreLevels";
+import { ScoreLevelsField } from "./ScoreLevelsField";
 
 export const updateRiskAnalysisDialogFragment = graphql`
   fragment UpdateRiskAnalysisDialog_riskAnalysis on RiskAnalysis {
@@ -49,6 +59,14 @@ export const updateRiskAnalysisDialogFragment = graphql`
     period {
       start
       end
+    }
+    matrixSize {
+      rows
+      cols
+    }
+    scoreLevels {
+      level
+      minScore
     }
   }
 `;
@@ -70,6 +88,10 @@ const updateMutation = graphql`
           rows
           cols
         }
+        scoreLevels {
+          level
+          minScore
+        }
         updatedAt
       }
     }
@@ -81,7 +103,15 @@ type FormData = {
   description: string;
   periodStart: string;
   periodEnd: string;
+  scoreLevels: ScoreLevelDraft[];
 };
+
+function scoreLevelErrorMessage(
+  error: ScoreLevelError,
+  t: (key: string) => string,
+) {
+  return t(`scoreLevels.validation.${error}`);
+}
 
 interface UpdateRiskAnalysisDialogProps {
   riskAnalysisKey: UpdateRiskAnalysisDialog_riskAnalysis$key;
@@ -95,16 +125,30 @@ export function UpdateRiskAnalysisDialog({
   const { t } = useTranslation();
   const riskAnalysis = useFragment(updateRiskAnalysisDialogFragment, riskAnalysisKey);
   const [updateRiskAnalysis, isUpdating] = useMutation<UpdateRiskAnalysisDialogMutation>(updateMutation);
+  const [uploading, setUploading] = useState(false);
   const { register, handleSubmit, control, formState } = useForm<FormData>({
     values: {
       name: riskAnalysis.name,
       description: riskAnalysis.description ?? "",
       periodStart: toDateInput(riskAnalysis.period?.start),
       periodEnd: toDateInput(riskAnalysis.period?.end),
+      scoreLevels: draftFromScoreLevels(
+        riskAnalysis.scoreLevels.map(level => ({
+          level: level.level,
+          minScore: level.minScore,
+        })),
+        riskAnalysis.matrixSize.rows,
+        riskAnalysis.matrixSize.cols,
+      ),
     },
   });
+  const maxScore = riskAnalysis.matrixSize.rows * riskAnalysis.matrixSize.cols;
 
   const onSubmit = async (data: FormData) => {
+    if (uploading) {
+      return;
+    }
+
     try {
       await updateRiskAnalysis({
         variables: {
@@ -116,6 +160,7 @@ export function UpdateRiskAnalysisDialog({
               start: formatDatetime(data.periodStart) ?? null,
               end: formatDatetime(data.periodEnd) ?? null,
             },
+            scoreLevels: scoreLevelsFromDraft(data.scoreLevels),
           },
         },
       });
@@ -159,10 +204,31 @@ export function UpdateRiskAnalysisDialog({
                   placeholder={t("updateRiskAnalysisDialog.placeholders.description")}
                   aria-label={t("updateRiskAnalysisDialog.fields.description")}
                   onChangeContent={field.onChange}
+                  onUploadingChange={setUploading}
                 />
               )}
             />
           </Field>
+          <Controller
+            control={control}
+            name="scoreLevels"
+            rules={{
+              validate: (value) => {
+                const error = scoreLevelDraftError(value, maxScore);
+                return error == null || scoreLevelErrorMessage(error, t);
+              },
+            }}
+            render={({ field }) => (
+              <ScoreLevelsField
+                id="update-score-levels"
+                label={t("scoreLevels.field")}
+                value={field.value}
+                maxScore={maxScore}
+                error={formState.errors.scoreLevels?.message}
+                onChange={field.onChange}
+              />
+            )}
+          />
           <Field
             label={t("updateRiskAnalysisDialog.fields.periodStart")}
             error={formState.errors.periodStart?.message}
@@ -186,7 +252,7 @@ export function UpdateRiskAnalysisDialog({
           </Field>
         </DialogContent>
         <DialogFooter>
-          <Button type="submit" disabled={isUpdating}>
+          <Button type="submit" disabled={isUpdating || uploading}>
             {t("updateRiskAnalysisDialog.actions.save")}
           </Button>
         </DialogFooter>

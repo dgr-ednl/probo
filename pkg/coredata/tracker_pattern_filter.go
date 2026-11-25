@@ -35,6 +35,8 @@ type TrackerPatternFilter struct {
 	source             *CookieSource
 	trackerType        *TrackerType
 	commonThirdPartyID *gid.GID
+	observedBy         []DetectedTrackerObserver
+	identifiers        []string
 }
 
 func NewTrackerPatternFilter(
@@ -67,11 +69,11 @@ func (f *TrackerPatternFilter) WithQuery(query *string) *TrackerPatternFilter {
 	return f
 }
 
-// WithPatternKeyword restricts the result to patterns whose pattern or
-// display name contains keyword (case-insensitive). It differs from
-// WithQuery, which matches display name or description: this targets the
-// raw pattern so operators can select by the matched domain or cookie
-// name. A nil or empty keyword disables the filter.
+// WithPatternKeyword restricts the result to patterns whose pattern
+// contains keyword (case-insensitive). It differs from WithQuery, which
+// matches pattern or description: this targets the raw pattern so
+// operators can select by the matched domain or cookie name. A nil or
+// empty keyword disables the filter.
 func (f *TrackerPatternFilter) WithPatternKeyword(keyword *string) *TrackerPatternFilter {
 	f.patternKeyword = keyword
 	return f
@@ -89,6 +91,22 @@ func (f *TrackerPatternFilter) WithTrackerType(trackerType *TrackerType) *Tracke
 
 func (f *TrackerPatternFilter) WithCommonThirdPartyID(id *gid.GID) *TrackerPatternFilter {
 	f.commonThirdPartyID = id
+	return f
+}
+
+// WithObservedBy restricts results to patterns that have at least one
+// detection from any of the given observers. A nil or empty slice
+// disables the filter.
+func (f *TrackerPatternFilter) WithObservedBy(observedBy []DetectedTrackerObserver) *TrackerPatternFilter {
+	f.observedBy = observedBy
+	return f
+}
+
+// WithIdentifiers restricts results to patterns whose pattern is one of
+// the given names. A nil slice disables the filter. An empty slice
+// matches nothing.
+func (f *TrackerPatternFilter) WithIdentifiers(identifiers []string) *TrackerPatternFilter {
+	f.identifiers = identifiers
 	return f
 }
 
@@ -136,15 +154,14 @@ func (f *TrackerPatternFilter) SQLFragment() string {
 	AND
 	CASE
 		WHEN @filter_query::text IS NOT NULL AND @filter_query::text != '' THEN
-			(display_name ILIKE '%' || @filter_query || '%'
+			(pattern ILIKE '%' || @filter_query || '%'
 			 OR description ILIKE '%' || @filter_query || '%')
 		ELSE TRUE
 	END
 	AND
 	CASE
 		WHEN @filter_pattern_keyword::text IS NOT NULL AND @filter_pattern_keyword::text != '' THEN
-			(pattern ILIKE '%' || @filter_pattern_keyword || '%'
-			 OR display_name ILIKE '%' || @filter_pattern_keyword || '%')
+			pattern ILIKE '%' || @filter_pattern_keyword || '%'
 		ELSE TRUE
 	END
 	AND
@@ -170,6 +187,20 @@ func (f *TrackerPatternFilter) SQLFragment() string {
 				WHERE common_third_party_id = @filter_common_third_party_id::text
 			)
 		ELSE TRUE
+	END
+	AND
+	CASE
+		WHEN @filter_observed_by::detected_tracker_observer[] IS NOT NULL THEN
+			id IN (
+				SELECT tracker_pattern_id FROM detected_trackers
+				WHERE observed_by = ANY(@filter_observed_by::detected_tracker_observer[])
+			)
+		ELSE TRUE
+	END
+	AND
+	CASE
+		WHEN @filter_identifiers::text[] IS NULL THEN TRUE
+		ELSE pattern = ANY(@filter_identifiers::text[])
 	END
 )`
 }
@@ -197,6 +228,8 @@ func (f *TrackerPatternFilter) SQLArguments() pgx.StrictNamedArgs {
 		"filter_tracker_type":              nil,
 		"has_common_third_party_id_filter": false,
 		"filter_common_third_party_id":     nil,
+		"filter_observed_by":               filterStrings(f.observedBy),
+		"filter_identifiers":               f.identifiers,
 	}
 
 	if f.matchType != nil {

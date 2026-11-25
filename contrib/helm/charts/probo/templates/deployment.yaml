@@ -59,6 +59,17 @@ spec:
             - name: PROBOD_TRACING_MAX_QUEUE_SIZE
               value: {{ .Values.probo.tracing.maxQueueSize | quote }}
             {{- end }}
+            {{- if .Values.probo.faro.enabled }}
+            - name: PROBOD_FARO_ENABLED
+              value: "true"
+            - name: PROBOD_FARO_COLLECTOR_URL
+              value: {{ required "probo.faro.collectorUrl is required when Faro is enabled" .Values.probo.faro.collectorUrl | quote }}
+            - name: PROBOD_FARO_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "probo.fullname" . }}
+                  key: faro-api-key
+            {{- end }}
             # Application Configuration
             - name: PROBOD_BASE_URL
               value: {{ printf "https://%s" .Values.probo.baseUrl | quote }}
@@ -298,6 +309,11 @@ spec:
             # Recurring tasks
             - name: PROBOD_TASK_RECURRENCE_INTERVAL
               value: {{ .Values.probo.taskRecurrence.interval | quote }}
+            # Weekly notification digest
+            - name: PROBOD_NOTIFICATION_WEEKLY_WEEKDAY
+              value: {{ .Values.probo.notificationWeekly.weekday | quote }}
+            - name: PROBOD_NOTIFICATION_WEEKLY_HOUR
+              value: {{ .Values.probo.notificationWeekly.hour | quote }}
             # Outbound Webhooks
             - name: PROBOD_WEBHOOK_SENDER_INTERVAL
               value: {{ .Values.probo.webhook.senderInterval | quote }}
@@ -326,6 +342,10 @@ spec:
               value: {{ .Values.probo.openai.modelName | quote }}
             - name: PROBOD_OPENAI_MAX_TOKENS
               value: {{ .Values.probo.openai.maxTokens | quote }}
+            {{- if .Values.probo.openai.baseUrl }}
+            - name: PROBOD_OPENAI_BASE_URL
+              value: {{ .Values.probo.openai.baseUrl | quote }}
+            {{- end }}
             {{- end }}
             {{- if .Values.probo.anthropic.apiKey }}
             - name: PROBOD_ANTHROPIC_API_KEY
@@ -333,6 +353,10 @@ spec:
                 secretKeyRef:
                   name: {{ include "probo.fullname" . }}
                   key: anthropic-api-key
+            {{- if .Values.probo.anthropic.baseUrl }}
+            - name: PROBOD_ANTHROPIC_BASE_URL
+              value: {{ .Values.probo.anthropic.baseUrl | quote }}
+            {{- end }}
             {{- end }}
             # Agent Tools
             {{- if .Values.probo.agentTools.firecrawlApiKey }}
@@ -649,6 +673,20 @@ spec:
                   key: connector-linear-sync-webhook-secret
             {{- end }}
             {{- end }}
+            {{- with .Values.extraEnv }}
+            {{- $seen := dict }}
+            {{- range . }}
+            {{- if hasKey $seen .name }}
+            {{- fail (printf "extraEnv: environment variable %q is listed more than once" .name) }}
+            {{- end }}
+            {{- $_ := set $seen .name true }}
+            {{- end }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+          {{- with .Values.extraEnvFrom }}
+          envFrom:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
           ports:
             - name: http
               containerPort: {{ .Values.service.httpPort }}

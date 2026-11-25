@@ -71,9 +71,13 @@ export function DocumentViewerToolbar({
   dataUri,
   downloadName,
 }: DocumentViewerToolbarProps) {
-  const { t } = useTranslation("documents");
+  const { t, i18n } = useTranslation("documents");
   const copyDocumentLink = useCopyDocumentLink();
   const slots = documentViewerToolbar();
+  const zoomLabel = new Intl.NumberFormat(i18n.language, {
+    style: "percent",
+    maximumFractionDigits: 0,
+  }).format(scale);
 
   const handleCopyLink = () => {
     copyDocumentLink(window.location.href);
@@ -90,30 +94,34 @@ export function DocumentViewerToolbar({
       <div className={slots.start()}>
         {isPdf && (
           <>
-            <div className={slots.controls()}>
-              <IconButton
-                variant="ghost"
-                color="neutral"
-                aria-label={t("common.previousPage")}
-                disabled={currentPage <= 1}
-                onClick={() => onMovePage(-1)}
-              >
-                <CaretLeftIcon />
-              </IconButton>
-              <Text size={2} color="neutral">
-                {t("common.pageOf", { current: currentPage, total: numPages })}
-              </Text>
-              <IconButton
-                variant="ghost"
-                color="neutral"
-                aria-label={t("common.nextPage")}
-                disabled={currentPage >= numPages}
-                onClick={() => onMovePage(1)}
-              >
-                <CaretRightIcon />
-              </IconButton>
-            </div>
-            <Separator orientation="vertical" className={slots.separator()} />
+            {numPages > 0 && (
+              <>
+                <div className={slots.controls()}>
+                  <IconButton
+                    variant="ghost"
+                    color="neutral"
+                    aria-label={t("common.previousPage")}
+                    disabled={currentPage <= 1}
+                    onClick={() => onMovePage(-1)}
+                  >
+                    <CaretLeftIcon />
+                  </IconButton>
+                  <Text size={2} color="neutral">
+                    {t("common.pageOf", { current: currentPage, total: numPages })}
+                  </Text>
+                  <IconButton
+                    variant="ghost"
+                    color="neutral"
+                    aria-label={t("common.nextPage")}
+                    disabled={currentPage >= numPages}
+                    onClick={() => onMovePage(1)}
+                  >
+                    <CaretRightIcon />
+                  </IconButton>
+                </div>
+                <Separator orientation="vertical" className={slots.separator()} />
+              </>
+            )}
             <div className={slots.controls()}>
               <IconButton
                 variant="ghost"
@@ -124,7 +132,7 @@ export function DocumentViewerToolbar({
                 <MagnifyingGlassMinusIcon />
               </IconButton>
               <Text size={2} color="neutral">
-                {`${Math.round(scale * 100)}%`}
+                {zoomLabel}
               </Text>
               <IconButton
                 variant="ghost"

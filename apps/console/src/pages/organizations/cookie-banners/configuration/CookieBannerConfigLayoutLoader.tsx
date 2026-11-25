@@ -29,17 +29,33 @@ import { CookieBannerConfigLayoutSkeleton } from "./CookieBannerConfigLayoutSkel
 
 export default function CookieBannerConfigLayoutLoader() {
   const { cookieBannerId } = useParams<{ cookieBannerId: string }>();
-  if (typeof cookieBannerId !== "string") {
-    throw new Error("Missing cookieBannerId parameter");
-  }
-
   const [queryRef, loadQuery] = useQueryLoader<CookieBannerConfigLayoutQuery>(
     cookieBannerConfigLayoutQuery,
   );
 
   useEffect(() => {
-    loadQuery({ cookieBannerId });
+    function load() {
+      if (cookieBannerId == null) {
+        return;
+      }
+      loadQuery({ cookieBannerId }, { fetchPolicy: "store-and-network" });
+    }
+
+    load();
+
+    function onVisible() {
+      if (document.visibilityState === "visible") {
+        load();
+      }
+    }
+
+    document.addEventListener("visibilitychange", onVisible);
+    return () => document.removeEventListener("visibilitychange", onVisible);
   }, [loadQuery, cookieBannerId]);
+
+  if (cookieBannerId == null) {
+    throw new Error("Missing cookieBannerId parameter");
+  }
 
   if (!queryRef) {
     return <CookieBannerConfigLayoutSkeleton />;

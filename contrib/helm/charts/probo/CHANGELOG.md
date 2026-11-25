@@ -4,6 +4,82 @@ All notable changes to the Probo Helm chart will be documented in this file.
 
 ## Unreleased
 
+## [0.32.0] - 2026-11-04
+
+### Added
+
+- `probo.notificationWeekly.weekday` and `probo.notificationWeekly.hour`
+  set `PROBOD_NOTIFICATION_WEEKLY_WEEKDAY` and
+  `PROBOD_NOTIFICATION_WEEKLY_HOUR`, which choose when the weekly
+  notification digest is sent. Weekday uses Go's `time.Weekday` (0 is
+  Sunday); hour is UTC. Defaults to Monday, 16:00
+
+### Changed
+
+- Default `appVersion` is now `0.339.0`
+
+## [0.31.0] - 2026-10-30
+
+### Added
+
+- `probo.openai.baseUrl` and `probo.anthropic.baseUrl` set
+  `PROBOD_OPENAI_BASE_URL` and `PROBOD_ANTHROPIC_BASE_URL`. Empty
+  keeps api.openai.com and api.anthropic.com. Use them for Azure
+  OpenAI or another compatible gateway.
+
+### Changed
+
+- Default `appVersion` is now `0.334.0`
+
+## [0.30.0] - 2026-10-29
+
+### Added
+
+- `extraEnv` and `extraEnvFrom` values add environment variables (including
+  `valueFrom` references to Secrets) to the `probod` container. This allows
+  configuring any `PROBOD_*` setting the chart has no dedicated value for, such
+  as the Google Workspace, Vercel, and Sentry connectors, without forking the
+  chart. `extraEnv` entries must not repeat a variable the chart already sets
+  (Kubernetes rejects duplicate names under server-side apply), and rendering
+  fails if `extraEnv` lists the same name twice. `extraEnvFrom` has the lowest
+  precedence.
+
+### Changed
+
+- Default `appVersion` is now `0.333.0`
+
+## [0.29.0] - 2026-10-28
+
+### Added
+
+- `probo.faro.enabled`, `probo.faro.collectorUrl`, and
+  `probo.faro.apiKey` turn on Grafana Faro browser telemetry. The API
+  key is stored in the chart secret
+
+### Changed
+
+- Default `appVersion` is now `0.332.0`
+
+## [0.28.0] - 2026-10-23
+
+### Changed
+
+- Default `appVersion` is now `0.326.0`
+- Bundled demo PostgreSQL image is now `18.6`
+
+## [0.27.0] - 2026-10-20
+
+### Changed
+
+- Default `appVersion` is now `0.318.1`
+- `s3.accessKeyId` and `s3.secretAccessKey` are no longer unconditionally
+  required when `seaweedfs.enabled=false` and `s3.endpoint` is empty. Leave
+  both blank to authenticate via the AWS SDK default credential chain (EKS
+  Pod Identity, IRSA, instance role). Setting exactly one of the two still
+  fails at render time. A non-empty `s3.endpoint` still requires both keys;
+  an empty pair fails at render time. `seaweedfs.enabled=true` (the default)
+  keeps using bundled SeaweedFS and does not read these values.
+
 ## [0.26.0] - 2026-10-06
 
 ### Added

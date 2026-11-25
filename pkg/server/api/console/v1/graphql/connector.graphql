@@ -5,10 +5,6 @@ enum ConnectorProvider
         @goEnum(
             value: "go.probo.inc/probo/pkg/coredata.ConnectorProviderGoogleWorkspace"
         )
-    GOOGLE_DRIVE
-        @goEnum(
-            value: "go.probo.inc/probo/pkg/coredata.ConnectorProviderGoogleDrive"
-        )
     LINEAR @goEnum(value: "go.probo.inc/probo/pkg/coredata.ConnectorProviderLinear")
     LINEAR_SYNC
         @goEnum(value: "go.probo.inc/probo/pkg/coredata.ConnectorProviderLinearSync")
@@ -120,6 +116,7 @@ enum ConnectorProvider
         )
     UPCLOUD
         @goEnum(value: "go.probo.inc/probo/pkg/coredata.ConnectorProviderUpCloud")
+    FRONT @goEnum(value: "go.probo.inc/probo/pkg/coredata.ConnectorProviderFront")
     NUKI @goEnum(value: "go.probo.inc/probo/pkg/coredata.ConnectorProviderNuki")
     AUTHENTIK
         @goEnum(
@@ -139,6 +136,23 @@ enum ConnectorProvider
         @goEnum(value: "go.probo.inc/probo/pkg/coredata.ConnectorProviderAzure")
     OVHCLOUD
         @goEnum(value: "go.probo.inc/probo/pkg/coredata.ConnectorProviderOVHcloud")
+    OVHCLOUD_US
+        @goEnum(
+            value: "go.probo.inc/probo/pkg/coredata.ConnectorProviderOVHcloudUS"
+        )
+    PLANETSCALE
+        @goEnum(value: "go.probo.inc/probo/pkg/coredata.ConnectorProviderPlanetScale")
+    ELASTIC_CLOUD
+        @goEnum(
+            value: "go.probo.inc/probo/pkg/coredata.ConnectorProviderElasticCloud"
+        )
+    DAYTONA
+        @goEnum(value: "go.probo.inc/probo/pkg/coredata.ConnectorProviderDaytona")
+    UNIFI @goEnum(value: "go.probo.inc/probo/pkg/coredata.ConnectorProviderUniFi")
+    GOOGLE_DRIVE
+        @goEnum(
+            value: "go.probo.inc/probo/pkg/coredata.ConnectorProviderGoogleDrive"
+        )
 }
 
 enum AzureEnvironment
@@ -229,6 +243,12 @@ type ConnectorProviderInfo {
     """
     apiKeyFormat: ConnectorAPIKeyFormat
     """
+    apiKeyPage is the vendor page where the customer creates the key the
+    API-key connect form asks for. Null when no single page fits every
+    customer, and for a provider whose key Probo supplies.
+    """
+    apiKeyPage: ConnectorCredentialPage
+    """
     clientCredentialsExtraSettings lists the settings the client-credentials
     connect form must render and submit. A provider offering both paths
     (1Password) returns different fields here than in apiKeyExtraSettings,
@@ -237,15 +257,24 @@ type ConnectorProviderInfo {
     """
     clientCredentialsExtraSettings: [ConnectorProviderSettingInfo!]!
     """
-    clientCredentialsTokenUrl is the token endpoint this provider pins, for the
-    connect form to omit the Token URL field entirely. Null when the token host
-    follows a per-connection setting (1Password, whose host follows its region),
-    which is the only case where the customer has a value to supply. When it is
-    set the create mutation uses it and ignores whatever the client sends, so a
-    form that renders the field anyway is asking for something that cannot take
-    effect.
+    clientCredentialsTokenUrl is the token endpoint this provider pins. Null
+    when the token host follows a per-connection setting (1Password, whose host
+    follows its region) and for a provider with no client-credentials path.
+    The customer never supplies it.
     """
     clientCredentialsTokenUrl: String
+    """
+    clientCredentialsTokenUrlRequired is always false: every client-credentials
+    token endpoint is pinned or derived from the connector's settings.
+    """
+    clientCredentialsTokenUrlRequired: Boolean!
+        @deprecated(reason: "The token endpoint is never supplied by the customer.")
+    """
+    clientCredentialsPage is the vendor page where the customer creates the
+    client credentials the client-credentials connect form asks for. Null when
+    no single page fits every customer.
+    """
+    clientCredentialsPage: ConnectorCredentialPage
     """
     workloadIdentitySupported is true when this provider connects by federating
     a Probo-issued OIDC token into the customer's cloud account, and this
@@ -300,10 +329,37 @@ type AzureConnectorSetup {
     terraformSnippet: String!
 }
 
+"""
+How the connect form renders one extra setting. TEXT is a single-line input.
+REGION is the flagged EU, US, CA and ENT select.
+"""
+enum ConnectorProviderSettingControl
+    @goModel(
+        model: "go.probo.inc/probo/pkg/connectorprotocol/provider.ExtraSettingControl"
+    ) {
+    TEXT
+        @goEnum(
+            value: "go.probo.inc/probo/pkg/connectorprotocol/provider.ExtraSettingControlText"
+        )
+    REGION
+        @goEnum(
+            value: "go.probo.inc/probo/pkg/connectorprotocol/provider.ExtraSettingControlRegion"
+        )
+}
+
 type ConnectorProviderSettingInfo {
     key: String!
     label: String!
     required: Boolean!
+    """
+    control is how the connect form renders this setting. TEXT is the default.
+    """
+    control: ConnectorProviderSettingControl!
+    """
+    description tells the customer where to find the value. Null when the label
+    says enough.
+    """
+    description: String
 }
 
 """
@@ -317,7 +373,7 @@ type ConnectorAPIKeyFormat {
     separator, and deliberately nothing about the random part. It is written to
     the subset RE2 and JavaScript read alike; a client that cannot compile it
     should skip its own check rather than reject the key, since the server
-    applies the same rule on create.
+    applies the same rule on create and on API-key update.
     """
     pattern: String!
     """
@@ -327,8 +383,30 @@ type ConnectorAPIKeyFormat {
     example: String!
 }
 
+"""
+A vendor web-app page where the customer creates a connector credential.
+"""
+type ConnectorCredentialPage {
+    """
+    url is the page's absolute https URL. When baseSetting is set it is instead
+    a path relative to the customer's own instance, which the client resolves
+    against the value typed into that setting, as a directory.
+    """
+    url: String!
+    """
+    baseSetting is the key of the connect form's extra setting holding the
+    customer's instance URL, or null when url is absolute.
+    """
+    baseSetting: String
+}
+
 input ConnectorFilter {
     providers: [ConnectorProvider!]
+    """
+    query matches the connector name, or the provider display name
+    ("Amazon" matches AWS).
+    """
+    query: String
 }
 
 """
@@ -355,9 +433,16 @@ enum ConnectorConnectionStatus {
 
 type Connector implements Node {
     id: ID!
+    """
+    A name that distinguishes this credential from other credentials for the
+    same provider. For example, production or main.
+    """
+    name: String!
     provider: ConnectorProvider!
     protocol: ConnectorProtocol!
     canReconnect: Boolean! @goField(forceResolver: true)
+    canReplaceAPIKey: Boolean! @goField(forceResolver: true)
+    apiKeyFormat: ConnectorAPIKeyFormat @goField(forceResolver: true)
     oauth2Scopes: [String!]! @goField(forceResolver: true)
     """
     connectionStatus probes the provider live on every read, so selecting it
@@ -376,6 +461,11 @@ type Connector implements Node {
     """
     documentationUrl: String @goField(forceResolver: true)
     """
+    initialAccountExternalId is the account this credential is. Null when an
+    organization install has no account yet. That account cannot be disabled.
+    """
+    initialAccountExternalId: String @goField(forceResolver: true)
+    """
     accounts are the enabled tenant rows this connector owns.
     """
     accounts(
@@ -386,13 +476,41 @@ type Connector implements Node {
         orderBy: ConnectorAccountOrder
     ): ConnectorAccountConnection! @goField(forceResolver: true)
     """
+    distinctAccountCount is how many external account ids are enabled on
+    connectors of this provider that a SCIM bridge does not hold. The same
+    external id on two credentials counts once. It does not follow accounts
+    pagination.
+    """
+    distinctAccountCount: Int! @goField(forceResolver: true)
+    """
+    usedByScimBridge is true when a SCIM bridge holds this connector. That
+    connector stays in the SCIM module. Other modules must not offer it.
+    """
+    usedByScimBridge: Boolean! @goField(forceResolver: true)
+    """
     discoveredAccounts probes the provider live on every read, so selecting it
     across a list of connectors costs one outbound call per connector. Select
-    it on a single connector, or on the one a mutation just returned.
+    it on a single connector, or on the one a mutation just returned. A caller
+    without permission to discover gets an empty list and no probe. A failed
+    listing is also an empty list. accountDiscovery separates that failure
+    from a real empty result. Do not select both fields: each one probes.
     """
     discoveredAccounts: [DiscoveredConnectorAccount!]!
         @goField(forceResolver: true)
+    """
+    accountDiscovery is the live account listing and why the list is empty.
+    It probes the provider on every read. Select it on one connector at a
+    time, and not together with discoveredAccounts.
+    """
+    accountDiscovery: AccountDiscovery! @goField(forceResolver: true)
     createdAt: Datetime!
+    """
+    providerOrganizations lists the orgs a picker connector can be scoped to.
+    NOT_APPLICABLE when this provider has no picker. Listing probes the
+    provider, so select it on one connector at a time.
+    """
+    providerOrganizations: ProviderOrganizations! @goField(forceResolver: true)
+    selectedOrganization: String @goField(forceResolver: true)
 
     permission(action: String!): Boolean! @goField(forceResolver: true)
 }
@@ -415,6 +533,46 @@ type ConnectorAccount implements Node {
 type DiscoveredConnectorAccount {
     externalAccountId: String!
     name: String!
+    """
+    enabled is true when this external account is already stored on the
+    connector.
+    """
+    enabled: Boolean!
+}
+
+enum AccountDiscoveryStatus {
+    """
+    The provider returned at least one account.
+    """
+    AVAILABLE
+
+    """
+    The call succeeded and returned no account. This includes a provider
+    with no organization-account listing.
+    """
+    EMPTY
+
+    """
+    The call failed. nodes is empty. connectionStatus can still be
+    CONNECTED. The underlying error stays server-side.
+    """
+    UNAVAILABLE
+
+    """
+    The caller cannot discover accounts. No probe was made.
+    """
+    NOT_PERMITTED
+}
+
+"""
+Live accounts this connector can enable, and why the list looks empty.
+
+EMPTY and UNAVAILABLE both leave nodes empty. EMPTY means the provider
+answered. UNAVAILABLE means the listing failed.
+"""
+type AccountDiscovery {
+    status: AccountDiscoveryStatus!
+    nodes: [DiscoveredConnectorAccount!]!
 }
 
 enum ConnectorAccountOrderField
@@ -493,6 +651,13 @@ extend type Mutation {
         input: DisableConnectorAccountInput!
     ): DisableConnectorAccountPayload!
     deleteConnector(input: DeleteConnectorInput!): DeleteConnectorPayload!
+    updateConnector(input: UpdateConnectorInput!): UpdateConnectorPayload!
+    updateAPIKeyConnector(
+        input: UpdateAPIKeyConnectorInput!
+    ): UpdateAPIKeyConnectorPayload!
+    configureConnectorOrganization(
+        input: ConfigureConnectorOrganizationInput!
+    ): ConfigureConnectorOrganizationPayload!
     deleteSlackConnection(
         input: DeleteSlackConnectionInput!
     ): DeleteSlackConnectionPayload!
@@ -500,6 +665,11 @@ extend type Mutation {
 
 input CreateAPIKeyConnectorInput {
     organizationId: ID!
+    """
+    A name that distinguishes this credential from other credentials for the
+    same provider. For example, production or main.
+    """
+    name: String!
     provider: ConnectorProvider!
     """
     apiKey is the customer-supplied credential. It is null for
@@ -525,10 +695,15 @@ input CreateAPIKeyConnectorInput {
     langfuseBaseUrl: String
     scalewayOrganizationId: String
     segmentRegion: String
+    """
+    The Datadog site key, such as US1 or EU1. Required for a Datadog connector.
+    """
+    datadogSite: String
     authentikBaseUrl: String
     newRelicRegion: String
     retoolBaseUrl: String
     twingateNetwork: String
+    unifiConsoleId: String
 }
 
 type CreateAPIKeyConnectorPayload {
@@ -537,18 +712,29 @@ type CreateAPIKeyConnectorPayload {
 
 input CreateClientCredentialsConnectorInput {
     organizationId: ID!
+    """
+    A name that distinguishes this credential from other credentials for the
+    same provider. For example, production or main.
+    """
+    name: String!
     provider: ConnectorProvider!
     clientId: String!
     clientSecret: String!
     """
-    Token endpoint for the client-credentials exchange. Optional: a provider
-    that declares a constant token endpoint pins it server-side and ignores any
-    value sent here. Required only for a provider whose token host follows a
-    per-connection setting, and then it must be an absolute https URL.
+    Ignored: the server pins the token endpoint or derives it from the
+    provider's settings.
     """
     tokenUrl: String
+        @deprecated(reason: "The token endpoint is never supplied by the customer.")
     scope: String
+    """
+    The 26-character ID of the 1Password account.
+    """
     onePasswordAccountId: String
+    """
+    The 1Password server the account lives on: US (1password.com), CA
+    (1password.ca), EU (1password.eu) or ENT (ent.1password.com).
+    """
     onePasswordRegion: String
 }
 
@@ -558,6 +744,11 @@ type CreateClientCredentialsConnectorPayload {
 
 input CreateWorkloadIdentityConnectorInput {
     organizationId: ID!
+    """
+    A name that distinguishes this credential from other credentials for the
+    same provider. For example, production or main.
+    """
+    name: String!
     provider: ConnectorProvider!
     awsRoleArn: String
     gcpWorkloadIdentityProvider: String
@@ -574,6 +765,11 @@ type CreateWorkloadIdentityConnectorPayload {
 
 input CreateOrganizationConnectorInput {
     organizationId: ID!
+    """
+    A name that distinguishes this credential from other credentials for the
+    same provider. For example, production or main.
+    """
+    name: String!
     provider: ConnectorProvider!
     awsRoleArn: String
     awsMemberRoleName: String
@@ -612,8 +808,39 @@ type DisableConnectorAccountPayload {
     disabledConnectorAccountId: ID!
 }
 
+input ConfigureConnectorOrganizationInput {
+    connectorId: ID!
+    organizationSlug: String!
+}
+
+type ConfigureConnectorOrganizationPayload {
+    connector: Connector!
+}
+
 input DeleteConnectorInput {
     connectorId: ID!
+}
+
+input UpdateConnectorInput {
+    connectorId: ID!
+    """
+    A name that distinguishes this credential from other credentials for the
+    same provider. For example, production or main.
+    """
+    name: String!
+}
+
+type UpdateConnectorPayload {
+    connector: Connector!
+}
+
+input UpdateAPIKeyConnectorInput {
+    connectorId: ID!
+    apiKey: String!
+}
+
+type UpdateAPIKeyConnectorPayload {
+    connector: Connector!
 }
 
 type DeleteConnectorPayload {

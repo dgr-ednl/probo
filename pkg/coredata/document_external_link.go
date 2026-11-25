@@ -44,6 +44,7 @@ type (
 		ExternalID     string            `db:"external_id"`
 		ExternalURL    string            `db:"external_url"`
 		MimeType       *string           `db:"mime_type"`
+		FileID         *gid.GID          `db:"file_id"`
 		LastSyncedAt   time.Time         `db:"last_synced_at"`
 		Metadata       json.RawMessage   `db:"metadata"`
 		CreatedAt      time.Time         `db:"created_at"`
@@ -69,6 +70,7 @@ SELECT
     external_id,
     external_url,
     mime_type,
+    file_id,
     last_synced_at,
     metadata,
     created_at,
@@ -107,6 +109,7 @@ SELECT
     external_id,
     external_url,
     mime_type,
+    file_id,
     last_synced_at,
     metadata,
     created_at,
@@ -148,6 +151,7 @@ INSERT INTO document_external_links (
     external_id,
     external_url,
     mime_type,
+    file_id,
     last_synced_at,
     metadata,
     created_at,
@@ -161,6 +165,7 @@ INSERT INTO document_external_links (
     @external_id,
     @external_url,
     @mime_type,
+    @file_id,
     @last_synced_at,
     @metadata,
     @created_at,
@@ -177,6 +182,7 @@ INSERT INTO document_external_links (
 		"external_id":     l.ExternalID,
 		"external_url":    l.ExternalURL,
 		"mime_type":       l.MimeType,
+		"file_id":         l.FileID,
 		"last_synced_at":  l.LastSyncedAt,
 		"metadata":        l.Metadata,
 		"created_at":      l.CreatedAt,
@@ -209,9 +215,11 @@ func (l *DocumentExternalLink) Update(
 	q := `
 UPDATE document_external_links
 SET
+    connector_id = @connector_id,
     external_id = @external_id,
     external_url = @external_url,
     mime_type = @mime_type,
+    file_id = @file_id,
     last_synced_at = @last_synced_at,
     metadata = @metadata,
     updated_at = @updated_at
@@ -224,9 +232,11 @@ WHERE
 
 	args := pgx.StrictNamedArgs{
 		"document_id":    l.DocumentID,
+		"connector_id":   l.ConnectorID,
 		"external_id":    l.ExternalID,
 		"external_url":   l.ExternalURL,
 		"mime_type":      l.MimeType,
+		"file_id":        l.FileID,
 		"last_synced_at": l.LastSyncedAt,
 		"metadata":       l.Metadata,
 		"updated_at":     l.UpdatedAt,

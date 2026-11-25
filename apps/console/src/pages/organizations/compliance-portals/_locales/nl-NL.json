@@ -36,8 +36,8 @@
     "description": "Kies de frameworks, toezeggingen en referenties op de landingspagina."
   },
   "rightRequestsPage": {
-    "title": "Rechtenverzoeken",
-    "description": "Laat bezoekers verzoeken om betrokkenenrechten indienen."
+    "title": "Privacyverzoeken",
+    "description": "Laat bezoekers privacyverzoeken over hun persoonsgegevens indienen."
   },
   "accessPage": {
     "description": "Voeg mensen toe aan het portaal, of wacht tot ze zich aanmelden om documenten aan te vragen of een NDA te accepteren."
@@ -199,7 +199,8 @@
     },
     "noExpiry": "Geen vervaldatum",
     "untitled": "Zonder titel",
-    "states": { "not_started": "Niet gestart", "in_progress": "In behandeling", "completed": "Voltooid", "rejected": "Afgewezen", "outdated": "Verouderd" }
+    "noFrameworks": "Geen frameworks",
+    "states": { "to_book": "Te boeken", "audit_booked": "Audit geboekt", "not_started": "Niet gestart", "in_progress": "In behandeling", "completed": "Voltooid", "rejected": "Afgewezen", "outdated": "Verouderd" }
   },
   "brandPage": {
     "messages": { "updated": "Huisstijl van compliancepagina succesvol bijgewerkt" },
@@ -298,8 +299,8 @@
     "activation": { "titleActive": "Compliancepagina is actief", "titleInactive": "Compliancepagina is inactief", "description": "Maak uw compliancepagina openbaar toegankelijk om het vertrouwen van klanten te vergroten" },
     "indexing": { "title": "Indexering door zoekmachines", "description": "Sta toe dat zoekmachines uw compliancepagina indexeren en vindbaar maken", "disabledHint": "Activeer eerst uw compliancepagina om indexering door zoekmachines mogelijk te maken" },
     "rightsRequests": {
-      "title": "Rechtenverzoeken",
-      "description": "Laat bezoekers verzoeken om rechten van betrokkenen indienen op uw compliancepagina"
+      "title": "Privacyverzoeken",
+      "description": "Laat bezoekers privacyverzoeken over hun persoonsgegevens indienen op uw compliancepagina"
     }
   },
   "domainsSection": {
@@ -312,22 +313,18 @@
     "notInstalledTitle": "Slack-bot niet geïnstalleerd",
     "description": "Kies waar toegangsverzoeken voor deze compliancepagina naartoe worden gestuurd.",
     "notInstalled": "Installeer de Probo Slack-app via de organisatie-instellingen voordat u een kanaal kiest.",
-    "loginRequired": {
-      "title": "Slack-toegang vereist /probot login",
-      "description": "Elke reviewer moet <cmd>/probot login</cmd> in Slack uitvoeren om het Probo-account te koppelen voordat verzoeken via Slack kunnen worden behandeld."
-    },
     "channel": {
       "label": "Kanaal",
       "placeholder": "Selecteer kanaal",
-      "help": "Nodig @Probo uit in een kanaal voordat u het selecteert.",
-      "emptyTitle": "Nog geen Slack-kanaal",
-      "emptyDescription": "Nodig @Probo in Slack uit in een kanaal en open daarna deze lijst opnieuw."
+      "loadMore": "Meer weergeven",
+      "loadError": "Slack-kanalen laden is mislukt.",
+      "emptyTitle": "Wachten tot u @Probo in een kanaal uitnodigt",
+      "emptyDescription": "@Probo is nog in geen enkel kanaal uitgenodigd."
     },
     "actions": {
       "clear": "Wissen",
       "install": "Installeren",
-      "refresh": "Vernieuwen",
-      "loadingMore": "Laden…"
+      "refresh": "Vernieuwen"
     }
   },
   "externalUrls": {

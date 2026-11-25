@@ -30,7 +30,7 @@ import (
 )
 
 const deleteMutation = `
-mutation($input: DeleteDocumentInput!) {
+mutation DocumentDelete($input: DeleteDocumentInput!) {
   deleteDocument(input: $input) {
     deletedDocumentId
   }
@@ -80,6 +80,7 @@ func NewCmdDelete(f *cmdutil.Factory) *cobra.Command {
 				hc.Token,
 				"/api/console/v1/graphql",
 				cfg.HTTPTimeoutDuration(),
+				cmdutil.TokenRefreshOption(cfg, host, hc),
 			)
 
 			_, err = client.Do(

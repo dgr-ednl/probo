@@ -18,6 +18,8 @@
 // OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 // SOFTWARE.
 
+import { CompassIcon } from "@phosphor-icons/react";
+import { useHotkeys } from "@probo/hotkeys";
 import { Combobox } from "@probo/ui/src/v2/Combobox/Combobox";
 import { ComboboxEmpty } from "@probo/ui/src/v2/Combobox/ComboboxEmpty";
 import { ComboboxInput } from "@probo/ui/src/v2/Combobox/ComboboxInput";
@@ -28,13 +30,15 @@ import { Dialog } from "@probo/ui/src/v2/Dialog/Dialog";
 import { DialogBody } from "@probo/ui/src/v2/Dialog/DialogBody";
 import { DialogPopup } from "@probo/ui/src/v2/Dialog/DialogPopup";
 import { DialogTitle } from "@probo/ui/src/v2/Dialog/DialogTitle";
-import { useEffect, useMemo, useState } from "react";
+import { shortcutAria } from "@probo/ui/src/v2/shortcutAria";
+import { useMemo } from "react";
 import { useTranslation } from "react-i18next";
 import { graphql, useFragment } from "react-relay";
 import { useNavigate } from "react-router";
 
 import type { navPermissions_organization$key } from "#/__generated__/iam/navPermissions_organization.graphql";
 import type { NavSpotlight_organization$key } from "#/__generated__/iam/NavSpotlight_organization.graphql";
+import { SearchShortcutHint } from "#/components/SearchShortcutHint/SearchShortcutHint";
 import { useOrganizationId } from "#/hooks/useOrganizationId";
 import { visibleNavDestinations } from "#/pages/iam/organizations/_lib/navDestinations";
 import {
@@ -61,19 +65,16 @@ interface SpotlightDestination {
 export interface NavSpotlightProps {
   organizationKey: NavSpotlight_organization$key;
   slackbotAvailable: boolean;
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
 }
 
-function isSpotlightShortcut(event: KeyboardEvent): boolean {
-  if (event.repeat || event.altKey || event.shiftKey) {
-    return false;
-  }
-  if (event.key.toLowerCase() !== "k") {
-    return false;
-  }
-  return event.metaKey || event.ctrlKey;
-}
-
-export function NavSpotlight({ organizationKey, slackbotAvailable }: NavSpotlightProps) {
+export function NavSpotlight({
+  organizationKey,
+  slackbotAvailable,
+  open,
+  onOpenChange,
+}: NavSpotlightProps) {
   const { t } = useTranslation();
   const navigate = useNavigate();
   const organizationId = useOrganizationId();
@@ -82,7 +83,6 @@ export function NavSpotlight({ organizationKey, slackbotAvailable }: NavSpotligh
     navPermissionsFragment,
     organization,
   );
-  const [open, setOpen] = useState(false);
   const slots = navSpotlight();
 
   const destinations = useMemo(() => {
@@ -97,31 +97,27 @@ export function NavSpotlight({ organizationKey, slackbotAvailable }: NavSpotligh
         };
       },
     );
-  }, [organizationId, permissions, slackbotAvailable, t]);
+  }, [
+    organizationId,
+    permissions,
+    slackbotAvailable,
+    t,
+  ]);
 
-  useEffect(() => {
-    function onKeyDown(event: KeyboardEvent) {
-      if (!isSpotlightShortcut(event)) {
-        return;
-      }
-      event.preventDefault();
-      setOpen(current => !current);
-    }
-
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, []);
+  useHotkeys("mod+k", () => {
+    onOpenChange(!open);
+  }, { preventDefault: true });
 
   function onValueChange(destination: SpotlightDestination | null) {
     if (destination == null) {
       return;
     }
     void navigate(destination.to);
-    setOpen(false);
+    onOpenChange(false);
   }
 
   return (
-    <Dialog open={open} onOpenChange={setOpen}>
+    <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogPopup placement="top" lockScroll>
         <DialogTitle className={slots.title()}>{t("nav.spotlight.title")}</DialogTitle>
         <DialogBody>
@@ -132,11 +128,20 @@ export function NavSpotlight({ organizationKey, slackbotAvailable }: NavSpotligh
             itemToStringLabel={destination => `${destination.label} ${destination.groupLabel}`}
             inline
             open={open}
-            onOpenChange={setOpen}
+            onOpenChange={onOpenChange}
             autoHighlight
           >
-            <ComboboxInputGroup>
-              <ComboboxInput placeholder={t("nav.spotlight.placeholder")} />
+            <ComboboxInputGroup className={slots.field()}>
+              <span className={slots.icon()}>
+                <CompassIcon />
+              </span>
+              <ComboboxInput
+                placeholder={t("nav.spotlight.placeholder")}
+                aria-keyshortcuts={shortcutAria("K")}
+              />
+              <span className={slots.hint()}>
+                <SearchShortcutHint shortcut="K" />
+              </span>
             </ComboboxInputGroup>
             <ComboboxEmpty>{t("nav.spotlight.empty")}</ComboboxEmpty>
             <ComboboxList<SpotlightDestination> className={slots.list()}>

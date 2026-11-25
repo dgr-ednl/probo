@@ -50,17 +50,20 @@ import (
 	"go.gearno.de/kit/log"
 	"go.probo.inc/probo/pkg/baseurl"
 	"go.probo.inc/probo/pkg/complianceportal/visitor"
+	employeeportalmgmt "go.probo.inc/probo/pkg/employeeportal/management"
 	"go.probo.inc/probo/pkg/filemanager"
 	"go.probo.inc/probo/pkg/gid"
 	"go.probo.inc/probo/pkg/iam"
 	"go.probo.inc/probo/pkg/iam/oauth2scope"
+	"go.probo.inc/probo/pkg/mail"
+	"go.probo.inc/probo/pkg/notification"
 	"go.probo.inc/probo/pkg/saferedirect"
 	"go.probo.inc/probo/pkg/securecookie"
 	"go.probo.inc/probo/pkg/server/api/authn"
 	"go.probo.inc/probo/pkg/server/api/authz"
 	"go.probo.inc/probo/pkg/server/api/connect/v1/dataloader"
 	"go.probo.inc/probo/pkg/server/api/connect/v1/types"
-	"go.probo.inc/probo/pkg/server/gqlutils"
+	"go.probo.inc/probo/pkg/server/gqlx"
 )
 
 type (
@@ -71,6 +74,8 @@ type (
 		iam               *iam.Service
 		scopeRegistry     *oauth2scope.Registry
 		fileManager       *filemanager.Service
+		employeePortal    *employeeportalmgmt.Service
+		notification      *notification.Service
 		baseURL           *baseurl.BaseURL
 		sessionCookie     *authn.Cookie
 		slackbotAvailable bool
@@ -82,23 +87,25 @@ func NewMux(
 	svc *iam.Service,
 	visitorSvc *visitor.Service,
 	cookieConfig securecookie.Config,
-	tokenSecret string,
 	fileManagerSvc *filemanager.Service,
+	employeePortalSvc *employeeportalmgmt.Service,
+	notificationSvc *notification.Service,
 	baseURL *baseurl.BaseURL,
 	allowedRedirectHost saferedirect.AllowedHostFunc,
-	graphqlLimits gqlutils.Limits,
+	graphqlLimits gqlx.Limits,
 	slackbotAvailable bool,
 ) *chi.Mux {
 	r := chi.NewMux()
 
 	sessionMiddleware := authn.NewSessionMiddleware(svc, cookieConfig)
-	apiKeyMiddleware := authn.NewAPIKeyMiddleware(svc, tokenSecret)
 	oauth2Middleware := authn.NewOAuth2AccessTokenMiddleware(svc)
 	identityPresenceMiddleware := authn.NewIdentityPresenceMiddleware(baseURL)
 	graphqlHandler := NewGraphQLHandler(
 		svc,
 		logger,
 		fileManagerSvc,
+		employeePortalSvc,
+		notificationSvc,
 		baseURL,
 		cookieConfig,
 		graphqlLimits,
@@ -109,7 +116,6 @@ func NewMux(
 
 	router := r.With(
 		sessionMiddleware,
-		apiKeyMiddleware,
 		oauth2Middleware,
 	)
 
@@ -205,4 +211,42 @@ func (r *Resolver) permission(
 
 func (r *Resolver) SSOLoginURL(samlConfigID gid.GID) string {
 	return r.baseURL.WithPath("/api/connect/v1/saml/2.0/" + samlConfigID.String()).MustString()
+}
+
+// No enabled configuration is an absent URL, not a GraphQL error.
+func (r *Resolver) samlLoginURL(ctx context.Context, email mail.Addr) (*string, error) {
+	count, err := r.iam.AccountService.CountSAMLConfigurationsForEmail(ctx, email)
+	if err != nil {
+		r.logger.ErrorCtx(ctx, "cannot count SAML configurations for email", log.Error(err))
+		return nil, gqlx.Internal(ctx)
+	}
+
+	if count == 0 {
+		return nil, nil
+	}
+
+	if count != 1 {
+		return nil, gqlx.Invalidf(
+			ctx,
+			"multiple SSO configurations found for this domain. Please use your organization-specific SSO login URL",
+		)
+	}
+
+	samlConfigs, err := r.iam.AccountService.ListSAMLConfigurationsForEmail(ctx, email)
+	if err != nil {
+		r.logger.ErrorCtx(ctx, "cannot list SAML configurations for email", log.Error(err))
+		return nil, gqlx.Internal(ctx)
+	}
+
+	if len(samlConfigs) == 0 {
+		r.logger.ErrorCtx(ctx, "cannot find SAML config")
+		return nil, gqlx.NotFoundf(ctx, "cannot find SAML config")
+	}
+
+	samlConfig := samlConfigs[0]
+	if !samlConfig.SSOEnabled() {
+		return nil, nil
+	}
+
+	return new(r.SSOLoginURL(samlConfig.ID)), nil
 }

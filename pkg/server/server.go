@@ -21,6 +21,7 @@
 package server
 
 import (
+	"context"
 	"fmt"
 	"net/http"
 
@@ -38,9 +39,10 @@ import (
 	cloudgcp "go.probo.inc/probo/pkg/cloud/gcp"
 	"go.probo.inc/probo/pkg/complianceportal/management"
 	"go.probo.inc/probo/pkg/complianceportal/visitor"
-	"go.probo.inc/probo/pkg/connector"
-	"go.probo.inc/probo/pkg/connector/provider"
+	"go.probo.inc/probo/pkg/connectorprotocol"
+	"go.probo.inc/probo/pkg/connectorprotocol/provider"
 	"go.probo.inc/probo/pkg/cookiebanner"
+	employeeportalmgmt "go.probo.inc/probo/pkg/employeeportal/management"
 	"go.probo.inc/probo/pkg/esign"
 	"go.probo.inc/probo/pkg/filemanager"
 	"go.probo.inc/probo/pkg/geoloc"
@@ -48,16 +50,18 @@ import (
 	"go.probo.inc/probo/pkg/identityfederation"
 	"go.probo.inc/probo/pkg/itam"
 	"go.probo.inc/probo/pkg/mailman"
+	"go.probo.inc/probo/pkg/notification"
 	"go.probo.inc/probo/pkg/probo"
 	"go.probo.inc/probo/pkg/probot"
 	slackchannel "go.probo.inc/probo/pkg/probot/channel/slack"
 	"go.probo.inc/probo/pkg/probot/identitybinding"
+	"go.probo.inc/probo/pkg/realtime"
 	"go.probo.inc/probo/pkg/resourcealias"
 	"go.probo.inc/probo/pkg/riskmanagement"
 	"go.probo.inc/probo/pkg/securecookie"
 	"go.probo.inc/probo/pkg/server/api"
 	connect_v1 "go.probo.inc/probo/pkg/server/api/connect/v1"
-	"go.probo.inc/probo/pkg/server/gqlutils"
+	"go.probo.inc/probo/pkg/server/gqlx"
 	server_identityfederation "go.probo.inc/probo/pkg/server/identityfederation"
 	"go.probo.inc/probo/pkg/server/mailactions"
 	console_web "go.probo.inc/probo/pkg/server/web"
@@ -69,11 +73,17 @@ import (
 )
 
 type Config struct {
-	BaseURL                 *baseurl.BaseURL
-	FileStorageOrigin       string
+	BaseURL           *baseurl.BaseURL
+	FileStorageOrigin string
+	// FaroEnabled gates the collector meta tags and the connect-src origin.
+	FaroEnabled             bool
+	FaroCollectorURL        string
+	FaroAPIKey              string
 	AllowedOrigins          []string
 	ExtraHeaderFields       map[string]string
 	Probo                   *probo.Service
+	CollaborationEvents     *realtime.Events
+	ShutdownContext         context.Context
 	ResourceAlias           *resourcealias.Service
 	File                    *filemanager.Service
 	IAM                     *iam.Service
@@ -93,20 +103,22 @@ type Config struct {
 	ProbotCapabilities      *probot.CapabilityRegistry
 	Mailman                 *mailman.Service
 	CookieBanner            *cookiebanner.Service
+	EmployeePortal          *employeeportalmgmt.Service
 	Geoloc                  *geoloc.Service
 	ThirdParty              *thirdparty.Service
 	RiskManagement          *riskmanagement.Service
 	ITAM                    *itam.Service
 	Task                    *task.Service
+	Notification            *notification.Service
 	Cookie                  securecookie.Config
 	TokenSecret             string
 	// InstallStateKey signs the app-install state tokens the connector install
 	// ceremony carries across the vendor.
 	InstallStateKey   string
-	ConnectorRegistry *connector.Registry
+	ConnectorRegistry *connectorprotocol.Registry
 	ProviderRegistry  *provider.Registry
 	CustomDomainCname string
-	GraphQLLimits     gqlutils.Limits
+	GraphQLLimits     gqlx.Limits
 	Logger            *log.Logger
 
 	// IdentityFederationIssuer serves the outbound OIDC documents. It is nil when the
@@ -127,6 +139,7 @@ type Server struct {
 	consoleSecurityPolicy        string
 	employeePortalWebServer      *employeeportal_web.Server
 	employeePortalSecurityPolicy string
+	employeePortal               *employeeportalmgmt.Service
 	router                       *chi.Mux
 	extraHeaderFields            map[string]string
 	baseURL                      string
@@ -140,6 +153,8 @@ func NewServer(cfg Config) (*Server, error) {
 		BaseURL:                  cfg.BaseURL,
 		AllowedOrigins:           cfg.AllowedOrigins,
 		Probo:                    cfg.Probo,
+		CollaborationEvents:      cfg.CollaborationEvents,
+		ShutdownContext:          cfg.ShutdownContext,
 		ResourceAlias:            cfg.ResourceAlias,
 		File:                     cfg.File,
 		IAM:                      cfg.IAM,
@@ -159,11 +174,13 @@ func NewServer(cfg Config) (*Server, error) {
 		ProbotCapabilities:       cfg.ProbotCapabilities,
 		Mailman:                  cfg.Mailman,
 		CookieBanner:             cfg.CookieBanner,
+		EmployeePortal:           cfg.EmployeePortal,
 		Geoloc:                   cfg.Geoloc,
 		ThirdParty:               cfg.ThirdParty,
 		RiskManagement:           cfg.RiskManagement,
 		ITAM:                     cfg.ITAM,
 		Task:                     cfg.Task,
+		Notification:             cfg.Notification,
 		Cookie:                   cfg.Cookie,
 		TokenSecret:              cfg.TokenSecret,
 		InstallStateKey:          cfg.InstallStateKey,
@@ -184,12 +201,20 @@ func NewServer(cfg Config) (*Server, error) {
 		return nil, err
 	}
 
-	consoleWebServer, err := console_web.NewServer()
+	consoleWebServer, err := console_web.NewServer(
+		cfg.FaroEnabled,
+		cfg.FaroCollectorURL,
+		cfg.FaroAPIKey,
+	)
 	if err != nil {
 		return nil, err
 	}
 
-	employeePortalWebServer, err := employeeportal_web.NewServer()
+	employeePortalWebServer, err := employeeportal_web.NewServer(
+		cfg.FaroEnabled,
+		cfg.FaroCollectorURL,
+		cfg.FaroAPIKey,
+	)
 	if err != nil {
 		return nil, err
 	}
@@ -205,12 +230,22 @@ func NewServer(cfg Config) (*Server, error) {
 		}
 	}
 
-	consoleCSP, err := console.ContentSecurityPolicy(appOrigin, cfg.FileStorageOrigin)
+	consoleCSP, err := console.ContentSecurityPolicy(
+		appOrigin,
+		cfg.FileStorageOrigin,
+		cfg.FaroEnabled,
+		cfg.FaroCollectorURL,
+	)
 	if err != nil {
 		return nil, fmt.Errorf("cannot build console content security policy: %w", err)
 	}
 
-	employeePortalCSP, err := employeeportalstatics.ContentSecurityPolicy(appOrigin, cfg.FileStorageOrigin)
+	employeePortalCSP, err := employeeportalstatics.ContentSecurityPolicy(
+		appOrigin,
+		cfg.FileStorageOrigin,
+		cfg.FaroEnabled,
+		cfg.FaroCollectorURL,
+	)
 	if err != nil {
 		return nil, fmt.Errorf("cannot build employee portal content security policy: %w", err)
 	}
@@ -240,6 +275,7 @@ func NewServer(cfg Config) (*Server, error) {
 		consoleSecurityPolicy:        consoleCSP,
 		employeePortalWebServer:      employeePortalWebServer,
 		employeePortalSecurityPolicy: employeePortalCSP,
+		employeePortal:               cfg.EmployeePortal,
 		router:                       router,
 		extraHeaderFields:            cfg.ExtraHeaderFields,
 		baseURL:                      cfg.BaseURL.String(),
@@ -277,6 +313,15 @@ func (s *Server) setupRoutes() {
 		)
 	}
 
+	employeePortalHandler := http.Handler(s.employeePortalWebServer)
+	if s.employeePortal != nil {
+		employeePortalHandler = employeeportal_web.OrganizationGIDRedirectMiddleware(
+			s.logger.Named("employeeportal.redirect"),
+			s.employeePortal.OldestIDForOrganization,
+			employeePortalHandler,
+		)
+	}
+
 	s.router.Mount(
 		employeeportal_web.PathPrefix,
 		NewSecurityHeadersMiddleware(
@@ -284,7 +329,7 @@ func (s *Server) setupRoutes() {
 				ExtraHeaderFields:     s.extraHeaderFields,
 				ContentSecurityPolicy: s.employeePortalSecurityPolicy,
 			},
-		)(http.StripPrefix(employeeportal_web.PathPrefix, s.employeePortalWebServer)),
+		)(http.StripPrefix(employeeportal_web.PathPrefix, employeePortalHandler)),
 	)
 
 	s.router.Mount(

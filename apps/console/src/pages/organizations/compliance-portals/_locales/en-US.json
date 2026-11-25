@@ -54,8 +54,8 @@
     "description": "Choose frameworks, commitments, and references shown on the landing page."
   },
   "rightRequestsPage": {
-    "title": "Right Requests",
-    "description": "Let visitors submit data subject rights requests on the portal."
+    "title": "Privacy Requests",
+    "description": "Let visitors submit privacy requests about their personal data."
   },
   "accessPage": {
     "description": "Add people to the portal, or wait for them to sign in to request documents or accept an NDA."
@@ -239,7 +239,10 @@
     },
     "noExpiry": "No expiry",
     "untitled": "Untitled",
+    "noFrameworks": "No frameworks",
     "states": {
+      "to_book": "To book",
+      "audit_booked": "Audit booked",
       "not_started": "Not Started",
       "in_progress": "In Progress",
       "completed": "Completed",
@@ -515,8 +518,8 @@
       "disabledHint": "Activate your compliance portal first to enable search engine indexing"
     },
     "rightsRequests": {
-      "title": "Rights requests",
-      "description": "Let visitors submit data subject rights requests on your compliance portal"
+      "title": "Privacy requests",
+      "description": "Let visitors submit privacy requests about their personal data on your compliance portal"
     }
   },
   "domainsSection": {
@@ -529,22 +532,18 @@
     "notInstalledTitle": "Slack bot not installed",
     "description": "Choose where access requests for this compliance portal are sent.",
     "notInstalled": "Install the Probo Slack app from organization settings before choosing a channel.",
-    "loginRequired": {
-      "title": "Slack access requires /probot login",
-      "description": "Reviewers must run <cmd>/probot login</cmd> in Slack to link their Probo account before they can act on access requests."
-    },
     "channel": {
       "label": "Channel",
       "placeholder": "Select channel",
-      "help": "Invite @Probo to a channel before selecting it.",
-      "emptyTitle": "No Slack channel yet",
-      "emptyDescription": "In Slack, invite @Probo to a channel, then open this list again."
+      "loadMore": "Show more",
+      "loadError": "Could not load Slack channels.",
+      "emptyTitle": "Waiting for you to invite @Probo to a channel",
+      "emptyDescription": "@Probo hasn't been invited to any channel yet."
     },
     "actions": {
       "clear": "Clear",
       "install": "Install",
-      "refresh": "Refresh",
-      "loadingMore": "Loading…"
+      "refresh": "Refresh"
     }
   },
   "externalUrls": {

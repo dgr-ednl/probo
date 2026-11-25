@@ -26,6 +26,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"go.probo.inc/probo/pkg/gid"
 	"go.probo.inc/probo/pkg/timespan"
 )
 
@@ -196,4 +198,39 @@ func TestImplementationStatusMapping(t *testing.T) {
 			ImplementationStatusForInternalControlState(InternalControlStateNotImplemented),
 		)
 	})
+}
+
+func TestInternalControlNextDueValue(t *testing.T) {
+	t.Parallel()
+
+	sooner := time.Date(2026, 3, 1, 0, 0, 0, 0, time.UTC)
+	later := time.Date(2026, 6, 1, 0, 0, 0, 0, time.UTC)
+
+	require.NotNil(t, internalControlNextDueValue(&sooner, &later))
+	assert.True(t, internalControlNextDueValue(&sooner, &later).Equal(sooner))
+	assert.True(t, internalControlNextDueValue(&later, &sooner).Equal(sooner))
+	assert.True(t, internalControlNextDueValue(&sooner, nil).Equal(sooner))
+	assert.True(t, internalControlNextDueValue(nil, &later).Equal(later))
+	assert.Nil(t, internalControlNextDueValue(nil, nil))
+	assert.Equal(t, "LEAST(next_evidence_due, next_test_due)", InternalControlOrderFieldNextDue.Column())
+	assert.Equal(t, "NAME", InternalControlOrderFieldName.Column())
+}
+
+func TestInternalControl_CursorKey_NextDue(t *testing.T) {
+	t.Parallel()
+
+	due := time.Date(2026, 3, 1, 0, 0, 0, 0, time.UTC)
+	control := InternalControl{
+		ID:              gid.New(gid.NewTenantID(), InternalControlEntityType),
+		NextEvidenceDue: &due,
+	}
+
+	assert.Equal(t, due, control.CursorKey(InternalControlOrderFieldNextDue).Value)
+
+	control.NextEvidenceDue = nil
+	control.NextTestDue = &due
+	assert.Equal(t, due, control.CursorKey(InternalControlOrderFieldNextDue).Value)
+
+	control.NextTestDue = nil
+	assert.Nil(t, control.CursorKey(InternalControlOrderFieldNextDue).Value)
 }

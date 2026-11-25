@@ -28,7 +28,10 @@ import {
   EventLog,
   ExampleShell,
   enableNamedLoggers,
+  setParentDomainExampleCookie,
+  themedExampleOrigin,
   getExampleLogger,
+  scheduleEnableNamedLoggers,
   useEventLog,
 } from "@probo/example-cookie-banner-shared";
 import {
@@ -45,6 +48,7 @@ const themedLogger = getExampleLogger("themed-tcf");
 let started = false;
 
 export function App() {
+  const bannerId = bundledConfig.bannerId;
   const { events, pushEvent } = useEventLog();
   const posthogStatus = usePosthogStatus();
   const [manualPing, setManualPing] = useState<string | null>(null);
@@ -56,6 +60,8 @@ export function App() {
       registerCookieBanner();
       started = true;
     }
+    scheduleEnableNamedLoggers();
+    setParentDomainExampleCookie();
     initPosthog();
   }, []);
 
@@ -80,6 +86,9 @@ export function App() {
       };
       el.addEventListener("probo-ready", onReady);
       el.addEventListener("probo-consent", onConsent);
+      if (customElements.get("probo-cookie-banner")) {
+        scheduleEnableNamedLoggers();
+      }
       return () => {
         el.removeEventListener("probo-ready", onReady);
         el.removeEventListener("probo-consent", onConsent);
@@ -109,17 +118,18 @@ export function App() {
           has the capability on.
         </>
       }
+      siblingHref={themedExampleOrigin()}
     >
       <probo-cookie-banner
-        key={`${bundledConfig.bannerId}:${bundledConfig.baseUrl}:${bundledConfig.gcmEnabled}`}
+        key={`${bannerId}:${bundledConfig.baseUrl}:${bundledConfig.gcmEnabled}`}
         ref={attachListeners}
-        banner-id={bundledConfig.bannerId}
+        banner-id={bannerId}
         base-url={bundledConfig.baseUrl}
         position="bottom-right"
         gcm-enabled={bundledConfig.gcmEnabled ? "true" : "false"}
       />
 
-      <DebugPanel bannerId={bundledConfig.bannerId} gcmEnabled={bundledConfig.gcmEnabled}>
+      <DebugPanel bannerId={bannerId} gcmEnabled={bundledConfig.gcmEnabled}>
         <PosthogPanel
           status={posthogStatus}
           manualPing={manualPing}

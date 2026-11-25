@@ -26,18 +26,8 @@ export const tasksPage = tv({
     header: "flex items-start justify-between gap-4",
     intro: "flex min-w-0 flex-col gap-2",
     actions: "flex shrink-0 items-center gap-2",
-  },
-});
-
-export const taskDetailsPage = tv({
-  slots: {
-    root: "flex flex-col gap-6",
-    header: "flex flex-col gap-2",
-    titleRow: "flex flex-wrap items-start justify-between gap-3",
-    title: "flex min-w-0 flex-1 items-center gap-2",
-    actions: "flex shrink-0 flex-wrap items-center gap-2",
-    body: "grid grid-cols-1 items-start gap-6 lg:grid-cols-[1fr_360px]",
-    main: "flex min-w-0 flex-col gap-6",
+    list: "flex flex-col gap-4",
+    userFilter: "w-52 shrink-0 max-sm:w-full",
   },
 });
 
@@ -47,50 +37,9 @@ export const taskDetailsPageSkeleton = tv({
     header: "flex flex-col gap-2",
     titleRow: "flex flex-wrap items-start justify-between gap-3",
     title: "flex min-w-0 items-center gap-2",
-    body: "grid grid-cols-1 items-start gap-6 lg:grid-cols-[1fr_360px]",
+    body: "grid grid-cols-1 items-start gap-6 lg:grid-cols-[1fr_280px]",
     main: "flex min-w-0 flex-col gap-6",
-    description: "flex flex-col gap-2",
     engagement: "flex flex-col gap-4",
-  },
-});
-
-export const taskEngagementSection = tv({
-  slots: {
-    root: "flex min-w-0 flex-col gap-4",
-    panel: "min-w-0",
-  },
-});
-
-export const taskPropertiesSection = tv({
-  slots: {
-    root: "flex flex-col",
-    row: "grid grid-cols-[7.5rem_minmax(0,1fr)] items-center gap-3 border-b border-sand-6 py-2.5 last:border-b-0",
-    value: "flex min-w-0 items-center gap-2",
-  },
-});
-
-export const taskNameField = tv({
-  slots: {
-    root: "min-w-0 flex-1",
-    input: [
-      "w-full border-0 bg-transparent p-0 text-6 font-medium text-sand-12 outline-none",
-      "placeholder:text-sand-a9",
-    ],
-  },
-});
-
-export const taskDurationField = tv({
-  slots: {
-    root: "grid grid-cols-[4.5rem_minmax(0,1fr)_auto] items-center gap-2",
-  },
-});
-
-export const taskCommentsSection = tv({
-  slots: {
-    root: "flex min-w-0 flex-col gap-3",
-    actions: "flex justify-end",
-    list: "flex flex-col gap-4",
-    itemSkeleton: "h-24 animate-pulse rounded-2 bg-sand-3",
   },
 });
 
@@ -101,52 +50,88 @@ export const taskCommentsEmpty = tv({
   },
 });
 
-export const taskCommentForm = tv({
+export const taskInternalControls = tv({
   slots: {
-    root: "flex flex-col gap-3",
-    actions: "flex justify-end",
+    root: "flex w-full flex-col items-stretch gap-3",
+    names: "flex w-full flex-col items-stretch gap-2",
+    name: "flex min-w-0 items-center justify-between gap-2",
+    control: "min-w-0 flex-1 truncate !block",
   },
 });
 
-export const taskCommentEditor = tv({
-  base: [
-    "flex-none! overflow-visible! bg-sand-1! py-3! pr-3! pl-14! shadow-2!",
-    "[&_.tiptap>p:first-child]:mt-0",
-  ],
-});
-
-export const taskCommentListItem = tv({
+export const taskFindings = tv({
   slots: {
-    root: "flex flex-col gap-2",
-    header: "flex items-center gap-2",
-    meta: "flex min-w-0 flex-1 flex-wrap items-baseline gap-x-2 gap-y-0.5",
-    content: "min-w-0",
+    root: "flex w-full flex-col items-stretch gap-3",
+    list: "flex w-full flex-col items-stretch gap-2",
+    item: "flex min-w-0 items-center justify-between gap-2",
+    text: "flex min-w-0 flex-1 flex-col items-start",
+    title: "min-w-0 max-w-full truncate",
+    more: "self-start",
   },
 });
 
-export const createTaskDialog = tv({
+export const taskAsanaField = tv({
   slots: {
-    form: "flex h-full min-h-0 flex-1 flex-col gap-4",
-    fields: "flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto",
-    descriptionField: "flex flex-col",
-    editor: [
-      "h-64 flex-none! overflow-auto rounded-2 border border-sand-a5",
-      "py-0! [&_.tiptap]:min-h-full [&_.tiptap]:py-3",
-      "[&_.tiptap>p:first-child]:mt-0 [&_.tiptap>p:last-child]:mb-0",
-    ],
-    value: "flex items-center gap-2",
+    root: "flex w-full flex-col items-stretch gap-3",
+    title: "flex items-center gap-2",
+    titleIcon: "size-4 shrink-0",
+    link: "flex w-full flex-col items-stretch gap-2",
+    issue: "hover:underline",
+    action: "w-full",
+    skeleton: "w-full",
+  },
+});
+
+export const taskAsanaPublishField = tv({
+  slots: {
+    root: "flex flex-col",
+    action: "w-full",
+  },
+  variants: {
+    spacing: {
+      compact: { root: "gap-2" },
+      relaxed: { root: "gap-4" },
+    },
+  },
+  defaultVariants: {
+    spacing: "compact",
+  },
+});
+
+export const asanaMappingEditor = tv({
+  slots: {
+    root: "flex flex-col gap-4",
+    group: "flex flex-col gap-2",
+    row: "grid grid-cols-[11rem_auto_minmax(0,1fr)] items-center gap-2",
+    name: "truncate",
+    arrow: "size-3.5 text-sand-9",
+    control: "min-w-0",
+    actions: "flex flex-wrap items-center justify-end gap-2",
   },
 });
 
 export const taskLinearField = tv({
   slots: {
-    link: "flex items-center justify-between gap-2",
+    root: "flex w-full flex-col items-stretch gap-3",
+    title: "flex items-center gap-2",
+    titleIcon: "size-4 shrink-0",
+    link: "flex w-full flex-col items-stretch gap-2",
+    issue: "hover:underline",
   },
 });
 
 export const taskLinearPublishField = tv({
   slots: {
-    root: "flex flex-col gap-2",
+    root: "flex flex-col",
+  },
+  variants: {
+    spacing: {
+      compact: { root: "gap-2" },
+      relaxed: { root: "gap-4" },
+    },
+  },
+  defaultVariants: {
+    spacing: "compact",
   },
 });
 
@@ -155,9 +140,13 @@ export const tasksSettingsDialog = tv({
     sections: "flex flex-col gap-6",
     section: "flex flex-col gap-3",
     intro: "flex flex-col gap-1",
-    list: "flex flex-col",
+    list: "flex flex-col gap-3",
     row: "flex items-start justify-between gap-4",
+    defaultTeam: "flex flex-col gap-2 border-t border-sand-6 pt-3",
+    defaultTeamControl: "block w-full",
+    issueImport: "flex flex-col gap-2",
     identity: "flex min-w-0 flex-col gap-1",
     heading: "flex flex-wrap items-center gap-2",
+    logo: "size-5 shrink-0",
   },
 });

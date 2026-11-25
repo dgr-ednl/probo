@@ -18,6 +18,7 @@
 // OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 // SOFTWARE.
 
+import { type TaskPriority, type TaskState } from "@probo/tasks";
 import { useTranslation } from "react-i18next";
 import { graphql, useRelayEnvironment } from "react-relay";
 
@@ -26,13 +27,14 @@ import { updateStoreCounter } from "#/hooks/useMutationWithIncrement";
 import { useOrganizationId } from "#/hooks/useOrganizationId";
 import { useMutation } from "#/lib/relay/useMutation";
 
+import { adjustTotalCount } from "./moveOrganizationTaskListEdge";
 import { insertTaskEdgeSorted } from "./taskConnectionOrder";
 import {
   internalControlTasksConnectionKey,
-  organizationTasksConnectionKey,
+  organizationTaskListConnectionId,
+  organizationTaskListFilterVariants,
   taskConnectionId,
 } from "./taskPath";
-import type { TaskPriority, TaskState } from "./taskState";
 import { taskMatchesFilter, useTasksCardFilters } from "./useTasksCardFilters";
 
 const createTaskMutation = graphql`
@@ -41,7 +43,7 @@ const createTaskMutation = graphql`
       taskEdge {
         node {
           id
-          ...TasksCard_task
+          ...TasksPageList_task
           ...TaskListItem_task
         }
       }
@@ -57,8 +59,8 @@ export function useCreateTask() {
   const [commit, isCreating] = useMutation<useCreateTaskMutation>(
     createTaskMutation,
     {
-      successMessage: t("createDialog.messages.created"),
-      errorToast: t("createDialog.errors.create"),
+      successMessage: t("newPage.messages.created"),
+      errorToast: t("newPage.errors.create"),
     },
   );
 
@@ -68,19 +70,46 @@ export function useCreateTask() {
       content?: string | null;
       state?: TaskState;
       priority: TaskPriority;
-      internalControlId?: string | null;
+      internalControlIds?: readonly string[] | null;
+      linearTeamId?: string | null;
+      assignedToId?: string | null;
+      timeEstimate?: string | null;
+      deadline?: string | null;
+      recurrenceInterval?: string | null;
+      asanaProjectId?: string | null;
     },
-    connectionId: string,
+    connectionId?: string,
   ) {
-    const internalControlId = input.internalControlId ?? undefined;
+    const internalControlIds = [...new Set(input.internalControlIds ?? [])];
     const state = input.state ?? "TODO";
-    const connections = new Set([
-      taskConnectionId(organizationId, organizationTasksConnectionKey),
-    ]);
-    if (internalControlId) {
+    const listFilter = {
+      query: graphqlFilter.query,
+      assignedToId: graphqlFilter.assignedToId,
+      internalControlId: graphqlFilter.internalControlId,
+      deadlineOnOrBefore: graphqlFilter.deadlineOnOrBefore,
+      deadlineOnOrAfter: graphqlFilter.deadlineOnOrAfter,
+      hasDeadline: graphqlFilter.hasDeadline,
+      hasAssignee: graphqlFilter.hasAssignee,
+    };
+    const connections = new Set<string>();
+    for (const variant of organizationTaskListFilterVariants(listFilter)) {
+      if (taskMatchesFilter(
+        {
+          name: input.name,
+          state,
+          internalControlIds,
+          assignedToId: input.assignedToId ?? null,
+          deadline: input.deadline ?? null,
+        },
+        { ...variant, state },
+      )) {
+        connections.add(organizationTaskListConnectionId(organizationId, variant, state));
+      }
+    }
+    for (const internalControlId of internalControlIds) {
       connections.add(taskConnectionId(internalControlId, internalControlTasksConnectionKey));
     }
-    if (taskMatchesFilter({ name: input.name, state }, graphqlFilter)) {
+    if (connectionId != null) {
       connections.add(connectionId);
     }
 
@@ -92,13 +121,44 @@ export function useCreateTask() {
           content: input.content || null,
           state: input.state,
           priority: input.priority,
-          internalControlId,
+          internalControlIds: internalControlIds.length > 0 ? [...internalControlIds] : undefined,
+          ...(input.linearTeamId !== undefined
+            ? { linearTeamId: input.linearTeamId }
+            : {}),
+          ...(input.assignedToId != null ? { assignedToId: input.assignedToId } : {}),
+          ...(input.timeEstimate != null ? { timeEstimate: input.timeEstimate } : {}),
+          ...(input.deadline != null ? { deadline: input.deadline } : {}),
+          ...(input.recurrenceInterval != null
+            ? { recurrenceInterval: input.recurrenceInterval }
+            : {}),
+          ...(input.asanaProjectId !== undefined
+            ? { asanaProjectId: input.asanaProjectId }
+            : {}),
         },
       },
-      updater: store => insertTaskEdgeSorted(store, [...connections]),
+      updater(store) {
+        const ids = [...connections];
+        insertTaskEdgeSorted(store, ids);
+        const createdId = store.getRootField("createTask")
+          ?.getLinkedRecord("taskEdge")
+          ?.getLinkedRecord("node")
+          ?.getDataID();
+        if (createdId == null) {
+          return;
+        }
+        for (const id of ids) {
+          const connection = store.get(id);
+          const present = connection?.getLinkedRecords("edges")?.some(
+            edge => edge?.getLinkedRecord("node")?.getDataID() === createdId,
+          );
+          if (connection != null && present) {
+            adjustTotalCount(connection, 1);
+          }
+        }
+      },
     });
 
-    if (internalControlId) {
+    for (const internalControlId of internalControlIds) {
       updateStoreCounter(relayEnv, internalControlId, "tasks(first:0)", 1);
     }
 

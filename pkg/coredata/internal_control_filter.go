@@ -22,29 +22,58 @@ package coredata
 
 import (
 	"github.com/jackc/pgx/v5"
+
+	"go.probo.inc/probo/pkg/gid"
 )
 
 type (
 	InternalControlFilter struct {
-		query    *string
-		state    *InternalControlState
-		category *string
+		query                  *string
+		state                  *InternalControlState
+		implementationStatus   *InternalControlImplementationStatus
+		category               *string
+		implementationStatuses []InternalControlImplementationStatus
+		ownerID                *gid.GID
+		needsAttention         *bool
 	}
 )
 
-func NewInternalControlFilter(query *string, state *InternalControlState, category *string) *InternalControlFilter {
+func NewInternalControlFilter(
+	query *string,
+	state *InternalControlState,
+	implementationStatus *InternalControlImplementationStatus,
+	category *string,
+	implementationStatuses []InternalControlImplementationStatus,
+	ownerID *gid.GID,
+	needsAttention *bool,
+) *InternalControlFilter {
 	return &InternalControlFilter{
-		query:    query,
-		state:    state,
-		category: category,
+		query:                  query,
+		state:                  state,
+		implementationStatus:   implementationStatus,
+		category:               category,
+		implementationStatuses: implementationStatuses,
+		ownerID:                ownerID,
+		needsAttention:         needsAttention,
 	}
 }
 
-func (f *InternalControlFilter) SQLArguments() pgx.NamedArgs {
-	return pgx.NamedArgs{
-		"query":    f.query,
-		"state":    f.state,
-		"category": f.category,
+func (f *InternalControlFilter) SQLArguments() pgx.StrictNamedArgs {
+	var ownerID *string
+	if f.ownerID != nil {
+		value := f.ownerID.String()
+		ownerID = &value
+	}
+
+	return pgx.StrictNamedArgs{
+		"query":                   f.query,
+		"state":                   f.state,
+		"implementation_status":   f.implementationStatus,
+		"category":                f.category,
+		"implementation_statuses": filterStrings(f.implementationStatuses),
+		"owner_profile_id":        ownerID,
+		"needs_attention":         f.needsAttention,
+		"not_implemented":         InternalControlImplementationStatusNotImplemented,
 	}
 }
 
@@ -52,13 +81,12 @@ func (f *InternalControlFilter) SQLFragment() string {
 	return `
 (
 	CASE
-		WHEN @query::text IS NULL OR @query::text = '' THEN
-			TRUE
-		ELSE
+		WHEN to_tsvector('simple', COALESCE(@query::text, '')) <> ''::tsvector THEN
 			search_vector @@ (
-				SELECT to_tsquery('simple', string_agg(lexeme || ':*', ' & '))
-				FROM unnest(regexp_split_to_array(trim(@query), '\s+')) AS lexeme
+				SELECT to_tsquery('simple', string_agg(quote_literal(lexeme) || ':*', ' & '))
+				FROM unnest(to_tsvector('simple', @query::text)) AS lex(lexeme, positions)
 			)
+		ELSE TRUE
 	END
 )
 AND
@@ -68,6 +96,15 @@ AND
 			TRUE
 		ELSE
 			state = @state::mitigation_state
+		END
+)
+AND
+(
+	CASE
+		WHEN @implementation_status::internal_control_implementation_status IS NULL THEN
+			TRUE
+		ELSE
+			implementation_status = @implementation_status::internal_control_implementation_status
 	END
 )
 AND
@@ -79,6 +116,35 @@ AND
 			category = @category::text
 	END
 )
+AND
+(
+	CASE
+		WHEN @implementation_statuses::internal_control_implementation_status[] IS NULL THEN
+			TRUE
+		ELSE
+			implementation_status = ANY(@implementation_statuses::internal_control_implementation_status[])
+	END
+)
+AND
+(
+	CASE
+		WHEN @owner_profile_id::text IS NULL OR @owner_profile_id::text = '' THEN
+			TRUE
+		ELSE
+			owner_profile_id = @owner_profile_id::text
+	END
+)
+AND
+(
+	CASE
+		WHEN @needs_attention::boolean IS NOT TRUE THEN
+			TRUE
+		ELSE
+			implementation_status = @not_implemented::internal_control_implementation_status
+			OR (next_evidence_due IS NOT NULL AND next_evidence_due < NOW())
+			OR (next_test_due IS NOT NULL AND next_test_due < NOW())
+	END
+)
 	`
 }
 
@@ -86,13 +152,12 @@ func (f *InternalControlFilter) EventSQLFragment() string {
 	return `
 (
 	CASE
-		WHEN @query::text IS NULL OR @query::text = '' THEN
-			TRUE
-		ELSE
-			to_tsvector('simple', name) @@ (
-				SELECT to_tsquery('simple', string_agg(lexeme || ':*', ' & '))
-				FROM unnest(regexp_split_to_array(trim(@query), '\s+')) AS lexeme
+		WHEN to_tsvector('simple', COALESCE(@query::text, '')) <> ''::tsvector THEN
+			search_vector @@ (
+				SELECT to_tsquery('simple', string_agg(quote_literal(lexeme) || ':*', ' & '))
+				FROM unnest(to_tsvector('simple', @query::text)) AS lex(lexeme, positions)
 			)
+		ELSE TRUE
 	END
 )
 AND
@@ -107,10 +172,75 @@ AND
 AND
 (
 	CASE
+		WHEN @implementation_status::internal_control_implementation_status IS NULL THEN
+			TRUE
+		ELSE
+			COALESCE(
+				implementation_status,
+				(
+					CASE state
+						WHEN 'IN_PROGRESS' THEN 'IN_PROGRESS'
+						WHEN 'IMPLEMENTED' THEN 'IMPLEMENTED'
+						ELSE 'NOT_IMPLEMENTED'
+					END
+				)::internal_control_implementation_status
+			) = @implementation_status::internal_control_implementation_status
+		END
+)
+AND
+(
+	CASE
 		WHEN @category::text IS NULL OR @category::text = '' THEN
 			TRUE
 		ELSE
 			category = @category::text
+	END
+)
+AND
+(
+	CASE
+		WHEN @implementation_statuses::internal_control_implementation_status[] IS NULL THEN
+			TRUE
+		ELSE
+			COALESCE(
+				implementation_status,
+				(
+					CASE state
+						WHEN 'IN_PROGRESS' THEN 'IN_PROGRESS'
+						WHEN 'IMPLEMENTED' THEN 'IMPLEMENTED'
+						ELSE 'NOT_IMPLEMENTED'
+					END
+				)::internal_control_implementation_status
+			) = ANY(@implementation_statuses::internal_control_implementation_status[])
+	END
+)
+AND
+(
+	CASE
+		WHEN @owner_profile_id::text IS NULL OR @owner_profile_id::text = '' THEN
+			TRUE
+		ELSE
+			owner_profile_id = @owner_profile_id::text
+	END
+)
+AND
+(
+	CASE
+		WHEN @needs_attention::boolean IS NOT TRUE THEN
+			TRUE
+		ELSE
+			COALESCE(
+				implementation_status,
+				(
+					CASE state
+						WHEN 'IN_PROGRESS' THEN 'IN_PROGRESS'
+						WHEN 'IMPLEMENTED' THEN 'IMPLEMENTED'
+						ELSE 'NOT_IMPLEMENTED'
+					END
+				)::internal_control_implementation_status
+			) = @not_implemented::internal_control_implementation_status
+			OR (next_evidence_due IS NOT NULL AND next_evidence_due < NOW())
+			OR (next_test_due IS NOT NULL AND next_test_due < NOW())
 	END
 )
 	`

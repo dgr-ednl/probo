@@ -22,6 +22,7 @@ package probo
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
@@ -133,6 +134,10 @@ func (s EvidenceService) UploadInternalControlEvidence(
 				},
 				&req.File)
 			if err != nil {
+				if validationErrors, ok := fileUploadValidationErrors(err); ok {
+					return validationErrors
+				}
+
 				return fmt.Errorf("cannot upload or file: %w", err)
 			}
 
@@ -153,6 +158,21 @@ func (s EvidenceService) UploadInternalControlEvidence(
 	}
 
 	return evidence, nil
+}
+
+func fileUploadValidationErrors(err error) (validator.ValidationErrors, bool) {
+	fileErr, ok := errors.AsType[*filevalidation.Error](err)
+	if !ok {
+		return nil, false
+	}
+
+	return validator.ValidationErrors{
+		{
+			Field:   "file",
+			Code:    fileErr.Code(),
+			Message: fileErr.Error(),
+		},
+	}, true
 }
 
 func (s EvidenceService) CountForInternalControlID(

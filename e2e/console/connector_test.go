@@ -28,15 +28,17 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.probo.inc/probo/e2e/internal/factory"
 	"go.probo.inc/probo/e2e/internal/testutil"
+	"go.probo.inc/probo/pkg/coredata"
+	"go.probo.inc/probo/pkg/gid"
 )
 
-func TestAccessReviewDrivers(t *testing.T) {
+func TestConnectorProviders(t *testing.T) {
 	t.Parallel()
 	owner := testutil.NewClient(t, testutil.RoleOwner)
 
 	const query = `
 		query {
-			accessReviewDrivers {
+			connectorProviders {
 				provider
 				displayName
 				documentationUrl
@@ -53,10 +55,19 @@ func TestAccessReviewDrivers(t *testing.T) {
 					pattern
 					example
 				}
+				apiKeyPage {
+					url
+					baseSetting
+				}
 				clientCredentialsExtraSettings {
 					key
 					label
 					required
+					description
+				}
+				clientCredentialsPage {
+					url
+					baseSetting
 				}
 				workloadIdentitySupported
 				workloadIdentityExtraSettings {
@@ -69,9 +80,10 @@ func TestAccessReviewDrivers(t *testing.T) {
 	`
 
 	type settingInfo struct {
-		Key      string `json:"key"`
-		Label    string `json:"label"`
-		Required bool   `json:"required"`
+		Key         string  `json:"key"`
+		Label       string  `json:"label"`
+		Required    bool    `json:"required"`
+		Description *string `json:"description"`
 	}
 
 	type keyFormat struct {
@@ -79,37 +91,47 @@ func TestAccessReviewDrivers(t *testing.T) {
 		Example string `json:"example"`
 	}
 
+	type credentialPage struct {
+		URL         string  `json:"url"`
+		BaseSetting *string `json:"baseSetting"`
+	}
+
 	var result struct {
-		AccessReviewDrivers []struct {
-			Provider                       string        `json:"provider"`
-			DisplayName                    string        `json:"displayName"`
-			DocumentationURL               *string       `json:"documentationUrl"`
-			OAuthConfigured                bool          `json:"oauthConfigured"`
-			ConfiguredProtocols            []string      `json:"configuredProtocols"`
-			APIKeySupported                bool          `json:"apiKeySupported"`
-			ClientCredentialsSupported     bool          `json:"clientCredentialsSupported"`
-			APIKeyExtraSettings            []settingInfo `json:"apiKeyExtraSettings"`
-			APIKeyFormat                   *keyFormat    `json:"apiKeyFormat"`
-			ClientCredentialsExtraSettings []settingInfo `json:"clientCredentialsExtraSettings"`
-			WorkloadIdentitySupported      bool          `json:"workloadIdentitySupported"`
-			WorkloadIdentityExtraSettings  []settingInfo `json:"workloadIdentityExtraSettings"`
-		} `json:"accessReviewDrivers"`
+		ConnectorProviders []struct {
+			Provider                       string          `json:"provider"`
+			DisplayName                    string          `json:"displayName"`
+			DocumentationURL               *string         `json:"documentationUrl"`
+			OAuthConfigured                bool            `json:"oauthConfigured"`
+			ConfiguredProtocols            []string        `json:"configuredProtocols"`
+			APIKeySupported                bool            `json:"apiKeySupported"`
+			ClientCredentialsSupported     bool            `json:"clientCredentialsSupported"`
+			APIKeyExtraSettings            []settingInfo   `json:"apiKeyExtraSettings"`
+			APIKeyFormat                   *keyFormat      `json:"apiKeyFormat"`
+			APIKeyPage                     *credentialPage `json:"apiKeyPage"`
+			ClientCredentialsExtraSettings []settingInfo   `json:"clientCredentialsExtraSettings"`
+			ClientCredentialsPage          *credentialPage `json:"clientCredentialsPage"`
+			WorkloadIdentitySupported      bool            `json:"workloadIdentitySupported"`
+			WorkloadIdentityExtraSettings  []settingInfo   `json:"workloadIdentityExtraSettings"`
+		} `json:"connectorProviders"`
 	}
 
 	err := owner.Execute(query, nil, &result)
 	require.NoError(t, err)
-	assert.NotEmpty(t, result.AccessReviewDrivers)
+	assert.NotEmpty(t, result.ConnectorProviders)
 
 	providerNames := make(map[string]bool)
 	docURLByProvider := make(map[string]*string)
 	keyFormatByProvider := make(map[string]*keyFormat)
+	apiKeyPageByProvider := make(map[string]*credentialPage)
+	clientCredentialsPageByProvider := make(map[string]*credentialPage)
 	protocolsByProvider := make(map[string][]string)
 	apiKeySettingKeys := make(map[string][]string)
 	clientCredentialsSettingKeys := make(map[string][]string)
+	clientCredentialsSettings := make(map[string][]settingInfo)
 	workloadIdentitySettingKeys := make(map[string][]string)
 	workloadIdentitySupported := make(map[string]bool)
 
-	for _, info := range result.AccessReviewDrivers {
+	for _, info := range result.ConnectorProviders {
 		assert.NotEmpty(t, info.Provider)
 		assert.NotEmpty(t, info.DisplayName)
 		assert.NotNil(t, info.APIKeyExtraSettings)
@@ -118,6 +140,8 @@ func TestAccessReviewDrivers(t *testing.T) {
 		providerNames[info.Provider] = true
 		docURLByProvider[info.Provider] = info.DocumentationURL
 		keyFormatByProvider[info.Provider] = info.APIKeyFormat
+		apiKeyPageByProvider[info.Provider] = info.APIKeyPage
+		clientCredentialsPageByProvider[info.Provider] = info.ClientCredentialsPage
 		protocolsByProvider[info.Provider] = info.ConfiguredProtocols
 		workloadIdentitySupported[info.Provider] = info.WorkloadIdentitySupported
 		assert.Equal(t, slices.Contains(info.ConfiguredProtocols, "OAUTH2"), info.OAuthConfigured)
@@ -129,6 +153,8 @@ func TestAccessReviewDrivers(t *testing.T) {
 		for _, s := range info.ClientCredentialsExtraSettings {
 			clientCredentialsSettingKeys[info.Provider] = append(clientCredentialsSettingKeys[info.Provider], s.Key)
 		}
+
+		clientCredentialsSettings[info.Provider] = info.ClientCredentialsExtraSettings
 
 		for _, s := range info.WorkloadIdentityExtraSettings {
 			workloadIdentitySettingKeys[info.Provider] = append(workloadIdentitySettingKeys[info.Provider], s.Key)
@@ -165,12 +191,23 @@ func TestAccessReviewDrivers(t *testing.T) {
 	assert.Equal(t, []string{"scimBridgeUrl"}, apiKeySettingKeys["ONE_PASSWORD"])
 	assert.Equal(t, []string{"accountId", "region"}, clientCredentialsSettingKeys["ONE_PASSWORD"])
 
+	if onePasswordSettings := clientCredentialsSettings["ONE_PASSWORD"]; assert.Len(t, onePasswordSettings, 2) {
+		if assert.NotNil(t, onePasswordSettings[0].Description) {
+			assert.Contains(t, *onePasswordSettings[0].Description, "/app#/")
+		}
+
+		assert.Nil(t, onePasswordSettings[1].Description)
+	}
+
 	// A single-path provider declares its settings on that path only.
 	assert.Equal(t, []string{"baseUrl"}, apiKeySettingKeys["LANGFUSE"])
 	assert.Empty(t, clientCredentialsSettingKeys["LANGFUSE"])
 
+	// A token does not reveal its Datadog site, so the API-key path asks for it.
+	assert.Equal(t, []string{"site"}, apiKeySettingKeys["DATADOG"])
+
 	// A documented provider exposes its probo.com docs URL; an undocumented one
-	// exposes null. See pkg/connector/provider/docs.go.
+	// exposes null. See pkg/connectorprotocol/provider/docs.go.
 	require.Contains(t, docURLByProvider, "ANTHROPIC")
 
 	if url := docURLByProvider["ANTHROPIC"]; assert.NotNil(t, url) {
@@ -212,20 +249,45 @@ func TestAccessReviewDrivers(t *testing.T) {
 	require.Contains(t, keyFormatByProvider, "SENTRY")
 	assert.Nil(t, keyFormatByProvider["SENTRY"], "SENTRY declares no key shape, apiKeyFormat must be null")
 
+	// Each connect path links the vendor page that creates its credential: an
+	// absolute URL for a vendor with one web app, a path relative to the
+	// customer's own instance for a self-hosted one. AWS carries the null case,
+	// since it has neither path.
+	if page := apiKeyPageByProvider["ANTHROPIC"]; assert.NotNil(t, page) {
+		assert.Equal(t, "https://platform.claude.com/settings/admin-keys", page.URL)
+		assert.Nil(t, page.BaseSetting)
+	}
+
+	if page := apiKeyPageByProvider["GRAFANA"]; assert.NotNil(t, page) {
+		assert.Equal(t, "org/serviceaccounts", page.URL)
+
+		if assert.NotNil(t, page.BaseSetting) {
+			assert.Equal(t, "baseUrl", *page.BaseSetting)
+		}
+	}
+
+	require.Contains(t, clientCredentialsPageByProvider, "MONGODB_ATLAS")
+	assert.NotNil(t, clientCredentialsPageByProvider["MONGODB_ATLAS"])
+	assert.Nil(t, apiKeyPageByProvider["MONGODB_ATLAS"], "MONGODB_ATLAS has no API-key path, apiKeyPage must be null")
+
+	require.Contains(t, apiKeyPageByProvider, "AWS")
+	assert.Nil(t, apiKeyPageByProvider["AWS"], "AWS has no API-key path, apiKeyPage must be null")
+	assert.Nil(t, clientCredentialsPageByProvider["AWS"], "AWS has no client-credentials path, clientCredentialsPage must be null")
+
 	t.Run("viewer can list access review drivers", func(t *testing.T) {
 		t.Parallel()
 		viewer := testutil.NewClientInOrg(t, testutil.RoleViewer, owner)
 
 		var viewerResult struct {
-			AccessReviewDrivers []struct {
+			ConnectorProviders []struct {
 				Provider    string `json:"provider"`
 				DisplayName string `json:"displayName"`
-			} `json:"accessReviewDrivers"`
+			} `json:"connectorProviders"`
 		}
 
 		err := viewer.Execute(query, nil, &viewerResult)
 		require.NoError(t, err)
-		assert.NotEmpty(t, viewerResult.AccessReviewDrivers)
+		assert.NotEmpty(t, viewerResult.ConnectorProviders)
 	})
 }
 
@@ -264,6 +326,7 @@ func TestCreateAPIKeyConnector(t *testing.T) {
 	err := owner.Execute(query, map[string]any{
 		"input": map[string]any{
 			"organizationId": orgID,
+			"name":           "Test",
 			"provider":       "BREX",
 			"apiKey":         "bxt_test-key-123",
 		},
@@ -304,6 +367,7 @@ func TestCreateAPIKeyConnectorSentryMissingSlug(t *testing.T) {
 	_, err := owner.Do(query, map[string]any{
 		"input": map[string]any{
 			"organizationId": orgID,
+			"name":           "Test",
 			"provider":       "SENTRY",
 			"apiKey":         "test-key",
 		},
@@ -332,6 +396,7 @@ func TestCreateAPIKeyConnectorMalformedKey(t *testing.T) {
 	_, err := owner.Do(query, map[string]any{
 		"input": map[string]any{
 			"organizationId": orgID,
+			"name":           "Test",
 			"provider":       "LANGFUSE",
 			// The public half alone: the colon and the secret key are missing.
 			"apiKey":          "pk-lf-11111111-2222-3333-4444-555555555555",
@@ -369,6 +434,7 @@ func TestCreateAPIKeyConnectorLangfuseKeyPair(t *testing.T) {
 	err := owner.Execute(query, map[string]any{
 		"input": map[string]any{
 			"organizationId":  orgID,
+			"name":            "Test",
 			"provider":        "LANGFUSE",
 			"apiKey":          "pk-lf-11111111-2222-3333-4444-555555555555:sk-lf-66666666-7777-8888-9999-000000000000",
 			"langfuseBaseUrl": "https://cloud.langfuse.com",
@@ -407,6 +473,7 @@ func TestCreateAPIKeyConnectorSentryRoundTrip(t *testing.T) {
 	err := owner.Execute(query, map[string]any{
 		"input": map[string]any{
 			"organizationId":         orgID,
+			"name":                   "Test",
 			"provider":               "SENTRY",
 			"apiKey":                 "test-key",
 			"sentryOrganizationSlug": "my-org",
@@ -445,12 +512,12 @@ func TestCreateClientCredentialsConnector(t *testing.T) {
 	err := owner.Execute(query, map[string]any{
 		"input": map[string]any{
 			"organizationId":       orgID,
+			"name":                 "Test",
 			"provider":             "ONE_PASSWORD",
 			"clientId":             "test-client",
 			"clientSecret":         "test-secret",
-			"tokenUrl":             "https://api.1password.com/v1beta1/users/oauth2/token",
-			"onePasswordAccountId": "ACC123",
-			"onePasswordRegion":    "US",
+			"onePasswordAccountId": "WX52YXL2MVEPBK43P3R4XMWKXI",
+			"onePasswordRegion":    "ENT",
 		},
 	}, &result)
 	require.NoError(t, err)
@@ -458,6 +525,43 @@ func TestCreateClientCredentialsConnector(t *testing.T) {
 	connector := result.CreateClientCredentialsConnector.Connector
 	assert.NotEmpty(t, connector.ID)
 	assert.Equal(t, "ONE_PASSWORD", connector.Provider)
+
+	t.Run("a deprecated tokenUrl is still accepted", func(t *testing.T) {
+		t.Parallel()
+
+		var ignored struct{}
+
+		err := owner.Execute(query, map[string]any{
+			"input": map[string]any{
+				"organizationId":       orgID,
+				"name":                 "Legacy client",
+				"provider":             "ONE_PASSWORD",
+				"clientId":             "test-client",
+				"clientSecret":         "test-secret",
+				"tokenUrl":             "https://api.1password.com/v1beta1/users/oauth2/token",
+				"onePasswordAccountId": "WX52YXL2MVEPBK43P3R4XMWKXI",
+				"onePasswordRegion":    "US",
+			},
+		}, &ignored)
+		require.NoError(t, err)
+	})
+
+	t.Run("an account name is not an account ID", func(t *testing.T) {
+		t.Parallel()
+
+		_, err := owner.Do(query, map[string]any{
+			"input": map[string]any{
+				"organizationId":       orgID,
+				"name":                 "Wrong ID",
+				"provider":             "ONE_PASSWORD",
+				"clientId":             "test-client",
+				"clientSecret":         "test-secret",
+				"onePasswordAccountId": "acme",
+				"onePasswordRegion":    "US",
+			},
+		})
+		testutil.RequireErrorCode(t, err, "INVALID", "an account name must return INVALID not INTERNAL")
+	})
 }
 
 func TestDeleteConnector(t *testing.T) {
@@ -489,6 +593,7 @@ func TestDeleteConnector(t *testing.T) {
 	err := owner.Execute(createQuery, map[string]any{
 		"input": map[string]any{
 			"organizationId": orgID,
+			"name":           "Test",
 			"provider":       "BREX",
 			"apiKey":         "bxt_key-to-delete",
 		},
@@ -672,7 +777,7 @@ func TestCrispConnectsByAppInstall(t *testing.T) {
 
 	const query = `
 		query {
-			accessReviewDrivers {
+			connectorProviders {
 				provider
 				apiKeySupported
 				apiKeyManaged
@@ -685,7 +790,7 @@ func TestCrispConnectsByAppInstall(t *testing.T) {
 	`
 
 	var result struct {
-		AccessReviewDrivers []struct {
+		ConnectorProviders []struct {
 			Provider            string `json:"provider"`
 			APIKeySupported     bool   `json:"apiKeySupported"`
 			APIKeyManaged       bool   `json:"apiKeyManaged"`
@@ -693,14 +798,14 @@ func TestCrispConnectsByAppInstall(t *testing.T) {
 			APIKeyExtraSettings []struct {
 				Key string `json:"key"`
 			} `json:"apiKeyExtraSettings"`
-		} `json:"accessReviewDrivers"`
+		} `json:"connectorProviders"`
 	}
 
 	require.NoError(t, owner.Execute(query, nil, &result))
 
 	crispFound := false
 
-	for _, driver := range result.AccessReviewDrivers {
+	for _, driver := range result.ConnectorProviders {
 		if driver.Provider != "CRISP" {
 			assert.Falsef(
 				t,
@@ -721,4 +826,430 @@ func TestCrispConnectsByAppInstall(t *testing.T) {
 	}
 
 	assert.True(t, crispFound, "crisp is configured in the e2e probod and must be in the catalog")
+}
+
+func TestConnectorSearch(t *testing.T) {
+	t.Parallel()
+	owner := testutil.NewClient(t, testutil.RoleOwner)
+	orgID := owner.GetOrganizationID().String()
+
+	const (
+		createAWS = `
+		mutation($input: CreateWorkloadIdentityConnectorInput!) {
+			createWorkloadIdentityConnector(input: $input) {
+				connector { id provider }
+			}
+		}
+	`
+		createBrex = `
+		mutation($input: CreateAPIKeyConnectorInput!) {
+			createAPIKeyConnector(input: $input) {
+				connector { id provider }
+			}
+		}
+	`
+	)
+
+	require.NoError(t, owner.Execute(createAWS, map[string]any{
+		"input": map[string]any{
+			"organizationId": orgID,
+			"name":           "production",
+			"provider":       "AWS",
+			"awsRoleArn":     awsFixtureRoleARN,
+		},
+	}, &struct {
+		CreateWorkloadIdentityConnector struct {
+			Connector struct {
+				ID string `json:"id"`
+			} `json:"connector"`
+		} `json:"createWorkloadIdentityConnector"`
+	}{}))
+	require.NoError(t, owner.Execute(createBrex, map[string]any{
+		"input": map[string]any{
+			"organizationId": orgID,
+			"name":           "ledger",
+			"provider":       "BREX",
+			"apiKey":         "bxt_test-key-123",
+		},
+	}, &struct {
+		CreateAPIKeyConnector struct {
+			Connector struct {
+				ID string `json:"id"`
+			} `json:"connector"`
+		} `json:"createAPIKeyConnector"`
+	}{}))
+
+	const listQuery = `
+		query($organizationId: ID!, $filter: ConnectorFilter) {
+			node(id: $organizationId) {
+				... on Organization {
+					connectors(filter: $filter) {
+						name
+						provider
+					}
+				}
+			}
+		}
+	`
+
+	type listedConnector struct {
+		Name     string `json:"name"`
+		Provider string `json:"provider"`
+	}
+
+	type listResult struct {
+		Node struct {
+			Connectors []listedConnector `json:"connectors"`
+		} `json:"node"`
+	}
+
+	list := func(t *testing.T, filter map[string]any) []listedConnector {
+		t.Helper()
+
+		var result listResult
+		require.NoError(t, owner.Execute(listQuery, map[string]any{
+			"organizationId": orgID,
+			"filter":         filter,
+		}, &result))
+
+		return result.Node.Connectors
+	}
+
+	providersOf := func(connectors []listedConnector) []string {
+		providers := make([]string, len(connectors))
+		for i, connector := range connectors {
+			providers[i] = connector.Provider
+		}
+
+		return providers
+	}
+
+	t.Run("matches a display name that is not the enum", func(t *testing.T) {
+		t.Parallel()
+
+		connectors := list(t, map[string]any{"query": "Amazon"})
+
+		assert.Equal(t, []string{"AWS"}, providersOf(connectors))
+	})
+
+	t.Run("matches a credential name", func(t *testing.T) {
+		t.Parallel()
+
+		connectors := list(t, map[string]any{"query": "ledger"})
+
+		require.Len(t, connectors, 1)
+		assert.Equal(t, "BREX", connectors[0].Provider)
+		assert.Equal(t, "ledger", connectors[0].Name)
+	})
+
+	t.Run("misses connectors that match neither name nor display name", func(t *testing.T) {
+		t.Parallel()
+
+		assert.Empty(t, list(t, map[string]any{"query": "no-such-connector"}))
+	})
+
+	t.Run("intersects the provider list with the query", func(t *testing.T) {
+		t.Parallel()
+
+		assert.Empty(t, list(t, map[string]any{
+			"providers": []string{"BREX"},
+			"query":     "Amazon",
+		}))
+		assert.Equal(t, []string{"AWS"}, providersOf(list(t, map[string]any{
+			"providers": []string{"AWS"},
+			"query":     "Amazon",
+		})))
+	})
+}
+
+func TestConnectorName_RequiredOnCreateAndUpdate(t *testing.T) {
+	t.Parallel()
+	owner := testutil.NewClient(t, testutil.RoleOwner)
+	orgID := owner.GetOrganizationID().String()
+
+	const createQuery = `
+		mutation($input: CreateAPIKeyConnectorInput!) {
+			createAPIKeyConnector(input: $input) {
+				connector { id name }
+			}
+		}
+	`
+
+	_, err := owner.Do(createQuery, map[string]any{
+		"input": map[string]any{
+			"organizationId": orgID,
+			"name":           "   ",
+			"provider":       "BREX",
+			"apiKey":         "bxt_test-key-123",
+		},
+	})
+	testutil.RequireErrorCode(t, err, "INVALID", "a blank connector name must be rejected")
+
+	var created struct {
+		CreateAPIKeyConnector struct {
+			Connector struct {
+				ID   string `json:"id"`
+				Name string `json:"name"`
+			} `json:"connector"`
+		} `json:"createAPIKeyConnector"`
+	}
+	require.NoError(t, owner.Execute(createQuery, map[string]any{
+		"input": map[string]any{
+			"organizationId": orgID,
+			"name":           "  Access review  ",
+			"provider":       "BREX",
+			"apiKey":         "bxt_test-key-456",
+		},
+	}, &created))
+	assert.Equal(t, "Access review", created.CreateAPIKeyConnector.Connector.Name)
+
+	const updateQuery = `
+		mutation($input: UpdateConnectorInput!) {
+			updateConnector(input: $input) {
+				connector { id name }
+			}
+		}
+	`
+
+	_, err = owner.Do(updateQuery, map[string]any{
+		"input": map[string]any{
+			"connectorId": created.CreateAPIKeyConnector.Connector.ID,
+			"name":        "",
+		},
+	})
+	testutil.RequireErrorCode(t, err, "INVALID", "clearing a connector name must be rejected")
+
+	var updated struct {
+		UpdateConnector struct {
+			Connector struct {
+				Name string `json:"name"`
+			} `json:"connector"`
+		} `json:"updateConnector"`
+	}
+	require.NoError(t, owner.Execute(updateQuery, map[string]any{
+		"input": map[string]any{
+			"connectorId": created.CreateAPIKeyConnector.Connector.ID,
+			"name":        "Production",
+		},
+	}, &updated))
+	assert.Equal(t, "Production", updated.UpdateConnector.Connector.Name)
+}
+
+func TestUpdateAPIKeyConnector(t *testing.T) {
+	t.Parallel()
+	owner := testutil.NewClient(t, testutil.RoleOwner)
+	orgID := owner.GetOrganizationID().String()
+
+	const createQuery = `
+		mutation($input: CreateAPIKeyConnectorInput!) {
+			createAPIKeyConnector(input: $input) {
+				connector { id name }
+			}
+		}
+	`
+
+	var created struct {
+		CreateAPIKeyConnector struct {
+			Connector struct {
+				ID   string `json:"id"`
+				Name string `json:"name"`
+			} `json:"connector"`
+		} `json:"createAPIKeyConnector"`
+	}
+
+	require.NoError(t, owner.Execute(createQuery, map[string]any{
+		"input": map[string]any{
+			"organizationId": orgID,
+			"name":           "Production",
+			"provider":       "BREX",
+			"apiKey":         "bxt_test-key-123",
+		},
+	}, &created))
+
+	connectorID := created.CreateAPIKeyConnector.Connector.ID
+
+	const nodeQuery = `
+		query($id: ID!) {
+			node(id: $id) {
+				... on Connector {
+					id
+					name
+					protocol
+					canReplaceAPIKey
+					apiKeyFormat { pattern example }
+				}
+			}
+		}
+	`
+
+	var before struct {
+		Node struct {
+			ID               string `json:"id"`
+			Name             string `json:"name"`
+			Protocol         string `json:"protocol"`
+			CanReplaceAPIKey bool   `json:"canReplaceAPIKey"`
+			APIKeyFormat     *struct {
+				Pattern string `json:"pattern"`
+				Example string `json:"example"`
+			} `json:"apiKeyFormat"`
+		} `json:"node"`
+	}
+	require.NoError(t, owner.Execute(nodeQuery, map[string]any{"id": connectorID}, &before))
+	assert.Equal(t, "API_KEY", before.Node.Protocol)
+	assert.True(t, before.Node.CanReplaceAPIKey)
+	require.NotNil(t, before.Node.APIKeyFormat)
+	assert.Equal(t, `^bxt_[\s\S]`, before.Node.APIKeyFormat.Pattern)
+	assert.Equal(t, "bxt_…", before.Node.APIKeyFormat.Example)
+
+	const updateQuery = `
+		mutation($input: UpdateAPIKeyConnectorInput!) {
+			updateAPIKeyConnector(input: $input) {
+				connector { id name protocol canReplaceAPIKey }
+			}
+		}
+	`
+
+	_, err := owner.Do(updateQuery, map[string]any{
+		"input": map[string]any{
+			"connectorId": connectorID,
+			"apiKey":      "   ",
+		},
+	})
+	testutil.RequireErrorCode(t, err, "INVALID", "a blank API key must be rejected")
+
+	var updated struct {
+		UpdateAPIKeyConnector struct {
+			Connector struct {
+				ID               string `json:"id"`
+				Name             string `json:"name"`
+				Protocol         string `json:"protocol"`
+				CanReplaceAPIKey bool   `json:"canReplaceAPIKey"`
+			} `json:"connector"`
+		} `json:"updateAPIKeyConnector"`
+	}
+	require.NoError(t, owner.Execute(updateQuery, map[string]any{
+		"input": map[string]any{
+			"connectorId": connectorID,
+			"apiKey":      "  bxt_rotated-key  ",
+		},
+	}, &updated))
+	assert.Equal(t, connectorID, updated.UpdateAPIKeyConnector.Connector.ID)
+	assert.Equal(t, "Production", updated.UpdateAPIKeyConnector.Connector.Name)
+	assert.Equal(t, "API_KEY", updated.UpdateAPIKeyConnector.Connector.Protocol)
+	assert.True(t, updated.UpdateAPIKeyConnector.Connector.CanReplaceAPIKey)
+
+	_, err = owner.Do(updateQuery, map[string]any{
+		"input": map[string]any{
+			"connectorId": gid.New(owner.GetOrganizationID().TenantID(), coredata.ConnectorEntityType).String(),
+			"apiKey":      "bxt_missing",
+		},
+	})
+	testutil.RequireErrorCode(t, err, "NOT_FOUND", "an unknown connector must look like not found")
+}
+
+func TestUpdateAPIKeyConnector_RefusesNonAPIKey(t *testing.T) {
+	t.Parallel()
+	owner := testutil.NewClient(t, testutil.RoleOwner)
+	orgID := owner.GetOrganizationID().String()
+
+	const createQuery = `
+		mutation($input: CreateClientCredentialsConnectorInput!) {
+			createClientCredentialsConnector(input: $input) {
+				connector { id protocol canReplaceAPIKey }
+			}
+		}
+	`
+
+	var created struct {
+		CreateClientCredentialsConnector struct {
+			Connector struct {
+				ID               string `json:"id"`
+				Protocol         string `json:"protocol"`
+				CanReplaceAPIKey bool   `json:"canReplaceAPIKey"`
+			} `json:"connector"`
+		} `json:"createClientCredentialsConnector"`
+	}
+
+	require.NoError(t, owner.Execute(createQuery, map[string]any{
+		"input": map[string]any{
+			"organizationId":       orgID,
+			"name":                 "Test",
+			"provider":             "ONE_PASSWORD",
+			"clientId":             "test-client",
+			"clientSecret":         "test-secret",
+			"onePasswordAccountId": "WX52YXL2MVEPBK43P3R4XMWKXI",
+			"onePasswordRegion":    "US",
+		},
+	}, &created))
+	assert.False(t, created.CreateClientCredentialsConnector.Connector.CanReplaceAPIKey)
+
+	_, err := owner.Do(`
+		mutation($input: UpdateAPIKeyConnectorInput!) {
+			updateAPIKeyConnector(input: $input) {
+				connector { id }
+			}
+		}
+	`, map[string]any{
+		"input": map[string]any{
+			"connectorId": created.CreateClientCredentialsConnector.Connector.ID,
+			"apiKey":      "should-not-replace-the-secret",
+		},
+	})
+	testutil.RequireErrorCode(t, err, "INVALID", "a client-credentials connector must not take an API key")
+}
+
+func TestUpdateAPIKeyConnector_MalformedKey(t *testing.T) {
+	t.Parallel()
+	owner := testutil.NewClient(t, testutil.RoleOwner)
+	orgID := owner.GetOrganizationID().String()
+
+	const createQuery = `
+		mutation($input: CreateAPIKeyConnectorInput!) {
+			createAPIKeyConnector(input: $input) {
+				connector {
+					id
+					apiKeyFormat { pattern example }
+				}
+			}
+		}
+	`
+
+	var created struct {
+		CreateAPIKeyConnector struct {
+			Connector struct {
+				ID           string `json:"id"`
+				APIKeyFormat *struct {
+					Pattern string `json:"pattern"`
+					Example string `json:"example"`
+				} `json:"apiKeyFormat"`
+			} `json:"connector"`
+		} `json:"createAPIKeyConnector"`
+	}
+
+	require.NoError(t, owner.Execute(createQuery, map[string]any{
+		"input": map[string]any{
+			"organizationId":  orgID,
+			"name":            "Test",
+			"provider":        "LANGFUSE",
+			"apiKey":          "pk-lf-11111111-2222-3333-4444-555555555555:sk-lf-66666666-7777-8888-9999-000000000000",
+			"langfuseBaseUrl": "https://cloud.langfuse.com",
+		},
+	}, &created))
+	require.NotNil(t, created.CreateAPIKeyConnector.Connector.APIKeyFormat)
+	assert.Equal(t, `^pk-lf-[^:]+:sk-lf-[^:]+$`, created.CreateAPIKeyConnector.Connector.APIKeyFormat.Pattern)
+	assert.Equal(t, "pk-lf-…:sk-lf-…", created.CreateAPIKeyConnector.Connector.APIKeyFormat.Example)
+
+	_, err := owner.Do(`
+		mutation($input: UpdateAPIKeyConnectorInput!) {
+			updateAPIKeyConnector(input: $input) {
+				connector { id }
+			}
+		}
+	`, map[string]any{
+		"input": map[string]any{
+			"connectorId": created.CreateAPIKeyConnector.Connector.ID,
+			"apiKey":      "pk-lf-11111111-2222-3333-4444-555555555555",
+		},
+	})
+	testutil.RequireErrorCode(t, err, "INVALID", "a half-pasted replacement key must return INVALID")
 }

@@ -37,6 +37,7 @@ import (
 	"go.gearno.de/kit/pg"
 	"go.probo.inc/probo/e2e/internal/testutil"
 	"go.probo.inc/probo/internal/test"
+	"go.probo.inc/probo/pkg/riskmanagement"
 )
 
 func SafeName(prefix string) string {
@@ -488,7 +489,7 @@ func CreateTask(c *testutil.Client, internalControlID *string, attrs ...Attrs) s
 		"priority":       a.getString("priority", "MEDIUM"),
 	}
 	if internalControlID != nil {
-		input["internalControlId"] = *internalControlID
+		input["internalControlIds"] = []string{*internalControlID}
 	}
 
 	if content := a.getStringPtr("content"); content != nil {
@@ -530,12 +531,9 @@ func CreateRisk(c *testutil.Client, attrs ...Attrs) string {
 	`
 
 	input := map[string]any{
-		"organizationId":     c.GetOrganizationID().String(),
-		"name":               a.getString("name", SafeName("Risk")),
-		"category":           a.getString("category", "SECURITY"),
-		"treatment":          a.getString("treatment", "MITIGATED"),
-		"inherentLikelihood": a.getInt("inherentLikelihood", 2),
-		"inherentImpact":     a.getInt("inherentImpact", 2),
+		"organizationId": c.GetOrganizationID().String(),
+		"name":           a.getString("name", SafeName("Risk")),
+		"category":       a.getString("category", "SECURITY"),
 	}
 	if desc := a.getStringPtr("description"); desc != nil {
 		input["description"] = *desc
@@ -809,21 +807,6 @@ func (b *RiskBuilder) WithCategory(category string) *RiskBuilder {
 	return b
 }
 
-func (b *RiskBuilder) WithTreatment(treatment string) *RiskBuilder {
-	b.attrs["treatment"] = treatment
-	return b
-}
-
-func (b *RiskBuilder) WithLikelihood(likelihood int) *RiskBuilder {
-	b.attrs["inherentLikelihood"] = likelihood
-	return b
-}
-
-func (b *RiskBuilder) WithImpact(impact int) *RiskBuilder {
-	b.attrs["inherentImpact"] = impact
-	return b
-}
-
 func (b *RiskBuilder) Create() string {
 	return CreateRisk(b.client, b.attrs)
 }
@@ -848,7 +831,7 @@ func CreateAudit(c *testutil.Client, frameworkID string, attrs ...Attrs) string 
 
 	input := map[string]any{
 		"organizationId": c.GetOrganizationID().String(),
-		"frameworkId":    frameworkID,
+		"frameworkIds":   []string{frameworkID},
 		"name":           a.getString("name", SafeName("Audit")),
 	}
 	if state := a.getStringPtr("state"); state != nil {
@@ -1022,9 +1005,6 @@ func (b *DocumentBuilder) Create() string {
 				documentEdge {
 					node { id }
 				}
-				documentVersionEdge {
-					node { id }
-				}
 			}
 		}
 	`
@@ -1043,18 +1023,11 @@ func (b *DocumentBuilder) Create() string {
 					ID string `json:"id"`
 				} `json:"node"`
 			} `json:"documentEdge"`
-			DocumentVersionEdge struct {
-				Node struct {
-					ID string `json:"id"`
-				} `json:"node"`
-			} `json:"documentVersionEdge"`
 		} `json:"createDocument"`
 	}
 
 	err := b.client.Execute(query, map[string]any{"input": input}, &result)
 	require.NoError(b.client.T, err, "createDocument mutation failed")
-
-	b.versionID = result.CreateDocument.DocumentVersionEdge.Node.ID
 
 	return result.CreateDocument.DocumentEdge.Node.ID
 }
@@ -1154,45 +1127,54 @@ func CreateAccessReviewSource(c *testutil.Client, organizationID string, attrs .
 	}
 
 	const query = `
-		mutation($input: CreateAccessReviewSourceInput!) {
-			createAccessReviewSource(input: $input) {
-				accessReviewSourceEdge {
-					node { id }
+		mutation($input: CreateAccessReviewSourcesInput!) {
+			createAccessReviewSources(input: $input) {
+				results {
+					accessReviewSourceEdge {
+						node { id }
+					}
 				}
 			}
 		}
 	`
 
-	input := map[string]any{
-		"organizationId": organizationID,
-		"name":           a.getString("name", SafeName("AccessReviewSource")),
+	source := map[string]any{
+		"name": a.getString("name", SafeName("AccessReviewSource")),
 	}
 	if csvData := a.getStringPtr("csvData"); csvData != nil {
-		input["csvData"] = *csvData
+		source["csvData"] = *csvData
 	}
 
 	if connectorID := a.getStringPtr("connectorId"); connectorID != nil {
-		input["connectorId"] = *connectorID
+		source["connectorId"] = *connectorID
 	}
 
 	if connectorAccountID := a.getStringPtr("connectorAccountId"); connectorAccountID != nil {
-		input["connectorAccountId"] = *connectorAccountID
+		source["connectorAccountId"] = *connectorAccountID
 	}
 
 	var result struct {
-		CreateAccessReviewSource struct {
-			AccessReviewSourceEdge struct {
-				Node struct {
-					ID string `json:"id"`
-				} `json:"node"`
-			} `json:"accessReviewSourceEdge"`
-		} `json:"createAccessReviewSource"`
+		CreateAccessReviewSources struct {
+			Results []struct {
+				AccessReviewSourceEdge struct {
+					Node struct {
+						ID string `json:"id"`
+					} `json:"node"`
+				} `json:"accessReviewSourceEdge"`
+			} `json:"results"`
+		} `json:"createAccessReviewSources"`
 	}
 
-	err := c.Execute(query, map[string]any{"input": input}, &result)
-	require.NoError(c.T, err, "createAccessReviewSource mutation failed")
+	err := c.Execute(query, map[string]any{
+		"input": map[string]any{
+			"organizationId": organizationID,
+			"sources":        []any{source},
+		},
+	}, &result)
+	require.NoError(c.T, err, "createAccessReviewSources mutation failed")
+	require.Len(c.T, result.CreateAccessReviewSources.Results, 1)
 
-	return result.CreateAccessReviewSource.AccessReviewSourceEdge.Node.ID
+	return result.CreateAccessReviewSources.Results[0].AccessReviewSourceEdge.Node.ID
 }
 
 type AccessReviewSourceBuilder struct {
@@ -1560,6 +1542,47 @@ func CreateCompliancePortal(c *testutil.Client, attrs ...Attrs) string {
 	return result.CreateCompliancePortal.CompliancePortalEdge.Node.ID
 }
 
+func DefaultEmployeePortalID(c *testutil.Client) string {
+	c.T.Helper()
+
+	const query = `
+		query($id: ID!) {
+			node(id: $id) {
+				... on Organization {
+					employeePortals(
+						first: 1
+						orderBy: { field: CREATED_AT, direction: ASC }
+					) {
+						edges {
+							node { id }
+						}
+					}
+				}
+			}
+		}
+	`
+
+	var result struct {
+		Node struct {
+			EmployeePortals struct {
+				Edges []struct {
+					Node struct {
+						ID string `json:"id"`
+					} `json:"node"`
+				} `json:"edges"`
+			} `json:"employeePortals"`
+		} `json:"node"`
+	}
+
+	err := c.Execute(query, map[string]any{
+		"id": c.GetOrganizationID().String(),
+	}, &result)
+	require.NoError(c.T, err, "list default employee portal failed")
+	require.NotEmpty(c.T, result.Node.EmployeePortals.Edges, "organization has no employee portal")
+
+	return result.Node.EmployeePortals.Edges[0].Node.ID
+}
+
 type CookieBannerBuilder struct {
 	client *testutil.Client
 	attrs  Attrs
@@ -1663,7 +1686,6 @@ func CreateTrackerPattern(c *testutil.Client, categoryID string, attrs ...Attrs)
 		"trackerType":      a.getString("trackerType", "COOKIE"),
 		"pattern":          a.getString("pattern", gofakeit.LetterN(8)+"_cookie"),
 		"matchType":        a.getString("matchType", "EXACT"),
-		"displayName":      a.getString("displayName", SafeName("Pattern")),
 		"description":      a.getString("description", "Test tracker pattern"),
 	}
 	if _, ok := a["maxAgeSeconds"]; ok {
@@ -1768,13 +1790,17 @@ func CreateRiskAnalysis(c *testutil.Client, attrs ...Attrs) string {
 		}
 	`
 
+	rows := a.getInt("matrixRows", 5)
+	cols := a.getInt("matrixCols", 5)
+
 	input := map[string]any{
 		"organizationId": c.GetOrganizationID().String(),
 		"name":           a.getString("name", SafeName("Risk Analysis")),
 		"matrixSize": map[string]any{
-			"rows": a.getInt("matrixRows", 5),
-			"cols": a.getInt("matrixCols", 5),
+			"rows": rows,
+			"cols": cols,
 		},
+		"scoreLevels": defaultScoreLevelsInput(rows, cols),
 	}
 	if desc := a.getStringPtr("description"); desc != nil {
 		input["description"] = ProseMirrorPlainText(*desc)
@@ -1794,6 +1820,21 @@ func CreateRiskAnalysis(c *testutil.Client, attrs ...Attrs) string {
 	require.NoError(c.T, err, "createRiskAnalysis mutation failed")
 
 	return result.CreateRiskAnalysis.RiskAnalysisEdge.Node.ID
+}
+
+func defaultScoreLevelsInput(rows, cols int) []map[string]any {
+	levels := riskmanagement.DefaultScoreLevels(rows, cols)
+
+	items := make([]map[string]any, len(levels))
+
+	for i, level := range levels {
+		items[i] = map[string]any{
+			"level":    string(level.Level),
+			"minScore": level.MinScore,
+		}
+	}
+
+	return items
 }
 
 func CreateTreatmentPlan(c *testutil.Client, riskID, riskAnalysisID string, attrs ...Attrs) string {
@@ -2204,6 +2245,7 @@ func CreateConnector(c *testutil.Client, attrs ...Attrs) string {
 
 	input := map[string]any{
 		"organizationId": a.getString("organizationId", c.GetOrganizationID().String()),
+		"name":           "Test",
 		"provider":       a.getString("provider", "AWS"),
 		"awsRoleArn":     a.getString("awsRoleArn", "arn:aws:iam::123456789012:role/ProboAudit"),
 	}
@@ -2211,6 +2253,7 @@ func CreateConnector(c *testutil.Client, attrs ...Attrs) string {
 	if provider := a.getString("provider", "AWS"); provider == "GCP" {
 		input = map[string]any{
 			"organizationId":              a.getString("organizationId", c.GetOrganizationID().String()),
+			"name":                        "Test",
 			"provider":                    "GCP",
 			"gcpWorkloadIdentityProvider": a.getString("gcpWorkloadIdentityProvider", "projects/123456789012/locations/global/workloadIdentityPools/probo-pool/providers/probo"),
 			"gcpServiceAccountEmail":      a.getString("gcpServiceAccountEmail", "probo-audit@example-project.iam.gserviceaccount.com"),
@@ -2220,6 +2263,7 @@ func CreateConnector(c *testutil.Client, attrs ...Attrs) string {
 	if provider := a.getString("provider", "AWS"); provider == "AZURE" {
 		input = map[string]any{
 			"organizationId":      a.getString("organizationId", c.GetOrganizationID().String()),
+			"name":                "Test",
 			"provider":            "AZURE",
 			"azureTenantId":       a.getString("azureTenantId", "a1111111-1111-4111-8111-111111111111"),
 			"azureClientId":       a.getString("azureClientId", "b2222222-2222-4222-8222-222222222222"),

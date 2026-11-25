@@ -544,6 +544,76 @@ WHERE %s
 	return nil
 }
 
+// DiscardPending clears the API key, revokes, and soft-deletes a pending
+// device in one update. An active or already deleted row is left unchanged.
+// The hash is cleared because Revoke keeps it, and DeleteOrphans skips any
+// device that still has one.
+func (d *Device) DiscardPending(
+	ctx context.Context,
+	conn pg.Tx,
+	scope Scoper,
+) error {
+	q := fmt.Sprintf(`
+UPDATE devices
+SET
+    api_key_hash = NULL,
+    state = @revoked_state,
+    revoked_at = @now,
+    deleted_at = @now,
+    updated_at = @now
+WHERE %s
+    AND id = @device_id
+    AND state = @pending_state
+    AND deleted_at IS NULL
+RETURNING
+    id,
+    tenant_id,
+    organization_id,
+    state,
+    hardware_uuid,
+    serial_number,
+    hostname,
+    platform,
+    os_version,
+    agent_version,
+    api_key_hash,
+    owner_profile_id,
+    labels,
+    enrolled_at,
+    last_seen_at,
+    revoked_at,
+    deleted_at,
+    created_at,
+    updated_at
+`, scope.SQLFragment())
+
+	args := pgx.StrictNamedArgs{
+		"device_id":     d.ID,
+		"revoked_state": DeviceStateRevoked,
+		"pending_state": DeviceStatePending,
+		"now":           time.Now(),
+	}
+	maps.Copy(args, scope.SQLArguments())
+
+	rows, err := conn.Query(ctx, q, args)
+	if err != nil {
+		return fmt.Errorf("cannot discard pending device: %w", err)
+	}
+
+	device, err := pgx.CollectExactlyOneRow(rows, pgx.RowToStructByName[Device])
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ErrResourceNotFound
+		}
+
+		return fmt.Errorf("cannot collect discarded device: %w", err)
+	}
+
+	*d = device
+
+	return nil
+}
+
 func (d *Device) Activate(
 	ctx context.Context,
 	conn pg.Tx,
@@ -742,6 +812,7 @@ func (ds *Devices) LoadByOrganizationID(
 	scope Scoper,
 	organizationID gid.GID,
 	cursor *page.Cursor[DeviceOrderField],
+	filter *DeviceFilter,
 ) error {
 	q := `
 SELECT
@@ -771,12 +842,14 @@ WHERE
 	AND organization_id = @organization_id
 	AND deleted_at IS NULL
 	AND %s
+	AND %s
 `
-	q = fmt.Sprintf(q, scope.SQLFragment(), cursor.SQLFragment())
+	q = fmt.Sprintf(q, scope.SQLFragment(), filter.SQLFragment(), cursor.SQLFragment())
 
 	args := pgx.StrictNamedArgs{"organization_id": organizationID}
 	maps.Copy(args, scope.SQLArguments())
 	maps.Copy(args, cursor.SQLArguments())
+	maps.Copy(args, filter.SQLArguments())
 
 	rows, err := conn.Query(ctx, q, args)
 	if err != nil {
@@ -862,14 +935,16 @@ func (ds *Devices) CountByOrganizationID(
 	conn pg.Querier,
 	scope Scoper,
 	organizationID gid.GID,
+	filter *DeviceFilter,
 ) (int, error) {
 	q := fmt.Sprintf(`
 SELECT COUNT(id) FROM devices
-WHERE %s AND organization_id = @organization_id AND deleted_at IS NULL
-`, scope.SQLFragment())
+WHERE %s AND organization_id = @organization_id AND deleted_at IS NULL AND %s
+`, scope.SQLFragment(), filter.SQLFragment())
 
 	args := pgx.StrictNamedArgs{"organization_id": organizationID}
 	maps.Copy(args, scope.SQLArguments())
+	maps.Copy(args, filter.SQLArguments())
 
 	var count int
 	if err := conn.QueryRow(ctx, q, args).Scan(&count); err != nil {
@@ -877,6 +952,42 @@ WHERE %s AND organization_id = @organization_id AND deleted_at IS NULL
 	}
 
 	return count, nil
+}
+
+func (ds *Devices) LoadAgentVersionsByOrganizationID(
+	ctx context.Context,
+	conn pg.Querier,
+	scope Scoper,
+	organizationID gid.GID,
+) ([]string, error) {
+	q := fmt.Sprintf(`
+SELECT DISTINCT
+	agent_version
+FROM
+	devices
+WHERE
+	%s
+	AND organization_id = @organization_id
+	AND deleted_at IS NULL
+	AND agent_version IS NOT NULL
+ORDER BY
+	agent_version ASC
+`, scope.SQLFragment())
+
+	args := pgx.StrictNamedArgs{"organization_id": organizationID}
+	maps.Copy(args, scope.SQLArguments())
+
+	rows, err := conn.Query(ctx, q, args)
+	if err != nil {
+		return nil, fmt.Errorf("cannot query device agent versions: %w", err)
+	}
+
+	versions, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return nil, fmt.Errorf("cannot collect device agent versions: %w", err)
+	}
+
+	return versions, nil
 }
 
 func (ds *Devices) CountByOrganizationIDAndOwnerID(

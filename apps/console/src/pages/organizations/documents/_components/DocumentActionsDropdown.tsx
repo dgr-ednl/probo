@@ -19,7 +19,8 @@
 // SOFTWARE.
 
 import { formatError } from "@probo/helpers";
-import { ActionDropdown, DropdownItem, IconArchive, IconArrowDown, IconTrashCan, useConfirm, useToast } from "@probo/ui";
+import { ActionDropdown, DropdownItem, IconArchive, IconArrowDown, IconTrashCan, useConfirm } from "@probo/ui";
+import useToast from "@probo/ui/src/v2/Toaster/useToast";
 import { use, useRef } from "react";
 import { useTranslation } from "react-i18next";
 import { useFragment, useMutation } from "react-relay";
@@ -27,7 +28,6 @@ import { useNavigate } from "react-router";
 import { ConnectionHandler, graphql } from "relay-runtime";
 
 import type { DocumentActionsDropdown_archiveMutation } from "#/__generated__/core/DocumentActionsDropdown_archiveMutation.graphql";
-import type { DocumentActionsDropdown_deleteDocumentDraftMutation } from "#/__generated__/core/DocumentActionsDropdown_deleteDocumentDraftMutation.graphql";
 import type { DocumentActionsDropdown_documentFragment$key } from "#/__generated__/core/DocumentActionsDropdown_documentFragment.graphql";
 import type { DocumentActionsDropdown_exportVersionMutation } from "#/__generated__/core/DocumentActionsDropdown_exportVersionMutation.graphql";
 import type { DocumentActionsDropdown_unarchiveMutation } from "#/__generated__/core/DocumentActionsDropdown_unarchiveMutation.graphql";
@@ -42,11 +42,11 @@ import { DeleteDocumentDialog, type DeleteDocumentDialogRef } from "./DeleteDocu
 const documentFragment = graphql`
   fragment DocumentActionsDropdown_documentFragment on Document {
     id
+    title
     status
     canArchive: permission(action: "core:document:archive")
     canUnarchive: permission(action: "core:document:unarchive")
     canDelete: permission(action: "core:document:delete")
-    canDeleteDraft: permission(action: "core:document:delete-draft")
   }
 `;
 
@@ -84,19 +84,6 @@ const unarchiveDocumentMutation = graphql`
   }
 `;
 
-const deleteDocumentDraftMutation = graphql`
-  mutation DocumentActionsDropdown_deleteDocumentDraftMutation(
-    $input: DeleteDocumentDraftInput!
-  ) {
-    deleteDocumentDraft(input: $input) {
-      document {
-        id
-        status
-      }
-    }
-  }
-`;
-
 const versionFragment = graphql`
   fragment DocumentActionsDropdown_versionFragment on DocumentVersion {
     id
@@ -119,10 +106,9 @@ const exportDocumentVersionMutation = graphql`
 
 export function DocumentActionsDropdown(props: {
   documentFragmentRef: DocumentActionsDropdown_documentFragment$key;
-  versionFragmentRef: DocumentActionsDropdown_versionFragment$key;
-  onVersionChanged: () => void;
+  versionFragmentRef: DocumentActionsDropdown_versionFragment$key | null;
 }) {
-  const { documentFragmentRef, versionFragmentRef, onVersionChanged } = props;
+  const { documentFragmentRef, versionFragmentRef } = props;
 
   const organizationId = useOrganizationId();
   const navigate = useNavigate();
@@ -131,7 +117,7 @@ export function DocumentActionsDropdown(props: {
   const pdfDownloadDialogRef = useRef<PdfDownloadDialogRef>(null);
   const deleteDocumentDialogRef = useRef<DeleteDocumentDialogRef>(null);
   const confirm = useConfirm();
-  const { toast } = useToast();
+  const toast = useToast();
 
   const document = useFragment<DocumentActionsDropdown_documentFragment$key>(documentFragment, documentFragmentRef);
   const version = useFragment<DocumentActionsDropdown_versionFragment$key>(versionFragment, versionFragmentRef);
@@ -140,8 +126,6 @@ export function DocumentActionsDropdown(props: {
     = useMutation<DocumentActionsDropdown_archiveMutation>(archiveDocumentMutation);
   const [unarchiveDocument, isUnarchiving]
     = useMutation<DocumentActionsDropdown_unarchiveMutation>(unarchiveDocumentMutation);
-  const [deleteDocumentDraft, isDeletingDraft]
-    = useMutation<DocumentActionsDropdown_deleteDocumentDraftMutation>(deleteDocumentDraftMutation);
   const [exportDocumentVersion, isExporting]
     = useMutation<DocumentActionsDropdown_exportVersionMutation>(exportDocumentVersionMutation);
 
@@ -153,20 +137,20 @@ export function DocumentActionsDropdown(props: {
             variables: { input: { documentId: document.id } },
             onCompleted(_, errors) {
               if (errors?.length) {
-                toast({ title: t("documentActions.errors.title"), description: formatError(t("documentActions.errors.archive"), errors), variant: "error" });
+                toast.add({ title: t("documentActions.errors.title"), description: formatError(t("documentActions.errors.archive"), errors), type: "error" });
               } else {
-                toast({ title: t("documentActions.messages.successTitle"), description: t("documentActions.messages.archived"), variant: "success" });
+                toast.add({ title: t("documentActions.messages.successTitle"), description: t("documentActions.messages.archived"), type: "success" });
               }
               resolve();
             },
             onError(error) {
-              toast({ title: t("documentActions.errors.title"), description: error.message, variant: "error" });
+              toast.add({ title: t("documentActions.errors.title"), description: error.message, type: "error" });
               resolve();
             },
           });
         }),
       {
-        message: t("documentActions.confirmations.archive", { title: version.title }),
+        message: t("documentActions.confirmations.archive", { title: document.title }),
         variant: "danger",
         label: t("documentActions.actions.archive"),
       },
@@ -178,45 +162,15 @@ export function DocumentActionsDropdown(props: {
       variables: { input: { documentId: document.id } },
       onCompleted(_, errors) {
         if (errors?.length) {
-          toast({ title: t("documentActions.errors.title"), description: formatError(t("documentActions.errors.unarchive"), errors), variant: "error" });
+          toast.add({ title: t("documentActions.errors.title"), description: formatError(t("documentActions.errors.unarchive"), errors), type: "error" });
         } else {
-          toast({ title: t("documentActions.messages.successTitle"), description: t("documentActions.messages.unarchived"), variant: "success" });
+          toast.add({ title: t("documentActions.messages.successTitle"), description: t("documentActions.messages.unarchived"), type: "success" });
         }
       },
       onError(error) {
-        toast({ title: t("documentActions.errors.title"), description: error.message, variant: "error" });
+        toast.add({ title: t("documentActions.errors.title"), description: error.message, type: "error" });
       },
     });
-  };
-
-  const handleDeleteDraft = () => {
-    confirm(
-      () =>
-        new Promise<void>((resolve) => {
-          deleteDocumentDraft({
-            variables: { input: { documentId: document.id } },
-            onCompleted(_, errors) {
-              if (errors?.length) {
-                toast({ title: t("documentActions.errors.title"), description: formatError(t("documentActions.errors.deleteDraft"), errors), variant: "error" });
-              } else {
-                toast({ title: t("documentActions.messages.successTitle"), description: t("documentActions.messages.draftDeleted"), variant: "success" });
-                onVersionChanged();
-                void navigate(`/organizations/${organizationId}/governance/documents/${document.id}/description`);
-              }
-              resolve();
-            },
-            onError(error) {
-              toast({ title: t("documentActions.errors.title"), description: error.message, variant: "error" });
-              resolve();
-            },
-          });
-        }),
-      {
-        message: t("documentActions.confirmations.deleteDraft"),
-        variant: "danger",
-        label: t("documentActions.actions.deleteDraft"),
-      },
-    );
   };
 
   const documentsConnectionId = ConnectionHandler.getConnectionID(
@@ -230,6 +184,9 @@ export function DocumentActionsDropdown(props: {
     withSignatures: boolean;
     watermarkText?: string;
   }) => {
+    if (!version) {
+      return;
+    }
     const input = {
       documentVersionId: version.id,
       withWatermark: options.withWatermark,
@@ -242,10 +199,10 @@ export function DocumentActionsDropdown(props: {
       variables: { input },
       onCompleted: (data, errors) => {
         if (errors?.length) {
-          toast({
+          toast.add({
             title: t("documentActions.errors.title"),
             description: errors[0]?.message || t("documentActions.errors.generatePdf"),
-            variant: "error",
+            type: "error",
           });
           return;
         }
@@ -260,7 +217,7 @@ export function DocumentActionsDropdown(props: {
         }
       },
       onError(error) {
-        toast({ title: t("documentActions.errors.title"), description: error.message, variant: "error" });
+        toast.add({ title: t("documentActions.errors.title"), description: error.message, type: "error" });
       },
     });
   };
@@ -276,7 +233,7 @@ export function DocumentActionsDropdown(props: {
       <DeleteDocumentDialog
         ref={deleteDocumentDialogRef}
         documentId={document.id}
-        documentTitle={version.title}
+        documentTitle={document.title}
         connections={[documentsConnectionId]}
         onSuccess={() => void navigate(`/organizations/${organizationId}/governance/documents`)}
       />
@@ -284,19 +241,10 @@ export function DocumentActionsDropdown(props: {
         <DropdownItem
           onClick={() => pdfDownloadDialogRef.current?.open()}
           icon={IconArrowDown}
-          disabled={isExporting}
+          disabled={isExporting || !version}
         >
           {t("documentActions.actions.downloadPdf")}
         </DropdownItem>
-        {document.canDeleteDraft && version.status === "DRAFT" && !(version.major === 0 && version.minor === 1) && (
-          <DropdownItem
-            icon={IconTrashCan}
-            disabled={isDeletingDraft}
-            onClick={handleDeleteDraft}
-          >
-            {t("documentActions.actions.deleteDraft")}
-          </DropdownItem>
-        )}
         {document.canArchive && document.status === "ACTIVE" && (
           <DropdownItem
             icon={IconArchive}

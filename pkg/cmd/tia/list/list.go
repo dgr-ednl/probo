@@ -21,7 +21,6 @@
 package list
 
 import (
-	"encoding/json"
 	"fmt"
 
 	"github.com/spf13/cobra"
@@ -30,7 +29,7 @@ import (
 )
 
 const listQuery = `
-query($id: ID!, $first: Int, $after: CursorKey, $orderBy: TransferImpactAssessmentOrder) {
+query TiaList($id: ID!, $first: Int, $after: CursorKey, $orderBy: TransferImpactAssessmentOrder) {
   node(id: $id) {
     __typename
     ... on Organization {
@@ -55,10 +54,10 @@ query($id: ID!, $first: Int, $after: CursorKey, $orderBy: TransferImpactAssessme
 `
 
 type transferImpactAssessment struct {
-	ID             string `json:"id"`
-	DataSubjects   string `json:"dataSubjects"`
-	LegalMechanism string `json:"legalMechanism"`
-	CreatedAt      string `json:"createdAt"`
+	ID             string  `json:"id"`
+	DataSubjects   *string `json:"dataSubjects"`
+	LegalMechanism *string `json:"legalMechanism"`
+	CreatedAt      string  `json:"createdAt"`
 }
 
 func truncate(s string, max int) string {
@@ -73,6 +72,7 @@ func NewCmdList(f *cmdutil.Factory) *cobra.Command {
 	var (
 		flagOrg      string
 		flagLimit    int
+		flagAfter    string
 		flagOrderBy  string
 		flagOrderDir string
 		flagOutput   *string
@@ -88,30 +88,18 @@ func NewCmdList(f *cmdutil.Factory) *cobra.Command {
 				return err
 			}
 
-			cfg, err := f.Config()
+			if err := cmdutil.ValidateLimit(flagLimit); err != nil {
+				return err
+			}
+
+			client, hc, err := f.GraphQLClient(cmdutil.ConsoleEndpoint)
 			if err != nil {
 				return err
 			}
 
-			host, hc, err := cfg.DefaultHost()
+			flagOrg, err = cmdutil.ResolveOrganization(flagOrg, hc.Organization)
 			if err != nil {
 				return err
-			}
-
-			client := api.NewClient(
-				host,
-				hc.Token,
-				"/api/console/v1/graphql",
-				cfg.HTTPTimeoutDuration(),
-				cmdutil.TokenRefreshOption(cfg, host, hc),
-			)
-
-			if flagOrg == "" {
-				flagOrg = hc.Organization
-			}
-
-			if flagOrg == "" {
-				return fmt.Errorf("organization is required; pass --org or set a default with 'prb auth login'")
 			}
 
 			variables := map[string]any{
@@ -129,77 +117,56 @@ func NewCmdList(f *cmdutil.Factory) *cobra.Command {
 				}
 			}
 
-			tias, totalCount, err := api.Paginate(
+			tias, totalCount, nextCursor, err := api.Paginate(
 				client,
 				listQuery,
 				variables,
 				flagLimit,
-				func(data json.RawMessage) (*api.Connection[transferImpactAssessment], error) {
-					var resp struct {
-						Node *struct {
-							Typename                  string                                   `json:"__typename"`
-							TransferImpactAssessments api.Connection[transferImpactAssessment] `json:"transferImpactAssessments"`
-						} `json:"node"`
-					}
-					if err := json.Unmarshal(data, &resp); err != nil {
-						return nil, err
-					}
-
-					if resp.Node == nil {
-						return nil, fmt.Errorf("organization %s not found", flagOrg)
-					}
-
-					if resp.Node.Typename != "Organization" {
-						return nil, fmt.Errorf("expected Organization node, got %s", resp.Node.Typename)
-					}
-
-					return &resp.Node.TransferImpactAssessments, nil
-				},
+				flagAfter,
+				api.NodeConnection[transferImpactAssessment]("transferImpactAssessments", "Organization", fmt.Sprintf("organization %s not found", flagOrg)),
 			)
 			if err != nil {
 				return err
 			}
 
-			if *flagOutput == cmdutil.OutputJSON {
-				return cmdutil.PrintJSON(f.IOStreams.Out, tias)
-			}
+			return cmdutil.PrintList(
+				f.IOStreams,
+				*flagOutput,
+				tias,
+				totalCount,
+				cmdutil.ListView[transferImpactAssessment]{
+					Empty:      "No transfer impact assessments found.",
+					Noun:       "transfer impact assessments",
+					NextCursor: nextCursor,
+					Headers:    []string{"ID", "DATA SUBJECTS", "LEGAL MECHANISM", "CREATED AT"},
+					Row: func(assessment transferImpactAssessment) ([]string, error) {
+						dataSubjects := ""
+						if assessment.DataSubjects != nil {
+							dataSubjects = *assessment.DataSubjects
+						}
 
-			if len(tias) == 0 {
-				_, _ = fmt.Fprintln(f.IOStreams.Out, "No transfer impact assessments found.")
-				return nil
-			}
+						legalMechanism := ""
+						if assessment.LegalMechanism != nil {
+							legalMechanism = *assessment.LegalMechanism
+						}
 
-			rows := make([][]string, 0, len(tias))
-			for _, t := range tias {
-				rows = append(rows, []string{
-					t.ID,
-					truncate(t.DataSubjects, 50),
-					truncate(t.LegalMechanism, 50),
-					cmdutil.FormatTime(t.CreatedAt),
-				})
-			}
-
-			tbl := cmdutil.NewTable("ID", "DATA SUBJECTS", "LEGAL MECHANISM", "CREATED AT").Rows(rows...)
-
-			_, _ = fmt.Fprintln(f.IOStreams.Out, tbl)
-
-			if totalCount > len(tias) {
-				_, _ = fmt.Fprintf(
-					f.IOStreams.ErrOut,
-					"\nShowing %d of %d transfer impact assessments\n",
-					len(tias),
-					totalCount,
-				)
-			}
-
-			return nil
+						return []string{
+							assessment.ID,
+							truncate(dataSubjects, 50),
+							truncate(legalMechanism, 50),
+							cmdutil.FormatTime(assessment.CreatedAt),
+						}, nil
+					},
+				},
+			)
 		},
 	}
 
-	cmd.Flags().StringVar(&flagOrg, "org", "", "Organization ID")
+	cmdutil.AddOrganizationFlag(cmd, &flagOrg, "Organization ID")
 	cmd.Flags().IntVarP(&flagLimit, "limit", "L", 30, "Maximum number of transfer impact assessments to list")
+	cmdutil.AddAfterFlag(cmd, &flagAfter)
 	cmd.Flags().StringVar(&flagOrderBy, "order-by", "", "Order by field (CREATED_AT)")
-	cmd.Flags().StringVar(&flagOrderDir, "order-direction", "DESC", "Sort direction (ASC, DESC)")
+	cmdutil.AddOrderDirectionFlag(cmd, &flagOrderDir, "DESC")
 	flagOutput = cmdutil.AddOutputFlag(cmd)
 
 	return cmd

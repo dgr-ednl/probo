@@ -19,13 +19,18 @@
 // SOFTWARE.
 
 import type { INodeProperties, IExecuteFunctions, INodeExecutionData } from 'n8n-workflow';
+import { organizationLocator } from '../../locators';
 import { NodeOperationError } from 'n8n-workflow';
 import { proboApiRequest } from '../../GenericFunctions';
 
 export const description: INodeProperties[] = [
+	organizationLocator({
+		resource: ['connector'],
+		operation: ['createOrg'],
+	}),
 	{
-		displayName: 'Organization ID',
-		name: 'organizationId',
+		displayName: 'Name',
+		name: 'name',
 		type: 'string',
 		displayOptions: {
 			show: {
@@ -34,7 +39,7 @@ export const description: INodeProperties[] = [
 			},
 		},
 		default: '',
-		description: 'The ID of the organization',
+		description: 'A name that distinguishes this credential from other credentials for the same provider. For example, production or main.',
 		required: true,
 	},
 	{
@@ -207,11 +212,13 @@ export async function execute(
 	this: IExecuteFunctions,
 	itemIndex: number,
 ): Promise<INodeExecutionData> {
-	const organizationId = this.getNodeParameter('organizationId', itemIndex) as string;
+	const organizationId = this.getNodeParameter('organizationId', itemIndex, '', { extractValue: true }) as string;
+	const name = this.getNodeParameter('name', itemIndex) as string;
 	const provider = this.getNodeParameter('provider', itemIndex) as string;
 
 	const input: Record<string, string> = {
 		organizationId,
+		name,
 		provider,
 	};
 
@@ -264,6 +271,7 @@ export async function execute(
 			createOrganizationConnector(input: $input) {
 				connector {
 					id
+					name
 					provider
 					protocol
 					createdAt
@@ -271,6 +279,7 @@ export async function execute(
 				discoveredAccounts {
 					externalAccountId
 					name
+					enabled
 				}
 			}
 		}

@@ -20,9 +20,9 @@
 
 import { formatError, type GraphQLError } from "@probo/helpers";
 import { usePageTitle } from "@probo/hooks";
-import { useToast } from "@probo/ui";
 import { Button } from "@probo/ui/src/v2/Button/Button";
 import { Link } from "@probo/ui/src/v2/Link/Link";
+import useToast from "@probo/ui/src/v2/Toaster/useToast";
 import { Heading } from "@probo/ui/src/v2/typography/Heading";
 import { Text } from "@probo/ui/src/v2/typography/Text";
 import { useCallback, useRef } from "react";
@@ -32,14 +32,13 @@ import { useNavigate, useSearchParams } from "react-router";
 import { graphql } from "relay-runtime";
 
 import type { ActivateAccountPageMutation$data, ActivateAccountPageMutation } from "#/__generated__/iam/ActivateAccountPageMutation.graphql";
-import { useSafeContinueUrl } from "#/hooks/useSafeContinueUrl";
+import { useSafeContinueURL } from "#/hooks/useSafeContinueURL";
 
 const activateAccountMutation = graphql`
   mutation ActivateAccountPageMutation(
-    $input: ActivateAccountInput!
+    $input: ActivateAccountFromInvitationInput!
   ) {
-    activateAccount(input: $input) {
-      createPasswordToken
+    activateAccountFromInvitation(input: $input) {
       ssoLoginUrl
     }
   }
@@ -47,11 +46,11 @@ const activateAccountMutation = graphql`
 
 export default function ActivateAccountPage() {
   const { t } = useTranslation();
-  const { toast } = useToast();
+  const toast = useToast();
   const [searchParams] = useSearchParams();
   const navigate = useNavigate();
   const submittedRef = useRef(false);
-  const safeContinueUrl = useSafeContinueUrl();
+  const safeContinueUrl = useSafeContinueURL();
   const token = searchParams.get("token")?.trim() ?? "";
 
   usePageTitle(t("activateAccountPage.pageTitle"));
@@ -64,10 +63,10 @@ export default function ActivateAccountPage() {
     }
 
     if (token === "") {
-      toast({
+      toast.add({
         title: t("activateAccountPage.errors.activationFailed"),
         description: t("activateAccountPage.errors.missingToken"),
-        variant: "error",
+        type: "error",
       });
       return;
     }
@@ -81,7 +80,10 @@ export default function ActivateAccountPage() {
       onCompleted: (response: ActivateAccountPageMutation$data, errors: GraphQLError[] | null) => {
         if (errors) {
           for (const err of errors) {
-            if (err.extensions?.code === "ACCOUNT_ALREADY_ACTIVATED") {
+            if (
+              err.extensions?.code === "ACCOUNT_ALREADY_ACTIVATED"
+              || err.extensions?.code === "ACTIVATION_NOT_REQUIRED"
+            ) {
               void navigate({
                 pathname: safeContinueUrl.pathname,
                 search: safeContinueUrl.search,
@@ -91,47 +93,32 @@ export default function ActivateAccountPage() {
           }
 
           submittedRef.current = false;
-          toast({
+          toast.add({
             title: t("activateAccountPage.errors.activationFailed"),
             description: formatError(t("activateAccountPage.errors.activationFailed"), errors),
-            variant: "error",
+            type: "error",
           });
 
           return;
         }
 
-        toast({
+        toast.add({
           title: t("common.success"),
           description: t("activateAccountPage.messages.activated"),
-          variant: "success",
+          type: "success",
         });
 
-        const { activateAccount } = response;
+        const { activateAccountFromInvitation } = response;
 
-        if (!activateAccount) {
+        if (!activateAccountFromInvitation) {
           throw new Error("mutation data missing");
         }
 
-        if (activateAccount.ssoLoginUrl) {
-          const url = new URL(activateAccount.ssoLoginUrl);
+        if (activateAccountFromInvitation.ssoLoginUrl) {
+          const url = new URL(activateAccountFromInvitation.ssoLoginUrl);
           url.searchParams.set("continue", safeContinueUrl.toString());
 
           window.location.href = url.toString();
-          return;
-        }
-
-        if (activateAccount.createPasswordToken) {
-          const search = new URLSearchParams([
-            ["token", activateAccount.createPasswordToken],
-            ["continue", safeContinueUrl.toString()],
-          ]);
-          void navigate(
-            {
-              pathname: "/auth/create-password",
-              search: "?" + search.toString(),
-            },
-            { replace: true },
-          );
           return;
         }
 
@@ -143,10 +130,10 @@ export default function ActivateAccountPage() {
       },
       onError: (e) => {
         submittedRef.current = false;
-        toast({
+        toast.add({
           title: t("activateAccountPage.errors.activationFailed"),
           description: e.message,
-          variant: "error",
+          type: "error",
         });
       },
     });

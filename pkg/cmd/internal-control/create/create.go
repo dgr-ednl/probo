@@ -32,7 +32,7 @@ import (
 )
 
 const createMutation = `
-mutation($input: CreateInternalControlInput!) {
+mutation InternalControlCreate($input: CreateInternalControlInput!) {
   createInternalControl(input: $input) {
     internalControlEdge {
       node {
@@ -109,12 +109,9 @@ func NewCmdCreate(f *cmdutil.Factory) *cobra.Command {
 				cmdutil.TokenRefreshOption(cfg, host, hc),
 			)
 
-			if flagOrg == "" {
-				flagOrg = hc.Organization
-			}
-
-			if flagOrg == "" {
-				return fmt.Errorf("organization is required; pass --org or set a default with 'prb auth login'")
+			flagOrg, err = cmdutil.ResolveOrganization(flagOrg, hc.Organization)
+			if err != nil {
+				return err
 			}
 
 			if f.IOStreams.IsInteractive() {
@@ -198,7 +195,7 @@ func NewCmdCreate(f *cmdutil.Factory) *cobra.Command {
 		},
 	}
 
-	cmd.Flags().StringVar(&flagOrg, "org", "", "Organization ID")
+	cmdutil.AddOrganizationFlag(cmd, &flagOrg, "Organization ID")
 	cmd.Flags().StringVar(&flagName, "name", "", "Internal control name (required)")
 	cmd.Flags().StringVar(&flagCategory, "category", "", "Internal control category (required)")
 	cmd.Flags().StringVar(&flagDescription, "description", "", "Internal control description")

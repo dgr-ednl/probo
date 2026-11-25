@@ -23,6 +23,18 @@ import { tv } from "tailwind-variants/lite";
 export const internalControlTasksTab = tv({
   slots: {
     root: "flex flex-col gap-4",
-    create: "self-end",
+    state: "flex items-center gap-2",
+    actions: "flex",
+    actionCell: [
+      "flex min-w-0 flex-1 not-first:border-l not-first:border-border-low",
+      "[&>*]:flex [&>*]:min-w-0 [&>*]:w-full [&>*]:flex-1",
+    ],
+    action: [
+      "flex h-auto w-full cursor-pointer items-center justify-center gap-2 rounded-none border-0 px-0 py-2",
+      "bg-highlight font-normal text-inherit shadow-none",
+      "hover:bg-highlight-hover active:bg-highlight-pressed",
+      "disabled:cursor-default disabled:opacity-50",
+      "aria-disabled:pointer-events-none aria-disabled:opacity-50",
+    ],
   },
 });

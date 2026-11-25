@@ -31,8 +31,8 @@ import {
   IconTrashCan,
   useConfirm,
   useDialogRef,
-  useToast,
 } from "@probo/ui";
+import useToast from "@probo/ui/src/v2/Toaster/useToast";
 import {
   useCallback,
   useDeferredValue,
@@ -66,6 +66,8 @@ import { AccessEntriesToolbar } from "./_components/AccessEntriesToolbar";
 import type { EntryFilters, SourceMatches } from "./_components/AccessEntrySourceSection";
 import { AccessEntrySourceSection } from "./_components/AccessEntrySourceSection";
 import { accessEntriesLayout } from "./_components/variants";
+import { providerFilterOptions } from "./_lib/providerFilter";
+import { usePendingCountRefresh } from "./_lib/usePendingCountRefresh";
 
 const SEARCH_DEBOUNCE_MS = 300;
 
@@ -148,12 +150,25 @@ export const campaignDetailPageQuery = graphql`
           totalCount
         }
         canDelete: permission(action: "access-review:campaign:delete")
+        canRetrySourceFetch: permission(action: "access-review:campaign:retry-source-fetch")
         sources {
           id
+          name
           source {
             id
+            name
+            connector {
+              provider
+              displayName
+            }
           }
-          name
+          fetchAttempts(first: 1) {
+            edges {
+              node {
+                status
+              }
+            }
+          }
           ...AccessEntrySourceSection_source
         }
       }
@@ -194,7 +209,7 @@ export default function CampaignDetailPage({ queryRef }: Props) {
   const navigate = useNavigate();
   const environment = useRelayEnvironment();
   const data = usePreloadedQuery<CampaignDetailPageQuery>(campaignDetailPageQuery, queryRef);
-  const { toast } = useToast();
+  const toast = useToast();
   const confirm = useConfirm();
 
   if (data.node.__typename !== "AccessReviewCampaign") {
@@ -210,6 +225,7 @@ export default function CampaignDetailPage({ queryRef }: Props) {
     = campaign.canDelete && isCampaignDeletableStatus(campaign.status);
 
   const campaignIdRef = useRef(campaign.id);
+  const refreshPendingCount = usePendingCountRefresh(campaign.id, isPendingActions);
   // Bumped on every campaign navigation so returning to a prior campaign cannot
   // revive in-flight bulk callbacks from an earlier visit.
   const bulkGenerationRef = useRef(0);
@@ -221,7 +237,7 @@ export default function CampaignDetailPage({ queryRef }: Props) {
   };
   const [emailFilter, setEmailFilter] = useState("");
   const [appliedEmailFilter, setAppliedEmailFilter] = useState("");
-  const [connectorFilter, setConnectorFilter] = useState<string[]>([]);
+  const [providerFilter, setProviderFilter] = useState<string[]>([]);
   const [mfaFilter, setMfaFilter] = useState<string[]>([]);
   const [authMethodFilter, setAuthMethodFilter] = useState<string[]>([]);
   const [adminFilter, setAdminFilter] = useState<string[]>([]);
@@ -240,9 +256,9 @@ export default function CampaignDetailPage({ queryRef }: Props) {
     },
     [debouncedApplyEmailFilter],
   );
-  const handleConnectorFilterChange = useCallback(
+  const handleProviderFilterChange = useCallback(
     (value: string[]) => {
-      startTransition(() => setConnectorFilter(value));
+      startTransition(() => setProviderFilter(value));
     },
     [],
   );
@@ -333,16 +349,23 @@ export default function CampaignDetailPage({ queryRef }: Props) {
 
   const filters = useMemo<EntryFilters>(() => ({
     email: appliedEmailFilter.trim().toLowerCase(),
-    connectorIds: connectorFilter,
+    providers: providerFilter,
     mfa: mfaFilter,
     authMethod: authMethodFilter,
     admin: adminFilter,
     active: activeFilter,
-  }), [appliedEmailFilter, connectorFilter, mfaFilter, authMethodFilter, adminFilter, activeFilter]);
+  }), [
+    appliedEmailFilter,
+    providerFilter,
+    mfaFilter,
+    authMethodFilter,
+    adminFilter,
+    activeFilter,
+  ]);
   const deferredFilters = useDeferredValue(filters);
 
   const hasActiveFilters = deferredFilters.email !== ""
-    || deferredFilters.connectorIds.length > 0
+    || deferredFilters.providers.length > 0
     || deferredFilters.mfa.length > 0
     || deferredFilters.authMethod.length > 0
     || deferredFilters.admin.length > 0
@@ -386,39 +409,44 @@ export default function CampaignDetailPage({ queryRef }: Props) {
     source => sourceMatches[source.id]?.hasNext ?? false,
   );
 
-  const connectorOptions = useMemo(
-    () => campaign.sources.map(source => ({
-      value: source.id,
-      label: source.name,
-    })),
+  const providerOptions = useMemo(
+    () => providerFilterOptions(campaign.sources.map(source => ({
+      provider: source.source?.connector?.provider ?? null,
+      displayName: source.source?.connector?.displayName ?? null,
+    }))),
     [campaign.sources],
   );
 
-  const canComplete = campaign.pendingEntries.totalCount === 0;
+  // Mirrors CloseCampaign: every source's latest fetch must have succeeded.
+  const canComplete = campaign.pendingEntries.totalCount === 0
+    && campaign.sources.every((source) => {
+      const status = source.fetchAttempts.edges[0]?.node.status;
+      return status == null || status === "SUCCESS";
+    });
 
   const handleStart = () => {
     startCampaign({
       variables: { input: { accessReviewCampaignId: campaign.id } },
       onCompleted(_, errors) {
         if (errors?.length) {
-          toast({
+          toast.add({
             title: t("campaignDetailPage.messages.error"),
             description: formatError(t("campaignDetailPage.errors.start"), errors),
-            variant: "error",
+            type: "error",
           });
           return;
         }
-        toast({
+        toast.add({
           title: t("campaignDetailPage.messages.success"),
           description: t("campaignDetailPage.messages.started"),
-          variant: "success",
+          type: "success",
         });
       },
       onError(error) {
-        toast({
+        toast.add({
           title: t("campaignDetailPage.messages.error"),
           description: formatError(t("campaignDetailPage.errors.start"), error),
-          variant: "error",
+          type: "error",
         });
       },
     });
@@ -441,27 +469,27 @@ export default function CampaignDetailPage({ queryRef }: Props) {
             },
             onCompleted(_, errors) {
               if (errors?.length) {
-                toast({
+                toast.add({
                   title: t("campaignDetailPage.messages.error"),
                   description: formatError(t("campaignDetailPage.errors.delete"), errors),
-                  variant: "error",
+                  type: "error",
                 });
                 resolve();
                 return;
               }
-              toast({
+              toast.add({
                 title: t("campaignDetailPage.messages.success"),
                 description: t("campaignDetailPage.messages.deleted"),
-                variant: "success",
+                type: "success",
               });
               resolve();
               void navigate(`/organizations/${organizationId}/access-reviews/campaigns`);
             },
             onError(error) {
-              toast({
+              toast.add({
                 title: t("campaignDetailPage.messages.error"),
                 description: formatError(t("campaignDetailPage.errors.delete"), error),
-                variant: "error",
+                type: "error",
               });
               resolve();
             },
@@ -483,26 +511,26 @@ export default function CampaignDetailPage({ queryRef }: Props) {
             variables: { input: { accessReviewCampaignId: campaign.id } },
             onCompleted(_, errors) {
               if (errors?.length) {
-                toast({
+                toast.add({
                   title: t("campaignDetailPage.messages.error"),
                   description: formatError(t("campaignDetailPage.errors.complete"), errors),
-                  variant: "error",
+                  type: "error",
                 });
                 resolve();
                 return;
               }
-              toast({
+              toast.add({
                 title: t("campaignDetailPage.messages.success"),
                 description: t("campaignDetailPage.messages.completed"),
-                variant: "success",
+                type: "success",
               });
               resolve();
             },
             onError(error) {
-              toast({
+              toast.add({
                 title: t("campaignDetailPage.messages.error"),
                 description: formatError(t("campaignDetailPage.errors.complete"), error),
-                variant: "error",
+                type: "error",
               });
               resolve();
             },
@@ -549,20 +577,20 @@ export default function CampaignDetailPage({ queryRef }: Props) {
 
     const finish = () => {
       if (failedIds.length > 0) {
-        toast({
+        toast.add({
           title: t("campaignDetailPage.messages.error"),
           description: t("campaignDetailPage.errors.updateFlags", { count: failedIds.length }),
-          variant: "error",
+          type: "error",
         });
         // Keep flag selection/dirty so the user can retry failed entries.
         onDone?.({ succeededIds, failedIds });
         return;
       }
 
-      toast({
+      toast.add({
         title: t("campaignDetailPage.messages.success"),
         description: t("campaignDetailPage.messages.flagsUpdated"),
-        variant: "success",
+        type: "success",
       });
       setBulkFlagSelection([]);
       setBulkFlagsDirty(false);
@@ -641,21 +669,22 @@ export default function CampaignDetailPage({ queryRef }: Props) {
     const isStale = () => bulkGenerationRef.current !== generationAtStart;
 
     const finish = () => {
+      refreshPendingCount();
       if (failedIds.length === decisions.length) {
-        toast({
+        toast.add({
           title: t("campaignDetailPage.messages.error"),
           description: t("campaignDetailPage.errors.recordDecisions", { count: failedIds.length }),
-          variant: "error",
+          type: "error",
         });
         // Full failure — keep selection and bulk state for retry; do not chain flags.
         return;
       }
 
       if (failedIds.length > 0) {
-        toast({
+        toast.add({
           title: t("campaignDetailPage.messages.error"),
           description: t("campaignDetailPage.errors.recordDecisions", { count: failedIds.length }),
-          variant: "error",
+          type: "error",
         });
         // Partial failure — keep bulk decision state for retrying failed entries;
         // caller applies flags to successes and narrows selection to failures.
@@ -663,10 +692,10 @@ export default function CampaignDetailPage({ queryRef }: Props) {
         return;
       }
 
-      toast({
+      toast.add({
         title: t("campaignDetailPage.messages.success"),
         description: t("campaignDetailPage.messages.decisionsRecorded"),
-        variant: "success",
+        type: "success",
       });
       setBulkDecision(null);
       setBulkPendingDecision(null);
@@ -681,6 +710,7 @@ export default function CampaignDetailPage({ queryRef }: Props) {
         },
         onCompleted(_, errors) {
           if (isStale()) {
+            refreshPendingCount();
             return;
           }
           const batchIds = batch.map(d => d.accessReviewEntryId);
@@ -696,6 +726,7 @@ export default function CampaignDetailPage({ queryRef }: Props) {
         },
         onError() {
           if (isStale()) {
+            refreshPendingCount();
             return;
           }
           failedIds.push(...batch.map(d => d.accessReviewEntryId));
@@ -803,7 +834,7 @@ export default function CampaignDetailPage({ queryRef }: Props) {
         </h1>
         <div className="ml-auto flex items-center gap-2">
           {isPendingActions && (
-            <Button onClick={handleComplete} disabled={!canComplete || isClosing}>
+            <Button onClick={handleComplete} disabled={!canComplete || isClosing || isBulkSubmitting}>
               {isClosing
                 ? t("campaignDetailPage.actions.completing")
                 : t("campaignDetailPage.actions.completeCampaign")}
@@ -849,9 +880,9 @@ export default function CampaignDetailPage({ queryRef }: Props) {
         <AccessEntriesToolbar
           emailFilter={emailFilter}
           onEmailFilterChange={handleEmailFilterChange}
-          connectorOptions={connectorOptions}
-          connectorFilter={connectorFilter}
-          onConnectorFilterChange={handleConnectorFilterChange}
+          providerOptions={providerOptions}
+          providerFilter={providerFilter}
+          onProviderFilterChange={handleProviderFilterChange}
           mfaFilter={mfaFilter}
           onMfaFilterChange={handleMfaFilterChange}
           authMethodFilter={authMethodFilter}
@@ -868,10 +899,12 @@ export default function CampaignDetailPage({ queryRef }: Props) {
           <AccessEntrySourceSection
             key={source.id}
             sourceKey={source}
+            canRetryFetch={campaign.canRetrySourceFetch && isPendingActions}
             filters={deferredFilters}
             isPendingActions={isPendingActions}
             selectedIds={selectedIdSet}
             onSelectedChange={handleSelectedChange}
+            onDecided={refreshPendingCount}
             onMatchesChange={handleMatchesChange}
           />
         ))}

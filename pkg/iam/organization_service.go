@@ -291,12 +291,11 @@ func NewOrganizationService(svc *Service) *OrganizationService {
 
 func (s *OrganizationService) UpdateMembership(
 	ctx context.Context,
+	scope coredata.Scoper,
 	organizationID gid.GID,
 	membershipID gid.GID,
 	role coredata.MembershipRole,
 ) (*coredata.Membership, error) {
-	scope := coredata.NewScopeFromObjectID(organizationID)
-
 	membership := coredata.Membership{}
 
 	if err := s.pg.WithTx(
@@ -341,7 +340,15 @@ func (s *OrganizationService) UpdateMembership(
 				return fmt.Errorf("cannot update membership: %w", err)
 			}
 
-			if err := webhook.InsertUpdateData(ctx, tx, scope, organizationID, coredata.WebhookEventTypeUserUpdated, webhooktypes.NewUser(profile, &membership), previousUser); err != nil {
+			if err := webhook.InsertUpdateData(
+				ctx,
+				tx,
+				scope,
+				organizationID,
+				coredata.WebhookEventTypeUserUpdated,
+				webhooktypes.NewUser(profile, &membership),
+				previousUser,
+			); err != nil {
 				return fmt.Errorf("cannot insert webhook event: %w", err)
 			}
 
@@ -399,6 +406,17 @@ func (s *OrganizationService) RemoveUser(
 				}
 			}
 
+			if err := webhook.InsertData(
+				ctx,
+				tx,
+				scope,
+				organizationID,
+				coredata.WebhookEventTypeUserDeleted,
+				webhooktypes.NewUser(&profile, membership),
+			); err != nil {
+				return fmt.Errorf("cannot insert webhook event: %w", err)
+			}
+
 			if err := profile.Delete(ctx, tx, scope, profileID); err != nil {
 				if errors.Is(err, coredata.ErrResourceInUse) {
 					return NewProfileInUseError(profileID)
@@ -409,10 +427,6 @@ func (s *OrganizationService) RemoveUser(
 
 			if err := membership.Delete(ctx, tx, scope, membership.ID); err != nil {
 				return fmt.Errorf("cannot delete membership: %w", err)
-			}
-
-			if err := webhook.InsertData(ctx, tx, scope, organizationID, coredata.WebhookEventTypeUserDeleted, webhooktypes.NewUser(&profile, membership)); err != nil {
-				return fmt.Errorf("cannot insert webhook event: %w", err)
 			}
 
 			return nil
@@ -497,7 +511,15 @@ func (s *OrganizationService) DeactivateUser(
 				return fmt.Errorf("cannot update membership: %w", err)
 			}
 
-			if err := webhook.InsertUpdateData(ctx, tx, scope, profile.OrganizationID, coredata.WebhookEventTypeUserUpdated, webhooktypes.NewUser(&profile, membership), previousUser); err != nil {
+			if err := webhook.InsertUpdateData(
+				ctx,
+				tx,
+				scope,
+				profile.OrganizationID,
+				coredata.WebhookEventTypeUserUpdated,
+				webhooktypes.NewUser(&profile, membership),
+				previousUser,
+			); err != nil {
 				return fmt.Errorf("cannot insert webhook event: %w", err)
 			}
 
@@ -659,7 +681,7 @@ func (s *OrganizationService) CreateOrganization(
 
 		logoFile           *coredata.File
 		horizontalLogoFile *coredata.File
-		scope              = coredata.NewScope(tenantID)
+		scope              = coredata.NewScope(tenantID, identityID)
 	)
 
 	if req.LogoFile != nil {
@@ -807,6 +829,21 @@ func (s *OrganizationService) CreateOrganization(
 
 			if err := proboData.Insert(ctx, tx, scope); err != nil {
 				return fmt.Errorf("cannot insert thirdParty: %w", err)
+			}
+
+			employeePortal := &coredata.EmployeePortal{
+				ID:             gid.New(scope.GetTenantID(), coredata.EmployeePortalEntityType),
+				OrganizationID: organization.ID,
+				Name:           organization.Name,
+				Active:         true,
+				Capabilities:   coredata.DefaultEmployeePortalCapabilities(),
+				LogoFileID:     organization.LogoFileID,
+				CreatedAt:      now,
+				UpdatedAt:      now,
+			}
+
+			if err := employeePortal.Insert(ctx, tx, scope); err != nil {
+				return fmt.Errorf("cannot insert employee portal: %w", err)
 			}
 
 			return nil
@@ -1162,7 +1199,14 @@ func (s *OrganizationService) CreateUser(ctx context.Context, scope coredata.Sco
 				return fmt.Errorf("cannot insert membership: %w", err)
 			}
 
-			if err := webhook.InsertData(ctx, conn, scope, req.OrganizationID, coredata.WebhookEventTypeUserCreated, webhooktypes.NewUser(profile, membership)); err != nil {
+			if err := webhook.InsertData(
+				ctx,
+				conn,
+				scope,
+				req.OrganizationID,
+				coredata.WebhookEventTypeUserCreated,
+				webhooktypes.NewUser(profile, membership),
+			); err != nil {
 				return fmt.Errorf("cannot insert webhook event: %w", err)
 			}
 
@@ -1176,15 +1220,16 @@ func (s *OrganizationService) CreateUser(ctx context.Context, scope coredata.Sco
 	return profile, nil
 }
 
-func (s *OrganizationService) UpdateUser(ctx context.Context, req *UpdateUserRequest) (*coredata.MembershipProfile, error) {
+func (s *OrganizationService) UpdateUser(
+	ctx context.Context,
+	scope coredata.Scoper,
+	req *UpdateUserRequest,
+) (*coredata.MembershipProfile, error) {
 	if err := req.Validate(); err != nil {
 		return nil, fmt.Errorf("invalid request: %w", err)
 	}
 
-	var (
-		scope   = coredata.NewScopeFromObjectID(req.ID)
-		profile = &coredata.MembershipProfile{}
-	)
+	profile := &coredata.MembershipProfile{}
 
 	err := s.pg.WithTx(
 		ctx,
@@ -1790,17 +1835,6 @@ func (s OrganizationService) CreateSCIMConfiguration(
 				return fmt.Errorf("cannot load connector: %w", err)
 			}
 
-			sources := &coredata.AccessReviewSources{}
-
-			sourceCount, err := sources.CountByConnectorID(ctx, tx, scope, *connectorID)
-			if err != nil {
-				return fmt.Errorf("cannot count access sources for connector: %w", err)
-			}
-
-			if sourceCount > 0 {
-				return fmt.Errorf("cannot create SCIM bridge: connector is used by an access review source: %w", coredata.ErrResourceInUse)
-			}
-
 			var bridgeType coredata.SCIMBridgeType
 
 			switch existingConnector.Provider {
@@ -1809,7 +1843,16 @@ func (s OrganizationService) CreateSCIMConfiguration(
 			case coredata.ConnectorProviderMicrosoft365:
 				bridgeType = coredata.SCIMBridgeTypeMicrosoft365
 			default:
-				return fmt.Errorf("connector provider %s is not supported for SCIM bridge", existingConnector.Provider)
+				return NewSCIMBridgeProviderNotSupportedError(existingConnector.Provider)
+			}
+
+			auditCount, err := connectorAuditSourceCount(ctx, tx, scope, *connectorID)
+			if err != nil {
+				return err
+			}
+
+			if auditCount > 0 {
+				return fmt.Errorf("cannot create SCIM bridge: connector is used by an access review source: %w", coredata.ErrResourceInUse)
 			}
 
 			bridge = &coredata.SCIMBridge{
@@ -1838,6 +1881,25 @@ func (s OrganizationService) CreateSCIMConfiguration(
 	return config, bridge, token, nil
 }
 
+// connectorAuditSourceCount is the audit modules that must not share a
+// connector with SCIM. Access review is the only one today; a later asset
+// or security source adds its count here.
+func connectorAuditSourceCount(
+	ctx context.Context,
+	conn pg.Querier,
+	scope coredata.Scoper,
+	connectorID gid.GID,
+) (int, error) {
+	sources := &coredata.AccessReviewSources{}
+
+	count, err := sources.CountByConnectorID(ctx, conn, scope, connectorID)
+	if err != nil {
+		return 0, fmt.Errorf("cannot count access review sources for connector: %w", err)
+	}
+
+	return count, nil
+}
+
 func (s OrganizationService) DeleteSCIMConfiguration(
 	ctx context.Context,
 	organizationID gid.GID,
@@ -1851,8 +1913,7 @@ func (s OrganizationService) DeleteSCIMConfiguration(
 			config := &coredata.SCIMConfiguration{}
 
 			// A concurrent bridge insert FK-blocks on this row lock, so
-			// no bridge can appear after the lookup below and die via
-			// the cascade with its connector stranded.
+			// the lookup below sees every bridge this delete must remove.
 			err := config.LoadByIDForUpdate(ctx, tx, scope, configID)
 			if err != nil {
 				if err == coredata.ErrResourceNotFound {
@@ -1881,18 +1942,9 @@ func (s OrganizationService) DeleteSCIMConfiguration(
 			}
 
 			if err == nil {
-				// The bridge FK restricts the connector delete: bridge
-				// first, then its connector, in the same transaction.
 				err = bridge.Delete(ctx, tx, scope)
 				if err != nil {
 					return fmt.Errorf("cannot delete SCIM bridge: %w", err)
-				}
-
-				if bridge.ConnectorID != nil {
-					connector := &coredata.Connector{ID: *bridge.ConnectorID}
-					if err := connector.Delete(ctx, tx, scope); err != nil {
-						return fmt.Errorf("cannot delete connector: %w", err)
-					}
 				}
 			}
 

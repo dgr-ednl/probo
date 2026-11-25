@@ -19,6 +19,7 @@
 // SOFTWARE.
 
 import {
+	NodeApiError,
 	NodeConnectionTypes,
 	NodeOperationError,
 	type IExecuteFunctions,
@@ -32,6 +33,44 @@ import {
 	getExecuteFunction,
 } from './actions';
 import { getAccessReviewSources } from './actions/accessReview/loadAccessReviewSourceOptions';
+import {
+	getAPIKeyConnectorProviders,
+	getClientCredentialsConnectorProviders,
+} from './actions/connector/loadConnectorProviderOptions';
+import {
+	searchAccessReviewCampaigns,
+	searchAssets,
+	searchAudits,
+	searchCompliancePortals,
+	searchControls,
+	searchCookieBanners,
+	searchDocumentVersions,
+	searchDocuments,
+	searchFrameworks,
+	searchInternalControls,
+	searchOrganizations,
+	searchPeople,
+	searchRisks,
+	searchTasks,
+	searchThirdParties,
+} from './locators';
+
+function nodeErrorForItem(
+	this: IExecuteFunctions,
+	error: unknown,
+	itemIndex: number,
+): NodeApiError | NodeOperationError {
+	if (error instanceof NodeApiError || error instanceof NodeOperationError) {
+		error.context.itemIndex = itemIndex;
+		return error;
+	}
+
+	const cause = error instanceof Error ? error : new Error(String(error));
+	return new NodeOperationError(this.getNode(), cause, {
+		itemIndex,
+		level: 'error',
+	});
+}
 
 export class Probo implements INodeType {
 	description: INodeTypeDescription = {
@@ -66,7 +105,7 @@ export class Probo implements INodeType {
 				type: 'options',
 				options: [
 					{
-						name: 'API Key',
+						name: 'Access Token',
 						value: 'apiKey',
 					},
 				],
@@ -97,6 +136,11 @@ export class Probo implements INodeType {
 						name: 'Asset',
 						value: 'asset',
 						description: 'Manage assets',
+					},
+					{
+						name: 'Attachment',
+						value: 'attachment',
+						description: 'Upload a file for rich text',
 					},
 					{
 						name: 'Audit',
@@ -159,9 +203,24 @@ export class Probo implements INodeType {
 						description: 'Manage documents, versions, and signatures',
 					},
 					{
+						name: 'Document Comment',
+						value: 'documentComment',
+						description: 'Comment on a live document',
+					},
+					{
+						name: 'Document Suggestion',
+						value: 'documentSuggestion',
+						description: 'Suggest and review document redlines',
+					},
+					{
 						name: 'DPIA',
 						value: 'dpia',
 						description: 'Manage data protection impact assessments',
+					},
+					{
+						name: 'Employee Portal',
+						value: 'employeePortal',
+						description: 'Manage employee portals',
 					},
 					{
 						name: 'Evidence',
@@ -297,16 +356,22 @@ export class Probo implements INodeType {
 
 				const executeFunction = getExecuteFunction(resource, operation);
 				const result = await executeFunction.call(this, i);
-				returnData.push(result);
+				if (Array.isArray(result)) {
+					returnData.push(...result);
+				} else {
+					returnData.push(result);
+				}
 			} catch (error) {
+				const nodeError = nodeErrorForItem.call(this, error, i);
 				if (this.continueOnFail()) {
 					returnData.push({
-						json: { error: error instanceof Error ? error.message : String(error) },
+						json: { error: nodeError.message },
+						error: nodeError,
 						pairedItem: { item: i },
 					});
 					continue;
 				}
-				throw new NodeOperationError(this.getNode(), error as Error, { itemIndex: i });
+				throw nodeError;
 			}
 		}
 
@@ -316,7 +381,25 @@ export class Probo implements INodeType {
 	methods = {
 		loadOptions: {
 			getAccessReviewSources,
+			getAPIKeyConnectorProviders,
+			getClientCredentialsConnectorProviders,
 		},
-		listSearch: {},
+		listSearch: {
+			searchAccessReviewCampaigns,
+			searchAssets,
+			searchAudits,
+			searchCompliancePortals,
+			searchControls,
+			searchCookieBanners,
+			searchDocumentVersions,
+			searchDocuments,
+			searchFrameworks,
+			searchInternalControls,
+			searchOrganizations,
+			searchPeople,
+			searchRisks,
+			searchTasks,
+			searchThirdParties,
+		},
 	};
 }

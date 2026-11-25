@@ -54,6 +54,24 @@ func TestNextRecurrenceDeadline(t *testing.T) {
 	)
 
 	t.Run(
+		"day interval keeps the local time across daylight saving",
+		func(t *testing.T) {
+			t.Parallel()
+
+			loc, err := time.LoadLocation("Europe/Paris")
+			require.NoError(t, err)
+
+			deadline := time.Date(2026, 10, 19, 10, 0, 0, 0, loc)
+			now := deadline.Add(time.Hour)
+
+			next, err := nextRecurrenceDeadline(deadline, mustInterval(t, "P21D"), now)
+			require.NoError(t, err)
+			assert.Equal(t, deadline.Hour(), next.In(loc).Hour())
+			assert.True(t, next.Equal(deadline.AddDate(0, 0, 21)))
+		},
+	)
+
+	t.Run(
 		"repeats when the deadline is this instant",
 		func(t *testing.T) {
 			t.Parallel()
@@ -177,7 +195,7 @@ func TestRepeatLockedRecurringTask(t *testing.T) {
 				deadline,
 				mustInterval(t, "P21D"),
 			)
-			scope := coredata.NewScope(source.OrganizationID.TenantID())
+			scope := coredata.NewScope(source.OrganizationID.TenantID(), gid.Nil)
 
 			var next *coredata.Task
 
@@ -211,7 +229,9 @@ func TestRepeatLockedRecurringTask(t *testing.T) {
 			require.NotNil(t, cloned.Recurrence)
 			assert.Equal(t, mustInterval(t, "P21D"), *cloned.Recurrence)
 			require.NotNil(t, cloned.Deadline)
-			assert.True(t, cloned.Deadline.Equal(deadline.Add(21*24*time.Hour)))
+			// Day intervals keep the local wall time, so a 21-day step that
+			// crosses a daylight-saving change is not 21*24h.
+			assert.True(t, cloned.Deadline.Equal(stored.Deadline.AddDate(0, 0, 21)))
 			assert.Equal(t, 1, countTaskActivities(t, client, cloned.ID, coredata.TaskActivityTypeCreated))
 		},
 	)
@@ -230,7 +250,7 @@ func TestRepeatLockedRecurringTask(t *testing.T) {
 				now.Add(-time.Minute),
 				mustInterval(t, "P7D"),
 			)
-			scope := coredata.NewScope(source.OrganizationID.TenantID())
+			scope := coredata.NewScope(source.OrganizationID.TenantID(), gid.Nil)
 
 			var next *coredata.Task
 
@@ -276,7 +296,7 @@ func TestRepeatLockedRecurringTask(t *testing.T) {
 				now.Add(24*time.Hour),
 				mustInterval(t, "P21D"),
 			)
-			scope := coredata.NewScope(source.OrganizationID.TenantID())
+			scope := coredata.NewScope(source.OrganizationID.TenantID(), gid.Nil)
 
 			err := client.WithTx(
 				t.Context(),
@@ -310,7 +330,7 @@ func TestRepeatLockedRecurringTask(t *testing.T) {
 			deadline := time.Date(2027, 1, 31, 0, 0, 0, 0, time.UTC)
 			now := time.Date(2027, 2, 1, 0, 0, 0, 0, time.UTC)
 			source := insertRecurringTask(t, client, coredata.TaskStateTodo, deadline, mustInterval(t, "P1M"))
-			scope := coredata.NewScope(source.OrganizationID.TenantID())
+			scope := coredata.NewScope(source.OrganizationID.TenantID(), gid.Nil)
 
 			var next *coredata.Task
 
@@ -385,7 +405,7 @@ func TestRecurrenceWorkerClaim(t *testing.T) {
 			stopped := loadTask(
 				t,
 				client,
-				coredata.NewScope(poison.OrganizationID.TenantID()),
+				coredata.NewScope(poison.OrganizationID.TenantID(), gid.Nil),
 				poison.ID,
 			)
 			assert.Nil(t, stopped.Recurrence)
@@ -413,7 +433,7 @@ func TestRecurrenceWorkerClaim(t *testing.T) {
 			source := loadTask(
 				t,
 				client,
-				coredata.NewScope(good.OrganizationID.TenantID()),
+				coredata.NewScope(good.OrganizationID.TenantID(), gid.Nil),
 				good.ID,
 			)
 			assert.Nil(t, source.Recurrence)
@@ -463,7 +483,7 @@ func insertRecurringTask(
 		UpdatedAt:      now,
 	}
 
-	scope := coredata.NewScope(tenantID)
+	scope := coredata.NewScope(tenantID, gid.Nil)
 
 	require.NoError(
 		t,

@@ -18,14 +18,27 @@
 // OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 // SOFTWARE.
 
+import { emptyToNull } from "@probo/helpers";
 import { useCallback, useMemo } from "react";
 import { useSearchParams } from "react-router";
+
+import type { CursorPaginationVariables } from "#/lib/relay/useCursorPagination";
+
+import { TRACKERS_PAGE_SIZE } from "./pageSize";
 
 export const cookieSources = ["SCRIPT", "PRE_EXISTING", "HTTP", "EXTENSION"] as const;
 export type CookieSource = (typeof cookieSources)[number];
 
-export const trackersListViews = ["all", "on-banner"] as const;
+export const trackersListViews = ["categorised", "uncategorised", "sdk", "scan", "all"] as const;
 export type TrackersListView = (typeof trackersListViews)[number];
+
+export const detectedTrackerObservers = ["SDK", "SCANNER"] as const;
+export type DetectedTrackerObserver = (typeof detectedTrackerObservers)[number];
+
+const lockedObservedBy: Partial<Record<TrackersListView, DetectedTrackerObserver>> = {
+  sdk: "SDK",
+  scan: "SCANNER",
+};
 
 export const trackerTypes = [
   "COOKIE",
@@ -36,7 +49,7 @@ export const trackerTypes = [
 ] as const;
 export type TrackerType = (typeof trackerTypes)[number];
 
-export const trackerPatternOrderFields = ["NAME", "SOURCE", "LAST_MATCHED_AT"] as const;
+export const trackerPatternOrderFields = ["NAME", "SOURCE", "CREATED_AT"] as const;
 export type TrackerPatternOrderField = (typeof trackerPatternOrderFields)[number];
 export type OrderDirection = "ASC" | "DESC";
 
@@ -53,7 +66,7 @@ export const defaultTrackersListOrder: TrackersListOrder = {
 const firstTrackersListDirection: Record<TrackerPatternOrderField, OrderDirection> = {
   NAME: "ASC",
   SOURCE: "ASC",
-  LAST_MATCHED_AT: "DESC",
+  CREATED_AT: "DESC",
 };
 
 export type TrackersListGraphqlFilter = {
@@ -64,6 +77,7 @@ export type TrackersListGraphqlFilter = {
   thirdPartyId: string | null;
   excluded: boolean | null;
   categorized: boolean | null;
+  observedBy: DetectedTrackerObserver[] | null;
 };
 
 export function isCookieSource(value: string): value is CookieSource {
@@ -72,6 +86,31 @@ export function isCookieSource(value: string): value is CookieSource {
 
 export function isTrackersListView(value: string): value is TrackersListView {
   return (trackersListViews as readonly string[]).includes(value);
+}
+
+export function isDetectedTrackerObserver(value: string): value is DetectedTrackerObserver {
+  return (detectedTrackerObservers as readonly string[]).includes(value);
+}
+
+export function isCategoryLockedView(view: TrackersListView): boolean {
+  return view === "categorised" || view === "uncategorised";
+}
+
+export function isObservedByLockedView(view: TrackersListView): boolean {
+  return lockedObservedBy[view] != null;
+}
+
+function selectedObservers(values: readonly string[]): DetectedTrackerObserver[] {
+  const seen = new Set<string>();
+  const selected: DetectedTrackerObserver[] = [];
+  for (const value of values) {
+    if (seen.has(value) || !isDetectedTrackerObserver(value)) {
+      continue;
+    }
+    seen.add(value);
+    selected.push(value);
+  }
+  return selected;
 }
 
 export function isTrackerType(value: string): value is TrackerType {
@@ -121,12 +160,27 @@ export function trackersListGraphqlFilter(filters: {
   type: TrackerType | null;
   category: string | null;
   party: string | null;
+  observedBy: readonly DetectedTrackerObserver[];
 }): TrackersListGraphqlFilter | null {
   const query = filters.query.trim() || null;
-  const onBanner = filters.view === "on-banner";
-  const category = onBanner ? null : filters.category;
-  const excluded = onBanner ? false : null;
-  const categorized = onBanner ? true : null;
+  const lockedCategory = isCategoryLockedView(filters.view);
+  const category = lockedCategory ? null : filters.category;
+  const excluded = lockedCategory ? false : null;
+  let categorized: boolean | null = null;
+  if (filters.view === "categorised") {
+    categorized = true;
+  } else if (filters.view === "uncategorised") {
+    categorized = false;
+  }
+  const locked = isObservedByLockedView(filters.view)
+    ? lockedObservedBy[filters.view]
+    : undefined;
+  let observedBy: DetectedTrackerObserver[] | null = null;
+  if (locked != null) {
+    observedBy = [locked];
+  } else if (filters.observedBy.length > 0) {
+    observedBy = [...filters.observedBy];
+  }
   if (
     query == null
     && filters.source == null
@@ -135,6 +189,7 @@ export function trackersListGraphqlFilter(filters: {
     && filters.party == null
     && excluded == null
     && categorized == null
+    && observedBy == null
   ) {
     return null;
   }
@@ -147,7 +202,41 @@ export function trackersListGraphqlFilter(filters: {
     thirdPartyId: filters.party,
     excluded,
     categorized,
+    observedBy,
   };
+}
+
+export function trackersListGraphqlPagination(
+  after: string | null,
+  before: string | null,
+): CursorPaginationVariables {
+  if (after != null) {
+    return {
+      first: TRACKERS_PAGE_SIZE,
+      after,
+      last: null,
+      before: null,
+    };
+  }
+  if (before != null) {
+    return {
+      first: null,
+      after: null,
+      last: TRACKERS_PAGE_SIZE,
+      before,
+    };
+  }
+  return {
+    first: TRACKERS_PAGE_SIZE,
+    after: null,
+    last: null,
+    before: null,
+  };
+}
+
+function clearPagination(params: URLSearchParams) {
+  params.delete("after");
+  params.delete("before");
 }
 
 export interface TrackersListFilters {
@@ -157,8 +246,10 @@ export interface TrackersListFilters {
   type: TrackerType | null;
   category: string | null;
   party: string | null;
+  observedBy: DetectedTrackerObserver[];
   graphqlFilter: TrackersListGraphqlFilter | null;
   graphqlOrder: TrackersListOrder;
+  graphqlPagination: CursorPaginationVariables;
   hasActiveFilters: boolean;
   setView: (value: TrackersListView) => void;
   setQuery: (value: string) => void;
@@ -166,7 +257,11 @@ export interface TrackersListFilters {
   setType: (value: TrackerType | null) => void;
   setCategory: (value: string | null) => void;
   setParty: (value: string | null) => void;
+  setObservedBy: (values: readonly DetectedTrackerObserver[]) => void;
   setOrder: (field: TrackerPatternOrderField) => void;
+  setAfter: (cursor: string) => void;
+  setBefore: (cursor: string) => void;
+  resetPagination: () => void;
 }
 
 export function useTrackersListFilters(): TrackersListFilters {
@@ -179,11 +274,23 @@ export function useTrackersListFilters(): TrackersListFilters {
   const rawParty = searchParams.get("party") ?? "";
   const rawSort = searchParams.get("sort") ?? "";
   const rawDir = searchParams.get("dir") ?? "";
-  const view: TrackersListView = rawView === "all" ? "all" : "on-banner";
+  const after = emptyToNull(searchParams.get("after"));
+  const before = after == null ? emptyToNull(searchParams.get("before")) : null;
+  const view: TrackersListView = isTrackersListView(rawView) && rawView !== "categorised"
+    ? rawView
+    : "categorised";
   const source = isCookieSource(rawSource) ? rawSource : null;
   const type = isTrackerType(rawType) ? rawType : null;
-  const category = view === "on-banner" || rawCategory === "" ? null : rawCategory;
+  const category = isCategoryLockedView(view) || rawCategory === "" ? null : rawCategory;
   const party = rawParty === "" ? null : rawParty;
+  // Key only the observer params. The full search string also changes
+  // when the page cursor changes, and a new observer list would make
+  // pagination look like a filter change.
+  const observedByKey = searchParams.getAll("observedBy").join(",");
+  const observedBy = useMemo(
+    () => selectedObservers(observedByKey === "" ? [] : observedByKey.split(",")),
+    [observedByKey],
+  );
   const field = isTrackerPatternOrderField(rawSort)
     ? rawSort
     : defaultTrackersListOrder.field;
@@ -196,8 +303,20 @@ export function useTrackersListFilters(): TrackersListFilters {
   );
 
   const graphqlFilter = useMemo(
-    () => trackersListGraphqlFilter({ view, query, source, type, category, party }),
-    [category, party, query, source, type, view],
+    () => trackersListGraphqlFilter({
+      view,
+      query,
+      source,
+      type,
+      category,
+      party,
+      observedBy,
+    }),
+    [category, observedBy, party, query, source, type, view],
+  );
+  const graphqlPagination = useMemo(
+    () => trackersListGraphqlPagination(after, before),
+    [after, before],
   );
 
   const setParam = useCallback((key: string, value: string) => {
@@ -208,6 +327,7 @@ export function useTrackersListFilters(): TrackersListFilters {
       } else {
         next.delete(key);
       }
+      clearPagination(next);
       return next;
     }, { replace: true });
   }, [setSearchParams]);
@@ -215,12 +335,16 @@ export function useTrackersListFilters(): TrackersListFilters {
   const setView = useCallback((value: TrackersListView) => {
     setSearchParams((previous) => {
       const next = new URLSearchParams(previous);
-      if (value === "all") {
-        next.set("view", "all");
-      } else {
+      if (value === "categorised") {
         next.delete("view");
         next.delete("category");
+      } else {
+        next.set("view", value);
+        if (value === "uncategorised") {
+          next.delete("category");
+        }
       }
+      clearPagination(next);
       return next;
     }, { replace: true });
   }, [setSearchParams]);
@@ -238,6 +362,17 @@ export function useTrackersListFilters(): TrackersListFilters {
   const setParty = useCallback((value: string | null) => {
     setParam("party", value ?? "");
   }, [setParam]);
+  const setObservedBy = useCallback((values: readonly DetectedTrackerObserver[]) => {
+    setSearchParams((previous) => {
+      const next = new URLSearchParams(previous);
+      next.delete("observedBy");
+      for (const value of values) {
+        next.append("observedBy", value);
+      }
+      clearPagination(next);
+      return next;
+    }, { replace: true });
+  }, [setSearchParams]);
 
   const setOrder = useCallback((nextField: TrackerPatternOrderField) => {
     setSearchParams((previous) => {
@@ -245,10 +380,12 @@ export function useTrackersListFilters(): TrackersListFilters {
       const firstDirection = firstTrackersListDirection[nextField];
       if (nextField !== field) {
         writeTrackersListOrder(next, nextField, firstDirection);
+        clearPagination(next);
         return next;
       }
       if (direction === firstDirection) {
         writeTrackersListOrder(next, nextField, direction === "ASC" ? "DESC" : "ASC");
+        clearPagination(next);
         return next;
       }
       writeTrackersListOrder(
@@ -256,9 +393,39 @@ export function useTrackersListFilters(): TrackersListFilters {
         defaultTrackersListOrder.field,
         defaultTrackersListOrder.direction,
       );
+      clearPagination(next);
       return next;
     }, { replace: true });
   }, [direction, field, setSearchParams]);
+
+  const setAfter = useCallback((cursor: string) => {
+    setSearchParams((previous) => {
+      const next = new URLSearchParams(previous);
+      next.set("after", cursor);
+      next.delete("before");
+      return next;
+    }, { replace: true });
+  }, [setSearchParams]);
+
+  const setBefore = useCallback((cursor: string) => {
+    setSearchParams((previous) => {
+      const next = new URLSearchParams(previous);
+      next.set("before", cursor);
+      next.delete("after");
+      return next;
+    }, { replace: true });
+  }, [setSearchParams]);
+
+  const resetPagination = useCallback(() => {
+    setSearchParams((previous) => {
+      if (!previous.has("after") && !previous.has("before")) {
+        return previous;
+      }
+      const next = new URLSearchParams(previous);
+      clearPagination(next);
+      return next;
+    }, { replace: true });
+  }, [setSearchParams]);
 
   return {
     view,
@@ -267,20 +434,27 @@ export function useTrackersListFilters(): TrackersListFilters {
     type,
     category,
     party,
+    observedBy,
     graphqlFilter,
     graphqlOrder,
+    graphqlPagination,
     hasActiveFilters:
       query.trim() !== ""
       || source != null
       || type != null
       || category != null
-      || party != null,
+      || party != null
+      || (!isObservedByLockedView(view) && observedBy.length > 0),
     setView,
     setQuery,
     setSource,
     setType,
     setCategory,
     setParty,
+    setObservedBy,
     setOrder,
+    setAfter,
+    setBefore,
+    resetPagination,
   };
 }

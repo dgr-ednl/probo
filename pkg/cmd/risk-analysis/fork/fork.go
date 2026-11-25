@@ -29,11 +29,10 @@ import (
 	"github.com/spf13/cobra"
 	"go.probo.inc/probo/pkg/cli/api"
 	"go.probo.inc/probo/pkg/cmd/cmdutil"
-	"go.probo.inc/probo/pkg/prosemirror"
 )
 
 const forkMutation = `
-mutation($input: ForkRiskAnalysisInput!) {
+mutation RiskAnalysisFork($input: ForkRiskAnalysisInput!) {
   forkRiskAnalysis(input: $input) {
     riskAnalysisEdge {
       node {
@@ -47,6 +46,10 @@ mutation($input: ForkRiskAnalysisInput!) {
         matrixSize {
           rows
           cols
+        }
+        scoreLevels {
+          level
+          minScore
         }
         createdAt
         updatedAt
@@ -136,7 +139,12 @@ func NewCmdFork(f *cmdutil.Factory) *cobra.Command {
 			}
 
 			if flagDescription != "" {
-				input["description"] = prosemirror.FromPlainText(flagDescription)
+				description, err := cmdutil.CLIContent(flagDescription)
+				if err != nil {
+					return fmt.Errorf("cannot read description: %w", err)
+				}
+
+				input["description"] = description
 			}
 
 			if flagPeriodStart != "" || flagPeriodEnd != "" {
@@ -193,7 +201,7 @@ func NewCmdFork(f *cmdutil.Factory) *cobra.Command {
 	}
 
 	cmd.Flags().StringVar(&flagName, "name", "", "Risk analysis name (required)")
-	cmd.Flags().StringVar(&flagDescription, "description", "", "Risk analysis description")
+	cmd.Flags().StringVar(&flagDescription, "description", "", "Risk analysis description as markdown or ProseMirror JSON. Images and links to /api/files/v1/{id} are kept")
 	cmd.Flags().StringVar(
 		&flagPeriodStart,
 		"period-start",

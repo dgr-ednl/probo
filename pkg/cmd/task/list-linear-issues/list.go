@@ -21,7 +21,6 @@
 package listlinearissues
 
 import (
-	"encoding/json"
 	"fmt"
 
 	"github.com/spf13/cobra"
@@ -30,7 +29,7 @@ import (
 )
 
 const listQuery = `
-query($id: ID!, $teamId: String!, $first: Int, $after: String, $query: String) {
+query TaskListLinearIssues($id: ID!, $teamId: String!, $first: Int, $after: String, $query: String) {
   node(id: $id) {
     __typename
     ... on Organization {
@@ -63,6 +62,7 @@ func NewCmdListLinearIssues(f *cmdutil.Factory) *cobra.Command {
 		flagTeamID string
 		flagQuery  string
 		flagLimit  int
+		flagAfter  string
 	)
 
 	cmd := &cobra.Command{
@@ -74,23 +74,10 @@ func NewCmdListLinearIssues(f *cmdutil.Factory) *cobra.Command {
 				return err
 			}
 
-			cfg, err := f.Config()
+			client, _, err := f.GraphQLClient(cmdutil.ConsoleEndpoint)
 			if err != nil {
 				return err
 			}
-
-			host, hc, err := cfg.DefaultHost()
-			if err != nil {
-				return err
-			}
-
-			client := api.NewClient(
-				host,
-				hc.Token,
-				"/api/console/v1/graphql",
-				cfg.HTTPTimeoutDuration(),
-				cmdutil.TokenRefreshOption(cfg, host, hc),
-			)
 
 			variables := map[string]any{
 				"id":     args[0],
@@ -100,32 +87,20 @@ func NewCmdListLinearIssues(f *cmdutil.Factory) *cobra.Command {
 				variables["query"] = flagQuery
 			}
 
-			issues, _, err := api.Paginate(
+			// LinearIssueConnection has no totalCount; Linear's issue search
+			// does not report one. Pass len(issues) as the total so the
+			// "Showing N of M" line never prints and only Next cursor does.
+			issues, _, nextCursor, err := api.Paginate(
 				client,
 				listQuery,
 				variables,
 				flagLimit,
-				func(data json.RawMessage) (*api.Connection[linearIssue], error) {
-					var resp struct {
-						Node *struct {
-							Typename     string                      `json:"__typename"`
-							LinearIssues api.Connection[linearIssue] `json:"linearIssues"`
-						} `json:"node"`
-					}
-					if err := json.Unmarshal(data, &resp); err != nil {
-						return nil, fmt.Errorf("cannot parse Linear issues: %w", err)
-					}
-
-					if resp.Node == nil {
-						return nil, fmt.Errorf("organization %s not found", args[0])
-					}
-
-					if resp.Node.Typename != "Organization" {
-						return nil, fmt.Errorf("expected Organization node, got %s", resp.Node.Typename)
-					}
-
-					return &resp.Node.LinearIssues, nil
-				},
+				flagAfter,
+				api.NodeConnection[linearIssue](
+					"linearIssues",
+					"Organization",
+					fmt.Sprintf("organization %s not found", args[0]),
+				),
 			)
 			if err != nil {
 				return fmt.Errorf("cannot list Linear issues: %w", err)
@@ -134,12 +109,16 @@ func NewCmdListLinearIssues(f *cmdutil.Factory) *cobra.Command {
 			if len(issues) == 0 {
 				_, _ = fmt.Fprintln(f.IOStreams.Out, "No Linear issues found.")
 
+				cmdutil.WritePageFooter(f.IOStreams, 0, 0, "issues", nextCursor)
+
 				return nil
 			}
 
 			for _, issue := range issues {
 				_, _ = fmt.Fprintf(f.IOStreams.Out, "%s\t%s\t%s\n", issue.ID, issue.Identifier, issue.Title)
 			}
+
+			cmdutil.WritePageFooter(f.IOStreams, len(issues), len(issues), "issues", nextCursor)
 
 			return nil
 		},
@@ -148,6 +127,7 @@ func NewCmdListLinearIssues(f *cmdutil.Factory) *cobra.Command {
 	cmd.Flags().StringVar(&flagTeamID, "team-id", "", "Linear team ID")
 	cmd.Flags().StringVar(&flagQuery, "query", "", "Search issues in the team")
 	cmd.Flags().IntVarP(&flagLimit, "limit", "L", 30, "Maximum number of issues to list")
+	cmdutil.AddAfterFlag(cmd, &flagAfter)
 	_ = cmd.MarkFlagRequired("team-id")
 
 	return cmd

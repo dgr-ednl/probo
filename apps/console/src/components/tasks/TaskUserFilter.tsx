@@ -18,9 +18,36 @@
 // OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 // SOFTWARE.
 
+import { CaretDownIcon, UserCircleDashedIcon } from "@phosphor-icons/react";
+import { Dropdown } from "@probo/ui/src/v2/Dropdown/Dropdown";
+import { DropdownPopup } from "@probo/ui/src/v2/Dropdown/DropdownPopup";
+import { DropdownTrigger } from "@probo/ui/src/v2/Dropdown/DropdownTrigger";
+import { selectTrigger } from "@probo/ui/src/v2/Select/variants";
+import { TextSkeleton } from "@probo/ui/src/v2/typography/TextSkeleton";
+import { Suspense } from "react";
 import { useTranslation } from "react-i18next";
+import { graphql, useLazyLoadQuery } from "react-relay";
 
-import { UserSelect } from "#/components/form/UserSelect";
+import type { TaskUserFilterProfileQuery } from "#/__generated__/core/TaskUserFilterProfileQuery.graphql";
+import { UserSelectOption } from "#/components/form/UserSelectOption";
+import { PeopleMenu } from "#/components/people/PeopleMenu";
+import { unassignedAssignee } from "#/pages/organizations/tasks/_lib/taskPath";
+
+const taskUserFilterProfileQuery = graphql`
+  query TaskUserFilterProfileQuery($id: ID!) {
+    node(id: $id) {
+      __typename
+      ... on Profile {
+        id
+        fullName
+        emailAddress
+        avatar {
+          downloadUrl
+        }
+      }
+    }
+  }
+`;
 
 interface TaskUserFilterProps {
   value: string | null;
@@ -30,14 +57,72 @@ interface TaskUserFilterProps {
 export function TaskUserFilter({ value, onValueChange }: TaskUserFilterProps) {
   const { t } = useTranslation();
   const emptyLabel = t("tasksCard.filters.allUsers");
+  const unassignedLabel = t("tasksCard.filters.notAssigned");
+  const slots = selectTrigger({ size: 2 });
+  const unassignedIcon = <UserCircleDashedIcon />;
 
   return (
-    <UserSelect
-      value={value}
-      onValueChange={onValueChange}
-      emptyLabel={emptyLabel}
-      ariaLabel={t("tasksCard.filters.user")}
-      placeholder={emptyLabel}
+    <Dropdown>
+      <DropdownTrigger
+        className={slots.trigger()}
+        data-placeholder={value == null ? "" : undefined}
+      >
+        <span className={slots.value()}>
+          {value == null
+            ? emptyLabel
+            : value === unassignedAssignee
+              ? (
+                  <UserSelectOption
+                    fullName={unassignedLabel}
+                    size={2}
+                    fallback={unassignedIcon}
+                  />
+                )
+              : (
+                  <Suspense fallback={<TextSkeleton size={2} className="w-24" />}>
+                    <TaskUserFilterProfile id={value} />
+                  </Suspense>
+                )}
+        </span>
+        <span className={slots.icon()}>
+          <CaretDownIcon />
+        </span>
+      </DropdownTrigger>
+      <DropdownPopup size={2} align="start">
+        <PeopleMenu
+          value={value}
+          emptyLabel={emptyLabel}
+          emptyValue={null}
+          hideEndedContracts={false}
+          unassigned={{
+            label: unassignedLabel,
+            value: unassignedAssignee,
+            icon: unassignedIcon,
+          }}
+          onValueChange={onValueChange}
+        />
+      </DropdownPopup>
+    </Dropdown>
+  );
+}
+
+function TaskUserFilterProfile({ id }: { id: string }) {
+  const data = useLazyLoadQuery<TaskUserFilterProfileQuery>(
+    taskUserFilterProfileQuery,
+    { id },
+    { fetchPolicy: "network-only" },
+  );
+  const profile = data.node?.__typename === "Profile" ? data.node : null;
+  if (profile == null) {
+    return id;
+  }
+
+  return (
+    <UserSelectOption
+      fullName={profile.fullName}
+      emailAddress={profile.emailAddress}
+      avatarUrl={profile.avatar?.downloadUrl}
+      size={2}
     />
   );
 }

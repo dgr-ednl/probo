@@ -21,7 +21,6 @@
 package list
 
 import (
-	"encoding/json"
 	"fmt"
 
 	"github.com/spf13/cobra"
@@ -33,11 +32,11 @@ import (
 
 const (
 	listQuery = `
-query($id: ID!, $first: Int, $after: CursorKey, $orderBy: DeviceOrder) {
+query DeviceList($id: ID!, $first: Int, $after: CursorKey, $orderBy: DeviceOrder, $filter: DeviceFilter) {
   node(id: $id) {
     __typename
     ... on Organization {
-      devices(first: $first, after: $after, orderBy: $orderBy) {
+      devices(first: $first, after: $after, orderBy: $orderBy, filter: $filter) {
         totalCount
         edges {
           node {
@@ -66,11 +65,11 @@ query($id: ID!, $first: Int, $after: CursorKey, $orderBy: DeviceOrder) {
 `
 
 	listWithPosturesQuery = `
-query($id: ID!, $first: Int, $after: CursorKey, $orderBy: DeviceOrder) {
+query DeviceListWithPostures($id: ID!, $first: Int, $after: CursorKey, $orderBy: DeviceOrder, $filter: DeviceFilter) {
   node(id: $id) {
     __typename
     ... on Organization {
-      devices(first: $first, after: $after, orderBy: $orderBy) {
+      devices(first: $first, after: $after, orderBy: $orderBy, filter: $filter) {
         totalCount
         edges {
           node {
@@ -130,12 +129,18 @@ type device struct {
 
 func NewCmdList(f *cmdutil.Factory) *cobra.Command {
 	var (
-		flagOrg      string
-		flagLimit    int
-		flagOrderBy  string
-		flagOrderDir string
-		flagPostures bool
-		flagOutput   *string
+		flagOrg             string
+		flagLimit           int
+		flagAfter           string
+		flagOrderBy         string
+		flagOrderDir        string
+		flagQuery           string
+		flagState           []string
+		flagPlatform        []string
+		flagAgentVersion    []string
+		flagPostureWarnings bool
+		flagPostures        bool
+		flagOutput          *string
 	)
 
 	cmd := &cobra.Command{
@@ -149,7 +154,16 @@ func NewCmdList(f *cmdutil.Factory) *cobra.Command {
   prb device ls --postures
 
   # List devices sorted by last seen time
-  prb device ls --order-by LAST_SEEN_AT --json`,
+  prb device ls --order-by LAST_SEEN_AT --json
+
+  # Search devices by owner name
+  prb device ls --query "Ada"
+
+  # List active macOS devices
+  prb device ls --state ACTIVE --platform DARWIN
+
+  # List active and pending devices
+  prb device ls --state ACTIVE --state PENDING`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if err := cmdutil.ValidateOutputFlag(flagOutput); err != nil {
@@ -160,34 +174,64 @@ func NewCmdList(f *cmdutil.Factory) *cobra.Command {
 				return err
 			}
 
-			cfg, err := f.Config()
+			client, hc, err := f.GraphQLClient(cmdutil.ConsoleEndpoint)
 			if err != nil {
 				return err
 			}
 
-			host, hc, err := cfg.DefaultHost()
+			flagOrg, err = cmdutil.ResolveOrganization(flagOrg, hc.Organization)
 			if err != nil {
 				return err
-			}
-
-			client := api.NewClient(
-				host,
-				hc.Token,
-				"/api/console/v1/graphql",
-				cfg.HTTPTimeoutDuration(),
-				cmdutil.TokenRefreshOption(cfg, host, hc),
-			)
-
-			if flagOrg == "" {
-				flagOrg = hc.Organization
-			}
-
-			if flagOrg == "" {
-				return fmt.Errorf("organization is required; pass --org or set a default with 'prb auth login'")
 			}
 
 			variables := map[string]any{
 				"id": flagOrg,
+			}
+
+			filter := map[string]any{}
+
+			if flagQuery != "" {
+				filter["query"] = flagQuery
+			}
+
+			if len(flagState) > 0 {
+				for _, state := range flagState {
+					if err := cmdutil.ValidateEnum(
+						"state",
+						state,
+						[]string{"PENDING", "ACTIVE", "REVOKED"},
+					); err != nil {
+						return err
+					}
+				}
+
+				filter["states"] = flagState
+			}
+
+			if len(flagPlatform) > 0 {
+				for _, platform := range flagPlatform {
+					if err := cmdutil.ValidateEnum(
+						"platform",
+						platform,
+						[]string{"DARWIN", "LINUX", "FREEBSD", "WINDOWS"},
+					); err != nil {
+						return err
+					}
+				}
+
+				filter["platforms"] = flagPlatform
+			}
+
+			if len(flagAgentVersion) > 0 {
+				filter["agentVersions"] = flagAgentVersion
+			}
+
+			if flagPostureWarnings {
+				filter["hasPostureWarning"] = true
+			}
+
+			if len(filter) > 0 {
+				variables["filter"] = filter
 			}
 
 			if flagOrderBy != "" {
@@ -195,14 +239,6 @@ func NewCmdList(f *cmdutil.Factory) *cobra.Command {
 					"order-by",
 					flagOrderBy,
 					[]string{"CREATED_AT", "UPDATED_AT", "HOSTNAME", "LAST_SEEN_AT"},
-				); err != nil {
-					return err
-				}
-
-				if err := cmdutil.ValidateEnum(
-					"order-direction",
-					flagOrderDir,
-					[]string{"ASC", "DESC"},
 				); err != nil {
 					return err
 				}
@@ -218,44 +254,16 @@ func NewCmdList(f *cmdutil.Factory) *cobra.Command {
 				query = listWithPosturesQuery
 			}
 
-			devices, totalCount, err := api.Paginate(
+			devices, totalCount, nextCursor, err := api.Paginate(
 				client,
 				query,
 				variables,
 				flagLimit,
-				func(data json.RawMessage) (*api.Connection[device], error) {
-					var resp struct {
-						Node *struct {
-							Typename string                 `json:"__typename"`
-							Devices  api.Connection[device] `json:"devices"`
-						} `json:"node"`
-					}
-					if err := json.Unmarshal(data, &resp); err != nil {
-						return nil, err
-					}
-
-					if resp.Node == nil {
-						return nil, fmt.Errorf("organization %s not found", flagOrg)
-					}
-
-					if resp.Node.Typename != "Organization" {
-						return nil, fmt.Errorf("expected Organization node, got %s", resp.Node.Typename)
-					}
-
-					return &resp.Node.Devices, nil
-				},
+				flagAfter,
+				api.NodeConnection[device]("devices", "Organization", fmt.Sprintf("organization %s not found", flagOrg)),
 			)
 			if err != nil {
 				return err
-			}
-
-			if *flagOutput == cmdutil.OutputJSON {
-				return cmdutil.PrintJSON(f.IOStreams.Out, devices)
-			}
-
-			if len(devices) == 0 {
-				_, _ = fmt.Fprintln(f.IOStreams.Out, "No devices found.")
-				return nil
 			}
 
 			headers := []string{"ID", "STATE", "HOSTNAME", "PLATFORM"}
@@ -263,42 +271,49 @@ func NewCmdList(f *cmdutil.Factory) *cobra.Command {
 				headers = append(headers, "POSTURES")
 			}
 
-			rows := make([][]string, 0, len(devices))
-			for _, d := range devices {
-				row := []string{
-					d.ID,
-					d.State,
-					ref.UnrefOrZero(d.Hostname),
-					ref.UnrefOrZero(d.Platform),
-				}
-				if flagPostures {
-					row = append(row, fmt.Sprintf("%d", len(d.LatestPostures)))
-				}
+			return cmdutil.PrintList(
+				f.IOStreams,
+				*flagOutput,
+				devices,
+				totalCount,
+				cmdutil.ListView[device]{
+					Empty:      "No devices found.",
+					Noun:       "devices",
+					NextCursor: nextCursor,
+					Headers:    headers,
+					Row: func(d device) ([]string, error) {
+						row := []string{
+							d.ID,
+							d.State,
+							ref.UnrefOrZero(d.Hostname),
+							ref.UnrefOrZero(d.Platform),
+						}
+						if flagPostures {
+							row = append(row, fmt.Sprintf("%d", len(d.LatestPostures)))
+						}
 
-				rows = append(rows, row)
-			}
-
-			t := cmdutil.NewTable(headers...).Rows(rows...)
-
-			_, _ = fmt.Fprintln(f.IOStreams.Out, t)
-
-			if totalCount > len(devices) {
-				_, _ = fmt.Fprintf(
-					f.IOStreams.ErrOut,
-					"\nShowing %d of %d devices\n",
-					len(devices),
-					totalCount,
-				)
-			}
-
-			return nil
+						return row, nil
+					},
+				},
+			)
 		},
 	}
 
-	cmd.Flags().StringVar(&flagOrg, "org", "", "Organization ID")
+	cmdutil.AddOrganizationFlag(cmd, &flagOrg, "Organization ID")
 	cmd.Flags().IntVarP(&flagLimit, "limit", "L", 30, "Maximum number of devices to list")
+	cmdutil.AddAfterFlag(cmd, &flagAfter)
+	cmd.Flags().StringVar(&flagQuery, "query", "", "Search devices by owner name")
+	cmd.Flags().StringSliceVar(&flagState, "state", nil, "Filter by state; repeat or comma-separate for multiple (PENDING, ACTIVE, REVOKED)")
+	cmd.Flags().StringSliceVar(&flagPlatform, "platform", nil, "Filter by platform; repeat or comma-separate for multiple (DARWIN, LINUX, FREEBSD, WINDOWS)")
+	cmd.Flags().StringSliceVar(&flagAgentVersion, "agent-version", nil, "Filter by agent version; repeat or comma-separate for multiple")
+	cmd.Flags().BoolVar(
+		&flagPostureWarnings,
+		"posture-warnings",
+		false,
+		"Only devices whose latest posture for some check is FAIL or UNKNOWN",
+	)
 	cmd.Flags().StringVar(&flagOrderBy, "order-by", "", "Order by field (CREATED_AT, UPDATED_AT, HOSTNAME, LAST_SEEN_AT)")
-	cmd.Flags().StringVar(&flagOrderDir, "order-direction", "DESC", "Sort direction (ASC, DESC)")
+	cmdutil.AddOrderDirectionFlag(cmd, &flagOrderDir, "DESC")
 	cmd.Flags().BoolVar(&flagPostures, "postures", false, "Include latest posture check results")
 	flagOutput = cmdutil.AddOutputFlag(cmd)
 

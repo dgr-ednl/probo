@@ -37,11 +37,56 @@ import (
 	"go.probo.inc/probo/pkg/gid"
 	"go.probo.inc/probo/pkg/page"
 	"go.probo.inc/probo/pkg/prosemirror"
+	"go.probo.inc/probo/pkg/richtext"
 	"go.probo.inc/probo/pkg/riskmanagement"
 )
 
 type GeneratedDocumentService struct {
 	svc *Service
+}
+
+// omitEmptyText drops text nodes whose text is empty. Generated templates emit
+// one for each blank field, and a text node must carry text.
+func omitEmptyText(raw string) (string, error) {
+	node, err := prosemirror.Parse(raw)
+	if err != nil {
+		return "", fmt.Errorf("cannot parse generated document: %w", err)
+	}
+
+	if !dropEmptyText(&node) {
+		return raw, nil
+	}
+
+	out, err := json.Marshal(node)
+	if err != nil {
+		return "", fmt.Errorf("cannot marshal generated document: %w", err)
+	}
+
+	return string(out), nil
+}
+
+func dropEmptyText(n *prosemirror.Node) bool {
+	changed := false
+	kept := make([]prosemirror.Node, 0, len(n.Content))
+
+	for i := range n.Content {
+		child := n.Content[i]
+		if child.Type == prosemirror.NodeText && child.Text == "" {
+			changed = true
+
+			continue
+		}
+
+		if dropEmptyText(&child) {
+			changed = true
+		}
+
+		kept = append(kept, child)
+	}
+
+	n.Content = kept
+
+	return changed
 }
 
 func (s *GeneratedDocumentService) PublishStatementOfApplicability(
@@ -137,7 +182,17 @@ func (s *GeneratedDocumentService) PublishStatementOfApplicability(
 				UpdatedAt:      now,
 			}
 
-			return s.publishOrRequestApproval(ctx, scope, tx, document, documentVersion, soa.OrganizationID, approverIDs, minor, now)
+			return s.publishOrRequestApproval(
+				ctx,
+				scope,
+				tx,
+				document,
+				documentVersion,
+				soa.OrganizationID,
+				approverIDs,
+				minor,
+				now,
+			)
 		},
 	)
 	if err != nil {
@@ -406,7 +461,17 @@ func (s *GeneratedDocumentService) PublishDataList(
 				UpdatedAt:      now,
 			}
 
-			return s.publishOrRequestApproval(ctx, scope, tx, document, documentVersion, organizationID, approverIDs, minor, now)
+			return s.publishOrRequestApproval(
+				ctx,
+				scope,
+				tx,
+				document,
+				documentVersion,
+				organizationID,
+				approverIDs,
+				minor,
+				now,
+			)
 		},
 	)
 	if err != nil {
@@ -580,7 +645,7 @@ func BuildDataListDocument(data docgen.DataListData) (string, error) {
 		return "", fmt.Errorf("cannot execute data list template: %w", err)
 	}
 
-	return buf.String(), nil
+	return omitEmptyText(buf.String())
 }
 
 func (s *GeneratedDocumentService) PublishAssetList(
@@ -677,7 +742,17 @@ func (s *GeneratedDocumentService) PublishAssetList(
 				UpdatedAt:      now,
 			}
 
-			return s.publishOrRequestApproval(ctx, scope, tx, document, documentVersion, organizationID, approverIDs, minor, now)
+			return s.publishOrRequestApproval(
+				ctx,
+				scope,
+				tx,
+				document,
+				documentVersion,
+				organizationID,
+				approverIDs,
+				minor,
+				now,
+			)
 		},
 	)
 	if err != nil {
@@ -850,7 +925,7 @@ func BuildAssetListDocument(data docgen.AssetListData) (string, error) {
 		return "", fmt.Errorf("cannot execute asset list template: %w", err)
 	}
 
-	return buf.String(), nil
+	return omitEmptyText(buf.String())
 }
 
 var soaTemplate = template.Must(
@@ -874,7 +949,7 @@ func BuildStatementOfApplicabilityDocument(data docgen.StatementOfApplicabilityD
 		return "", fmt.Errorf("cannot execute soa template: %w", err)
 	}
 
-	return buf.String(), nil
+	return omitEmptyText(buf.String())
 }
 
 func (s *GeneratedDocumentService) PublishFindingList(
@@ -971,7 +1046,17 @@ func (s *GeneratedDocumentService) PublishFindingList(
 				UpdatedAt:      now,
 			}
 
-			return s.publishOrRequestApproval(ctx, scope, tx, document, documentVersion, organizationID, approverIDs, minor, now)
+			return s.publishOrRequestApproval(
+				ctx,
+				scope,
+				tx,
+				document,
+				documentVersion,
+				organizationID,
+				approverIDs,
+				minor,
+				now,
+			)
 		},
 	)
 	if err != nil {
@@ -1016,7 +1101,7 @@ func (s *GeneratedDocumentService) buildFindingListDocumentData(
 		},
 		func(ctx context.Context, cursor *page.Cursor[coredata.FindingOrderField]) ([]*coredata.Finding, error) {
 			var batch coredata.Findings
-			if err := batch.LoadByOrganizationID(ctx, conn, scope, organization.ID, cursor, coredata.NewFindingFilter(nil, nil, nil, nil, nil)); err != nil {
+			if err := batch.LoadByOrganizationID(ctx, conn, scope, organization.ID, cursor, coredata.NewFindingFilter(nil, nil, nil, nil, nil, nil)); err != nil {
 				return nil, fmt.Errorf("cannot load findings: %w", err)
 			}
 
@@ -1108,6 +1193,7 @@ func (s *GeneratedDocumentService) buildFindingListDocumentData(
 
 		rows = append(rows, docgen.FindingListRow{
 			ReferenceID:        f.ReferenceID,
+			Title:              f.Title,
 			Kind:               formatFindingKind(f.Kind),
 			Description:        description,
 			Source:             source,
@@ -1244,7 +1330,7 @@ func BuildFindingListDocument(data docgen.FindingListData) (string, error) {
 		return "", fmt.Errorf("cannot execute finding list template: %w", err)
 	}
 
-	return buf.String(), nil
+	return omitEmptyText(buf.String())
 }
 
 func (s *GeneratedDocumentService) PublishBusinessFunctionList(
@@ -1342,7 +1428,17 @@ func (s *GeneratedDocumentService) PublishBusinessFunctionList(
 				UpdatedAt:      now,
 			}
 
-			return s.publishOrRequestApproval(ctx, scope, tx, document, documentVersion, organizationID, approverIDs, minor, now)
+			return s.publishOrRequestApproval(
+				ctx,
+				scope,
+				tx,
+				document,
+				documentVersion,
+				organizationID,
+				approverIDs,
+				minor,
+				now,
+			)
 		},
 	)
 	if err != nil {
@@ -1637,7 +1733,7 @@ func BuildBusinessFunctionListDocument(data docgen.BusinessFunctionListData) (st
 		return "", fmt.Errorf("cannot execute business function list template: %w", err)
 	}
 
-	node, err := prosemirror.ParseMarkdown(buf.String())
+	node, err := richtext.ParseMarkdown(buf.String())
 	if err != nil {
 		return "", fmt.Errorf("cannot convert business function list markdown: %w", err)
 	}
@@ -1745,7 +1841,17 @@ func (s *GeneratedDocumentService) PublishAiSystemList(
 				UpdatedAt:      now,
 			}
 
-			return s.publishOrRequestApproval(ctx, scope, tx, document, documentVersion, organizationID, approverIDs, minor, now)
+			return s.publishOrRequestApproval(
+				ctx,
+				scope,
+				tx,
+				document,
+				documentVersion,
+				organizationID,
+				approverIDs,
+				minor,
+				now,
+			)
 		},
 	)
 	if err != nil {
@@ -1921,7 +2027,7 @@ func BuildAiSystemListDocument(data docgen.AiSystemListData) (string, error) {
 		return "", fmt.Errorf("cannot execute ai system list template: %w", err)
 	}
 
-	node, err := prosemirror.ParseMarkdown(buf.String())
+	node, err := richtext.ParseMarkdown(buf.String())
 	if err != nil {
 		return "", fmt.Errorf("cannot convert ai system list markdown: %w", err)
 	}
@@ -2044,7 +2150,17 @@ func (s *GeneratedDocumentService) PublishObligationList(
 				UpdatedAt:      now,
 			}
 
-			return s.publishOrRequestApproval(ctx, scope, tx, document, documentVersion, organizationID, approverIDs, minor, now)
+			return s.publishOrRequestApproval(
+				ctx,
+				scope,
+				tx,
+				document,
+				documentVersion,
+				organizationID,
+				approverIDs,
+				minor,
+				now,
+			)
 		},
 	)
 	if err != nil {
@@ -2240,7 +2356,7 @@ func BuildObligationListDocument(data docgen.ObligationListData) (string, error)
 		return "", fmt.Errorf("cannot execute obligation list template: %w", err)
 	}
 
-	return buf.String(), nil
+	return omitEmptyText(buf.String())
 }
 
 func (s *GeneratedDocumentService) PublishProcessingActivityList(
@@ -2337,7 +2453,17 @@ func (s *GeneratedDocumentService) PublishProcessingActivityList(
 				UpdatedAt:      now,
 			}
 
-			return s.publishOrRequestApproval(ctx, scope, tx, document, documentVersion, organizationID, approverIDs, minor, now)
+			return s.publishOrRequestApproval(
+				ctx,
+				scope,
+				tx,
+				document,
+				documentVersion,
+				organizationID,
+				approverIDs,
+				minor,
+				now,
+			)
 		},
 	)
 	if err != nil {
@@ -2634,7 +2760,7 @@ func BuildProcessingActivityListDocument(data docgen.ProcessingActivityListData)
 		return "", fmt.Errorf("cannot execute processing activity list template: %w", err)
 	}
 
-	return buf.String(), nil
+	return omitEmptyText(buf.String())
 }
 
 func (s *GeneratedDocumentService) PublishDataProtectionImpactAssessmentList(
@@ -2731,7 +2857,17 @@ func (s *GeneratedDocumentService) PublishDataProtectionImpactAssessmentList(
 				UpdatedAt:      now,
 			}
 
-			return s.publishOrRequestApproval(ctx, scope, tx, document, documentVersion, organizationID, approverIDs, minor, now)
+			return s.publishOrRequestApproval(
+				ctx,
+				scope,
+				tx,
+				document,
+				documentVersion,
+				organizationID,
+				approverIDs,
+				minor,
+				now,
+			)
 		},
 	)
 	if err != nil {
@@ -2865,7 +3001,7 @@ func BuildDataProtectionImpactAssessmentListDocument(data docgen.DataProtectionI
 		return "", fmt.Errorf("cannot execute DPIA list template: %w", err)
 	}
 
-	return buf.String(), nil
+	return omitEmptyText(buf.String())
 }
 
 func (s *GeneratedDocumentService) PublishTransferImpactAssessmentList(
@@ -2962,7 +3098,17 @@ func (s *GeneratedDocumentService) PublishTransferImpactAssessmentList(
 				UpdatedAt:      now,
 			}
 
-			return s.publishOrRequestApproval(ctx, scope, tx, document, documentVersion, organizationID, approverIDs, minor, now)
+			return s.publishOrRequestApproval(
+				ctx,
+				scope,
+				tx,
+				document,
+				documentVersion,
+				organizationID,
+				approverIDs,
+				minor,
+				now,
+			)
 		},
 	)
 	if err != nil {
@@ -3096,7 +3242,7 @@ func BuildTransferImpactAssessmentListDocument(data docgen.TransferImpactAssessm
 		return "", fmt.Errorf("cannot execute TIA list template: %w", err)
 	}
 
-	return buf.String(), nil
+	return omitEmptyText(buf.String())
 }
 
 func (s *GeneratedDocumentService) PublishThirdPartyList(
@@ -3209,7 +3355,17 @@ func (s *GeneratedDocumentService) PublishThirdPartyList(
 				UpdatedAt:      now,
 			}
 
-			return s.publishOrRequestApproval(ctx, scope, tx, document, documentVersion, organizationID, approverIDs, minor, now)
+			return s.publishOrRequestApproval(
+				ctx,
+				scope,
+				tx,
+				document,
+				documentVersion,
+				organizationID,
+				approverIDs,
+				minor,
+				now,
+			)
 		},
 	)
 	if err != nil {
@@ -3686,7 +3842,7 @@ func BuildThirdPartyListDocument(data docgen.ThirdPartyListData) (string, error)
 		return "", fmt.Errorf("cannot execute thirdParty list template: %w", err)
 	}
 
-	return buf.String(), nil
+	return omitEmptyText(buf.String())
 }
 
 var riskListTemplate = template.Must(
@@ -3712,7 +3868,7 @@ func BuildRiskListDocument(data docgen.RiskListData) (string, error) {
 		return "", fmt.Errorf("cannot execute risk list template: %w", err)
 	}
 
-	return buf.String(), nil
+	return omitEmptyText(buf.String())
 }
 
 func (s *GeneratedDocumentService) PublishRiskList(
@@ -3809,7 +3965,17 @@ func (s *GeneratedDocumentService) PublishRiskList(
 				UpdatedAt:      now,
 			}
 
-			return s.publishOrRequestApproval(ctx, scope, tx, document, documentVersion, organizationID, approverIDs, minor, now)
+			return s.publishOrRequestApproval(
+				ctx,
+				scope,
+				tx,
+				document,
+				documentVersion,
+				organizationID,
+				approverIDs,
+				minor,
+				now,
+			)
 		},
 	)
 	if err != nil {
@@ -3874,49 +4040,16 @@ func (s *GeneratedDocumentService) buildRiskListDocumentData(
 		}, nil
 	}
 
-	ownerIDs := make([]gid.GID, 0, len(risks))
-	ownerIDSet := make(map[gid.GID]struct{})
-
-	for _, r := range risks {
-		if r.OwnerID != nil {
-			if _, ok := ownerIDSet[*r.OwnerID]; !ok {
-				ownerIDs = append(ownerIDs, *r.OwnerID)
-				ownerIDSet[*r.OwnerID] = struct{}{}
-			}
-		}
-	}
-
-	profileMap := make(map[gid.GID]*coredata.MembershipProfile)
-
-	if len(ownerIDs) > 0 {
-		var profiles coredata.MembershipProfiles
-		if err := profiles.LoadByIDs(ctx, conn, scope, ownerIDs); err != nil && !errors.Is(err, coredata.ErrResourceNotFound) {
-			return docgen.RiskListData{}, fmt.Errorf("cannot load profiles: %w", err)
-		}
-
-		for _, p := range profiles {
-			profileMap[p.ID] = p
-		}
-	}
-
 	rows := make([]docgen.RiskListRow, 0, len(risks))
 	for _, r := range risks {
 		rows = append(rows, docgen.RiskListRow{
-			Name:               r.Name,
-			Description:        derefStringOrNotSpecified(r.Description),
-			Category:           stringOrNotSpecified(r.Category),
-			Treatment:          formatRiskTreatment(r.Treatment),
-			Availability:       formatRiskClassification(r.Availability),
-			Integrity:          formatRiskClassification(r.Integrity),
-			Confidentiality:    formatRiskClassification(r.Confidentiality),
-			Owner:              lookupProfileName(profileMap, r.OwnerID),
-			InherentLikelihood: formatScoreCell(r.InherentLikelihood, riskLikelihoodLabelPtr(r.InherentLikelihood)),
-			InherentImpact:     formatScoreCell(r.InherentImpact, riskImpactLabelPtr(r.InherentImpact)),
-			InherentRiskScore:  formatScoreCell(r.InherentRiskScore, riskSeverityLabelPtr(r.InherentRiskScore)),
-			ResidualLikelihood: formatScoreCell(r.ResidualLikelihood, riskLikelihoodLabelPtr(r.ResidualLikelihood)),
-			ResidualImpact:     formatScoreCell(r.ResidualImpact, riskImpactLabelPtr(r.ResidualImpact)),
-			ResidualRiskScore:  formatScoreCell(r.ResidualRiskScore, riskSeverityLabelPtr(r.ResidualRiskScore)),
-			Note:               stringOrNotSpecified(r.Note),
+			Name:            r.Name,
+			Description:     derefStringOrNotSpecified(r.Description),
+			Category:        stringOrNotSpecified(r.Category),
+			Availability:    formatRiskClassification(r.Availability),
+			Integrity:       formatRiskClassification(r.Integrity),
+			Confidentiality: formatRiskClassification(r.Confidentiality),
+			Note:            stringOrNotSpecified(r.Note),
 		})
 	}
 
@@ -3935,30 +4068,6 @@ func formatScoreCell(value *int, label string) string {
 	}
 
 	return fmt.Sprintf("%d — %s", *value, label)
-}
-
-func riskLikelihoodLabelPtr(v *int) string {
-	if v == nil {
-		return "Not specified"
-	}
-
-	return riskLikelihoodLabel(*v)
-}
-
-func riskImpactLabelPtr(v *int) string {
-	if v == nil {
-		return "Not specified"
-	}
-
-	return riskImpactLabel(*v)
-}
-
-func riskSeverityLabelPtr(v *int) string {
-	if v == nil {
-		return "Not specified"
-	}
-
-	return riskSeverityLabel(*v)
 }
 
 func riskLikelihoodLabel(v int) string {
@@ -3995,21 +4104,45 @@ func riskImpactLabel(v int) string {
 	}
 }
 
-func riskSeverityLabel(score int) string {
-	return riskSeverityLabelForSize(score, 5, 5)
-}
-
-func riskSeverityLabelForSize(score, rows, cols int) string {
-	max := rows * cols
-	if max <= 0 {
-		max = 25
+func riskScoreLevelLabel(score int, levels coredata.ScoreLevels) string {
+	level := levels.LevelFor(score)
+	if level == "" {
+		return ""
 	}
 
-	switch {
-	case score*25 >= max*15:
+	return scoreLevelName(level)
+}
+
+func formatScoreBands(levels coredata.ScoreLevels, maxScore int) string {
+	if maxScore < 1 {
+		maxScore = 1
+	}
+
+	parts := make([]string, 0, len(levels))
+	for i, level := range levels {
+		upper := maxScore
+		if i+1 < len(levels) {
+			upper = levels[i+1].MinScore - 1
+		}
+
+		parts = append(parts, fmt.Sprintf("%s (%s)", scoreLevelName(level.Level), formatScoreBand(level.MinScore, upper)))
+	}
+
+	return strings.Join(parts, ", ")
+}
+
+func formatScoreBand(minScore, maxScore int) string {
+	return fmt.Sprintf("%d-%d", minScore, maxScore)
+}
+
+func scoreLevelName(level coredata.RiskScoreLevel) string {
+	switch level {
+	case coredata.RiskScoreLevelCritical:
 		return "Critical"
-	case score*25 >= max*5:
+	case coredata.RiskScoreLevelHigh:
 		return "High"
+	case coredata.RiskScoreLevelMedium:
+		return "Medium"
 	default:
 		return "Low"
 	}
@@ -4113,6 +4246,10 @@ func formatRiskTreatment(t *coredata.RiskTreatment) string {
 	}
 }
 
+func formatRiskTreatmentValue(t coredata.RiskTreatment) string {
+	return formatRiskTreatment(&t)
+}
+
 func formatRiskClassification(c *coredata.RiskClassification) string {
 	if c == nil {
 		return "Not specified"
@@ -4128,10 +4265,6 @@ func formatRiskClassification(c *coredata.RiskClassification) string {
 	default:
 		return stringOrNotSpecified(string(*c))
 	}
-}
-
-func formatRiskTreatmentValue(t coredata.RiskTreatment) string {
-	return formatRiskTreatment(&t)
 }
 
 func formatRiskAnalysisPeriod(start, end *time.Time) string {
@@ -4158,7 +4291,7 @@ func BuildRiskAnalysisDocument(data docgen.RiskAnalysisData) (string, error) {
 		return "", fmt.Errorf("cannot execute risk analysis template: %w", err)
 	}
 
-	node, err := prosemirror.ParseMarkdown(buf.String())
+	node, err := richtext.ParseMarkdown(buf.String())
 	if err != nil {
 		return "", fmt.Errorf("cannot convert risk analysis markdown: %w", err)
 	}
@@ -4264,7 +4397,17 @@ func (s *GeneratedDocumentService) PublishRiskAnalysis(
 				UpdatedAt:      now,
 			}
 
-			return s.publishOrRequestApproval(ctx, scope, tx, document, documentVersion, riskAnalysis.OrganizationID, approverIDs, minor, now)
+			return s.publishOrRequestApproval(
+				ctx,
+				scope,
+				tx,
+				document,
+				documentVersion,
+				riskAnalysis.OrganizationID,
+				approverIDs,
+				minor,
+				now,
+			)
 		},
 	)
 	if err != nil {
@@ -4326,6 +4469,8 @@ func (s *GeneratedDocumentService) buildRiskAnalysisDocumentData(
 	}
 
 	matrix := buildRiskAnalysisMatrix(riskAnalysis.MatrixRows, riskAnalysis.MatrixCols, matrixCells)
+	maxScore := riskAnalysis.MatrixRows * riskAnalysis.MatrixCols
+	scoreBands := formatScoreBands(riskAnalysis.ScoreLevels, maxScore)
 
 	if len(treatmentPlans) == 0 {
 		return docgen.RiskAnalysisData{
@@ -4335,6 +4480,8 @@ func (s *GeneratedDocumentService) buildRiskAnalysisDocumentData(
 			Period:           sanitizeTrackerCell(formatRiskAnalysisPeriod(riskAnalysis.PeriodStart, riskAnalysis.PeriodEnd)),
 			Description:      description,
 			Matrix:           matrix,
+			MaxScore:         maxScore,
+			ScoreBands:       scoreBands,
 			TotalPlans:       0,
 			Diagrams:         diagrams,
 		}, nil
@@ -4420,10 +4567,10 @@ func (s *GeneratedDocumentService) buildRiskAnalysisDocumentData(
 			Owner:              sanitizeTrackerCell(lookupProfileName(profileMap, &ownerID)),
 			InherentLikelihood: sanitizeTrackerCell(formatScoreCell(&inherentLikelihood, riskLikelihoodLabel(inherentLikelihood))),
 			InherentImpact:     sanitizeTrackerCell(formatScoreCell(&inherentImpact, riskImpactLabel(inherentImpact))),
-			InherentRiskScore:  sanitizeTrackerCell(formatScoreCell(&inherentRiskScore, riskSeverityLabel(inherentRiskScore))),
+			InherentRiskScore:  sanitizeTrackerCell(formatScoreCell(&inherentRiskScore, riskScoreLevelLabel(inherentRiskScore, riskAnalysis.ScoreLevels))),
 			ResidualLikelihood: sanitizeTrackerCell(formatScoreCell(&residualLikelihood, riskLikelihoodLabel(residualLikelihood))),
 			ResidualImpact:     sanitizeTrackerCell(formatScoreCell(&residualImpact, riskImpactLabel(residualImpact))),
-			ResidualRiskScore:  sanitizeTrackerCell(formatScoreCell(&residualRiskScore, riskSeverityLabel(residualRiskScore))),
+			ResidualRiskScore:  sanitizeTrackerCell(formatScoreCell(&residualRiskScore, riskScoreLevelLabel(residualRiskScore, riskAnalysis.ScoreLevels))),
 			InternalControls:   internalControlsByPlan[tp.ID],
 		})
 	}
@@ -4435,6 +4582,8 @@ func (s *GeneratedDocumentService) buildRiskAnalysisDocumentData(
 		Period:           sanitizeTrackerCell(formatRiskAnalysisPeriod(riskAnalysis.PeriodStart, riskAnalysis.PeriodEnd)),
 		Description:      description,
 		Matrix:           matrix,
+		MaxScore:         maxScore,
+		ScoreBands:       scoreBands,
 		TotalPlans:       len(treatmentPlans),
 		Rows:             rows,
 		Diagrams:         diagrams,
@@ -4451,7 +4600,7 @@ func riskAnalysisDescriptionMarkdown(raw *string) (string, error) {
 		return "", fmt.Errorf("cannot parse risk analysis description: %w", err)
 	}
 
-	markdown, err := prosemirror.RenderMarkdown(node)
+	markdown, err := richtext.DocumentMarkdown.Render(node)
 	if err != nil {
 		return "", fmt.Errorf("cannot render risk analysis description: %w", err)
 	}
@@ -4841,73 +4990,72 @@ func (s *GeneratedDocumentService) publishOrRequestApproval(
 	minor bool,
 	now time.Time,
 ) error {
-	previousVersion := &coredata.DocumentVersion{}
-
-	isFirstVersion := false
-
-	err := previousVersion.LoadLatestVersion(ctx, tx, scope, document.ID)
-	switch {
-	case err == nil:
-		version.Title = previousVersion.Title
-		version.Classification = previousVersion.Classification
-		version.DocumentType = previousVersion.DocumentType
-	case errors.Is(err, coredata.ErrResourceNotFound):
-		// First publish: keep the caller-provided defaults.
-		isFirstVersion = true
-	default:
-		return fmt.Errorf("cannot load previous document version: %w", err)
+	if err := s.svc.Documents.ensureNoPendingApproval(ctx, scope, tx, document.ID); err != nil {
+		return err
 	}
 
-	if minor {
-		if document.CurrentPublishedMajor != nil && document.CurrentPublishedMinor != nil {
-			version.Major = *document.CurrentPublishedMajor
-			version.Minor = *document.CurrentPublishedMinor + 1
-		} else {
-			version.Major = 0
-			version.Minor = 1
-		}
-
-		version.Status = coredata.DocumentVersionStatusPublished
-		version.PublishedAt = &now
-		approverIDs = nil
-	} else {
-		if document.CurrentPublishedMajor != nil {
-			version.Major = *document.CurrentPublishedMajor + 1
-		} else {
-			version.Major = 1
-		}
-
-		version.Minor = 0
-		if len(approverIDs) > 0 {
-			version.Status = coredata.DocumentVersionStatusDraft
-			version.PublishedAt = nil
-		} else {
-			version.Status = coredata.DocumentVersionStatusPublished
-			version.PublishedAt = &now
-		}
-	}
-
-	content, err := prosemirror.SanitizeDocumentJSON(version.Content)
+	content, err := richtext.DocumentSchema.Sanitize(version.Content)
 	if err != nil {
 		return fmt.Errorf("cannot sanitize generated document content: %w", err)
 	}
 
-	version.Content = content
+	isFirstVersion := document.Title == ""
+	if isFirstVersion {
+		document.Title = version.Title
+		document.Classification = version.Classification
 
-	if err := version.Insert(ctx, tx, scope); err != nil {
+		document.DocumentType = version.DocumentType
+		if version.Orientation != "" {
+			document.Orientation = version.Orientation
+		}
+	}
+
+	document.Content = content
+	document.UpdatedAt = now
+
+	// Generating a version replaces the live document. An open suggestion
+	// has to be resolved first, the same rule as publishing an authored one.
+	if err := s.svc.Documents.collaboration.EnsureNoOpenSuggestions(ctx, tx, scope, document.ID); err != nil {
+		return err
+	}
+
+	if err := s.svc.Documents.collaboration.PutContent(
+		ctx,
+		tx,
+		scope,
+		document.ID,
+		content,
+	); err != nil {
+		return fmt.Errorf("cannot store generated document content: %w", err)
+	}
+
+	if err := document.Update(ctx, tx, scope); err != nil {
+		return fmt.Errorf("cannot update live document: %w", err)
+	}
+
+	if err := document.UpdateContent(ctx, tx, scope); err != nil {
+		return fmt.Errorf("cannot update live document content: %w", err)
+	}
+
+	if minor {
+		approverIDs = nil
+	}
+
+	status := coredata.DocumentVersionStatusPublished
+	if len(approverIDs) > 0 {
+		status = coredata.DocumentVersionStatusPendingApproval
+	}
+
+	snapshot, err := s.svc.Documents.insertSnapshot(ctx, scope, tx, document, minor, status, nil)
+	if err != nil {
 		if errors.Is(err, coredata.ErrResourceAlreadyExists) {
-			switch previousVersion.Status {
-			case coredata.DocumentVersionStatusDraft:
-				return fmt.Errorf("a draft version exists, publish or delete it before publishing a new one: %w", err)
-			case coredata.DocumentVersionStatusPendingApproval:
-				return fmt.Errorf("a version is pending approval, approve or reject it before publishing a new one: %w", err)
-			default:
-				return fmt.Errorf("a version already exists at this number: %w", err)
-			}
+			return fmt.Errorf("a version is pending approval, approve or reject it before publishing a new one: %w", err)
 		}
 
-		return fmt.Errorf("cannot insert document version: %w", err)
+		return err
 	}
+
+	*version = *snapshot
 
 	if len(approverIDs) > 0 {
 		profiles := &coredata.MembershipProfiles{}
@@ -4946,14 +5094,6 @@ func (s *GeneratedDocumentService) publishOrRequestApproval(
 		}
 
 		return nil
-	}
-
-	document.CurrentPublishedMajor = &version.Major
-	document.CurrentPublishedMinor = &version.Minor
-	document.UpdatedAt = now
-
-	if err := document.Update(ctx, tx, scope); err != nil {
-		return fmt.Errorf("cannot update document: %w", err)
 	}
 
 	if !minor {

@@ -30,6 +30,9 @@ const organizationSourcesQuery = `
 						node {
 							id
 							name
+							connectorAccount {
+								name
+							}
 						}
 					}
 					pageInfo {
@@ -63,9 +66,24 @@ function mapSources(responseData: IDataObject): INodePropertyOptions[] {
 		.map((edge) => edge.node)
 		.filter((node): node is IDataObject => node !== undefined && typeof node.id === 'string')
 		.map((node) => ({
-			name: String(node.name ?? node.id),
+			name: sourceOptionName(node),
 			value: String(node.id),
 		}));
+}
+
+function sourceOptionName(node: IDataObject): string {
+	const account = node.connectorAccount as IDataObject | undefined;
+	if (account != null && typeof account.name === 'string') {
+		return account.name;
+	}
+
+	return stringField(node, 'name') || String(node.id);
+}
+
+function stringField(value: IDataObject | undefined, field: string): string {
+	const fieldValue = value?.[field];
+
+	return typeof fieldValue === 'string' ? fieldValue : '';
 }
 
 function getAccessReviewSourcesConnection(responseData: IDataObject): IDataObject | undefined {
@@ -89,12 +107,14 @@ function getPageInfo(responseData: IDataObject): { hasNextPage: boolean; endCurs
 async function resolveOrganizationId(
 	this: ILoadOptionsFunctions,
 ): Promise<string | undefined> {
-	const organizationId = this.getCurrentNodeParameter('organizationId') as string | undefined;
+	const organizationId = (this.getCurrentNodeParameter('organizationId', { extractValue: true }) as string) ?? '';
 	if (organizationId) {
 		return organizationId;
 	}
 
-	const accessReviewCampaignId = this.getCurrentNodeParameter('accessReviewCampaignId') as string | undefined;
+	const accessReviewCampaignId = this.getCurrentNodeParameter('accessReviewCampaignId', {
+		extractValue: true,
+	}) as string | undefined;
 	if (!accessReviewCampaignId) {
 		return undefined;
 	}

@@ -21,6 +21,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { graphql } from "react-relay";
 
+import type { useExportDocumentPdfLiveMutation } from "#/__generated__/core/useExportDocumentPdfLiveMutation.graphql";
 import type { useExportDocumentPdfMutation } from "#/__generated__/core/useExportDocumentPdfMutation.graphql";
 import { useMutation } from "#/lib/relay/useMutation";
 
@@ -34,83 +35,124 @@ const exportDocumentPdfMutation = graphql`
   }
 `;
 
-type ExportedPdf = {
-  documentVersionId: string;
-  dataUri: string;
+const exportGoogleDriveDocumentPdfMutation = graphql`
+  mutation useExportDocumentPdfLiveMutation(
+    $input: ExportGoogleDriveDocumentPDFInput!
+  ) {
+    exportGoogleDriveDocumentPDF(input: $input) {
+      data
+    }
+  }
+`;
+
+type ExportResult = {
+  requestKey: string;
+  dataUri?: string;
+  error?: Error;
 };
 
-export function useExportDocumentPdf(
-  documentVersionId: string | null,
-  reloadKey?: string | number | null,
-): {
+export function useExportDocumentPdf(options: {
+  documentVersionId?: string | null;
+  googleDriveDocumentId?: string | null;
+  reloadKey?: string | number | null;
+}): {
   dataUri: string | null;
   isLoading: boolean;
   error: Error | null;
   reload: () => void;
 } {
-  const [exportPdf] = useMutation<useExportDocumentPdfMutation>(
+  const { documentVersionId, googleDriveDocumentId, reloadKey } = options;
+  const [exportVersionPdf] = useMutation<useExportDocumentPdfMutation>(
     exportDocumentPdfMutation,
+    { errorToast: false },
   );
-  const [exported, setExported] = useState<ExportedPdf | null>(null);
-  const [isLoading, setIsLoading] = useState(false);
-  const [error, setError] = useState<Error | null>(null);
+  const [exportLivePdf] = useMutation<useExportDocumentPdfLiveMutation>(
+    exportGoogleDriveDocumentPdfMutation,
+    { errorToast: false },
+  );
+  const [result, setResult] = useState<ExportResult | null>(null);
   const [reloadTrigger, setReloadTrigger] = useState(0);
 
   const reload = useCallback(() => {
     setReloadTrigger(t => t + 1);
   }, []);
 
+  const targetKey = documentVersionId
+    ? `version:${documentVersionId}`
+    : googleDriveDocumentId
+      ? `live:${googleDriveDocumentId}`
+      : null;
+
+  const requestKey = targetKey
+    ? `${targetKey}:${String(reloadKey ?? "")}:${reloadTrigger}`
+    : null;
+
   useEffect(() => {
-    if (!documentVersionId) {
-      setExported(null);
-      setIsLoading(false);
-      setError(null);
+    if (!requestKey || (!documentVersionId && !googleDriveDocumentId)) {
       return;
     }
 
     let cancelled = false;
-    setIsLoading(true);
-    setError(null);
 
-    void exportPdf(
-      {
-        variables: {
-          input: {
-            documentVersionId,
-            withSignatures: false,
-            withWatermark: false,
+    const promise = documentVersionId
+      ? exportVersionPdf(
+          {
+            variables: {
+              input: {
+                documentVersionId,
+                withSignatures: false,
+                withWatermark: false,
+              },
+            },
           },
-        },
-      },
-      { errorToast: false },
-    )
-      .then((response) => {
+          { errorToast: false },
+        ).then(res => res.exportDocumentVersionPDF.data)
+      : exportLivePdf(
+          {
+            variables: {
+              input: {
+                documentId: googleDriveDocumentId as string,
+              },
+            },
+          },
+          { errorToast: false },
+        ).then(res => res.exportGoogleDriveDocumentPDF.data);
+
+    void promise
+      .then((dataUri) => {
         if (!cancelled) {
-          setExported({
-            documentVersionId,
-            dataUri: response.exportDocumentVersionPDF.data,
+          setResult({
+            requestKey,
+            dataUri,
           });
-          setIsLoading(false);
         }
       })
       .catch((err: Error) => {
         if (!cancelled) {
-          setError(err);
-          setIsLoading(false);
+          setResult({
+            requestKey,
+            error: err,
+          });
         }
       });
 
     return () => {
       cancelled = true;
     };
-  }, [documentVersionId, reloadKey, reloadTrigger, exportPdf]);
+  }, [
+    requestKey,
+    documentVersionId,
+    googleDriveDocumentId,
+    exportVersionPdf,
+    exportLivePdf,
+  ]);
 
-  const hasMatchingData = exported?.documentVersionId === documentVersionId;
+  const matching = requestKey != null && result?.requestKey === requestKey ? result : null;
 
   return {
-    dataUri: hasMatchingData ? exported.dataUri : null,
-    isLoading: isLoading || (Boolean(documentVersionId) && !hasMatchingData && !error),
-    error,
+    dataUri: matching?.dataUri ?? null,
+    isLoading: requestKey != null && matching == null,
+    error: matching?.error ?? null,
     reload,
   };
 }

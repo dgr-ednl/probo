@@ -21,7 +21,6 @@
 package list
 
 import (
-	"encoding/json"
 	"fmt"
 	"strconv"
 
@@ -31,7 +30,7 @@ import (
 )
 
 const listByOrgQuery = `
-query($id: ID!, $first: Int, $after: CursorKey, $orderBy: RiskOrder, $filter: RiskFilter) {
+query RiskListByOrg($id: ID!, $first: Int, $after: CursorKey, $orderBy: RiskOrder, $filter: RiskFilter) {
   node(id: $id) {
     __typename
     ... on Organization {
@@ -59,7 +58,7 @@ query($id: ID!, $first: Int, $after: CursorKey, $orderBy: RiskOrder, $filter: Ri
 `
 
 const listByAnalysisQuery = `
-query($id: ID!, $first: Int, $after: CursorKey, $orderBy: RiskOrder, $filter: RiskFilter) {
+query RiskListByAnalysis($id: ID!, $first: Int, $after: CursorKey, $orderBy: RiskOrder, $filter: RiskFilter) {
   node(id: $id) {
     __typename
     ... on RiskAnalysis {
@@ -101,6 +100,7 @@ func NewCmdList(f *cmdutil.Factory) *cobra.Command {
 		flagOrg          string
 		flagRiskAnalysis string
 		flagLimit        int
+		flagAfter        string
 		flagOrderBy      string
 		flagOrderDir     string
 		flagFilter       string
@@ -128,28 +128,19 @@ func NewCmdList(f *cmdutil.Factory) *cobra.Command {
 				return err
 			}
 
-			cfg, err := f.Config()
-			if err != nil {
+			if err := cmdutil.ValidateLimit(flagLimit); err != nil {
 				return err
 			}
 
-			host, hc, err := cfg.DefaultHost()
+			client, hc, err := f.GraphQLClient(cmdutil.ConsoleEndpoint)
 			if err != nil {
 				return err
 			}
-
-			client := api.NewClient(
-				host,
-				hc.Token,
-				"/api/console/v1/graphql",
-				cfg.HTTPTimeoutDuration(),
-				cmdutil.TokenRefreshOption(cfg, host, hc),
-			)
 
 			query := listByOrgQuery
 			parentID := flagOrg
 			expectedType := "Organization"
-			missingParent := "organization is required; pass --org or set a default with 'prb auth login'"
+			missingParent := cmdutil.OrganizationRequiredMessage
 
 			if flagRiskAnalysis != "" {
 				query = listByAnalysisQuery
@@ -185,82 +176,59 @@ func NewCmdList(f *cmdutil.Factory) *cobra.Command {
 				}
 			}
 
-			risks, totalCount, err := api.Paginate(
+			field := "risks"
+			if expectedType == "RiskAnalysis" {
+				field = "scenarioRisks"
+			}
+
+			risks, totalCount, nextCursor, err := api.Paginate(
 				client,
 				query,
 				variables,
 				flagLimit,
-				func(data json.RawMessage) (*api.Connection[risk], error) {
-					var resp struct {
-						Node *struct {
-							Typename      string               `json:"__typename"`
-							Risks         api.Connection[risk] `json:"risks"`
-							ScenarioRisks api.Connection[risk] `json:"scenarioRisks"`
-						} `json:"node"`
-					}
-					if err := json.Unmarshal(data, &resp); err != nil {
-						return nil, err
-					}
-
-					if resp.Node == nil || resp.Node.Typename != expectedType {
-						return nil, fmt.Errorf("%s %s not found", expectedType, parentID)
-					}
-
-					if expectedType == "RiskAnalysis" {
-						return &resp.Node.ScenarioRisks, nil
-					}
-
-					return &resp.Node.Risks, nil
-				},
+				flagAfter,
+				api.NodeConnectionOrMissing[risk](
+					field,
+					expectedType,
+					fmt.Sprintf("%s %s not found", expectedType, parentID),
+				),
 			)
 			if err != nil {
 				return err
 			}
 
-			if *flagOutput == cmdutil.OutputJSON {
-				return cmdutil.PrintJSON(f.IOStreams.Out, risks)
-			}
-
-			if len(risks) == 0 {
-				_, _ = fmt.Fprintln(f.IOStreams.Out, "No risks found.")
-				return nil
-			}
-
-			rows := make([][]string, 0, len(risks))
-			for _, r := range risks {
-				rows = append(rows, []string{
-					r.ID,
-					r.ReferenceID,
-					r.Name,
-					r.Category,
-					formatOptionalString(r.Treatment),
-					formatOptionalInt(r.InherentRiskScore),
-					formatOptionalInt(r.ResidualRiskScore),
-				})
-			}
-
-			t := cmdutil.NewTable("ID", "REFERENCE", "NAME", "CATEGORY", "TREATMENT", "INHERENT", "RESIDUAL").Rows(rows...)
-
-			_, _ = fmt.Fprintln(f.IOStreams.Out, t)
-
-			if totalCount > len(risks) {
-				_, _ = fmt.Fprintf(
-					f.IOStreams.ErrOut,
-					"\nShowing %d of %d risks\n",
-					len(risks),
-					totalCount,
-				)
-			}
-
-			return nil
+			return cmdutil.PrintList(
+				f.IOStreams,
+				*flagOutput,
+				risks,
+				totalCount,
+				cmdutil.ListView[risk]{
+					Empty:      "No risks found.",
+					Noun:       "risks",
+					NextCursor: nextCursor,
+					Headers:    []string{"ID", "REFERENCE", "NAME", "CATEGORY", "TREATMENT", "INHERENT", "RESIDUAL"},
+					Row: func(r risk) ([]string, error) {
+						return []string{
+							r.ID,
+							r.ReferenceID,
+							r.Name,
+							r.Category,
+							formatOptionalString(r.Treatment),
+							formatOptionalInt(r.InherentRiskScore),
+							formatOptionalInt(r.ResidualRiskScore),
+						}, nil
+					},
+				},
+			)
 		},
 	}
 
-	cmd.Flags().StringVar(&flagOrg, "org", "", "Organization ID")
+	cmdutil.AddOrganizationFlag(cmd, &flagOrg, "Organization ID")
 	cmd.Flags().StringVar(&flagRiskAnalysis, "risk-analysis", "", "List unplanned scenario-linked risks on a risk analysis")
 	cmd.Flags().IntVarP(&flagLimit, "limit", "L", 30, "Maximum number of risks to list")
+	cmdutil.AddAfterFlag(cmd, &flagAfter)
 	cmd.Flags().StringVar(&flagOrderBy, "order-by", "", "Order by field (CREATED_AT, REFERENCE_ID, NAME, CATEGORY, TREATMENT, INHERENT_RISK_SCORE, RESIDUAL_RISK_SCORE)")
-	cmd.Flags().StringVar(&flagOrderDir, "order-direction", "DESC", "Sort direction (ASC, DESC)")
+	cmdutil.AddOrderDirectionFlag(cmd, &flagOrderDir, "DESC")
 	cmd.Flags().StringVarP(&flagFilter, "filter", "q", "", "Filter risks by search query")
 	flagOutput = cmdutil.AddOutputFlag(cmd)
 

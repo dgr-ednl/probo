@@ -38,7 +38,7 @@ var FullAccessPolicy = policy.NewPolicy(
 	policy.Allow(
 		ActionDeviceList, ActionEmployeeDeviceList, ActionDeviceGet, ActionDeviceCreate,
 		ActionDeviceEnroll, ActionDeviceRevoke, ActionDeviceDelete, ActionDeviceAssignOwner,
-		ActionDevicePostureList,
+		ActionDeviceDownload, ActionDevicePostureList,
 	).WithSID("itam-full-access").When(organizationCondition),
 	policy.Allow(ActionEmployeeDeviceGet).
 		WithSID("itam-full-access-get-own-device").
@@ -51,8 +51,8 @@ var ViewerPolicy = policy.NewPolicy(
 	"itam:viewer",
 	"ITAM Viewer",
 	policy.Allow(
-		ActionDeviceGet, ActionDeviceList,
-		ActionDevicePostureList,
+		ActionDeviceGet, ActionDeviceList, ActionEmployeeDeviceList,
+		ActionDeviceDownload, ActionDevicePostureList,
 	).WithSID("itam-read-access").When(organizationCondition),
 ).WithDescription("Read-only ITAM access for organization viewers")
 
@@ -73,11 +73,23 @@ var EmployeePolicy = policy.NewPolicy(
 		When(organizationCondition),
 ).WithDescription("Self-enrollment: enroll own device and read own enrolled devices")
 
+// PortalDeviceListPolicy lets employee-portal roles load the home-page device
+// list. The resolver returns only devices owned by the caller.
+var PortalDeviceListPolicy = policy.NewPolicy(
+	"itam:employee-portal-device-list",
+	"Employee Portal Device List",
+	policy.Allow(ActionEmployeeDeviceList).
+		WithSID("employee-portal-device-list").
+		When(organizationCondition),
+).WithDescription("List own devices from the employee portal home page")
+
 // ITAMPolicySet returns the PolicySet for the ITAM service.
 func ITAMPolicySet() *iam.PolicySet {
 	return iam.NewPolicySet().
 		AddRolePolicy("OWNER", FullAccessPolicy).
 		AddRolePolicy("ADMIN", FullAccessPolicy).
 		AddRolePolicy("VIEWER", ViewerPolicy).
-		AddRolePolicy("EMPLOYEE", EmployeePolicy)
+		AddRolePolicy("EMPLOYEE", EmployeePolicy).
+		AddRolePolicy("COMPLIANCE_PORTAL_MANAGER", PortalDeviceListPolicy).
+		AddRolePolicy("COMPLIANCE_PORTAL_ACCESS_MANAGER", PortalDeviceListPolicy)
 }

@@ -48,7 +48,7 @@ export const navRail = tv({
     // inside it, so expanding overlays the panel instead of shoving the page.
     root: "relative w-14 shrink-0",
     rail: [
-      "group absolute inset-y-0 left-0 z-2 flex w-14 flex-col gap-1 overflow-hidden",
+      "group @container absolute inset-y-0 left-0 z-2 flex w-14 flex-col gap-1 overflow-hidden",
       "border-r border-sand-a3 bg-sand-1 p-2",
       "transition-[width,box-shadow,border-color] duration-150 ease-out",
     ],
@@ -61,6 +61,7 @@ export const navRail = tv({
     // other axis to `auto` too, and items are wider than the collapsed rail.
     items: "flex min-h-0 flex-1 flex-col gap-1 overflow-x-hidden overflow-y-auto",
     icon: "flex size-10 shrink-0 items-center justify-center",
+    itemFallback: "block h-10 w-full",
     label: [
       "min-w-0 flex-1 truncate pr-2 text-left opacity-0",
       "transition-opacity duration-150 ease-out",
@@ -73,10 +74,40 @@ export const navRail = tv({
       "group-hover:opacity-100 group-has-focus-visible:opacity-100",
       "group-has-data-popup-open:opacity-100",
     ],
+    // Collapsed, the keycap replaces the compass while the modifier is held.
+    // Open, the compass stays put and the keycap sits after the label.
+    spotlight: [
+      "flex h-10 w-full cursor-pointer items-center justify-start rounded-3 text-sand-11 outline-none transition-colors",
+      "hover:bg-sand-3 hover:text-sand-12",
+      "focus-visible:ring-2 focus-visible:ring-sand-8",
+      "@min-[8rem]:gap-2",
+    ],
+    spotlightIcon: "relative flex size-10 shrink-0 items-center justify-center",
+    spotlightCompass: [
+      "transition-opacity duration-150 ease-out",
+      "@min-[8rem]:opacity-100 @min-[8rem]:transition-none",
+    ],
+    spotlightKeycap: [
+      "pointer-events-none absolute inset-0 flex items-center justify-center",
+      "transition-opacity duration-150 ease-out",
+      "@min-[8rem]:hidden",
+    ],
+    spotlightLabel: "hidden min-w-0 flex-1 truncate text-left @min-[8rem]:block",
+    spotlightHint: "hidden shrink-0 @min-[8rem]:mr-2 @min-[8rem]:block",
   },
   variants: {
     active: {
       true: { item: "bg-gold-4 text-gold-12" },
+    },
+    modifierPressed: {
+      true: {
+        spotlightCompass: "opacity-0",
+        spotlightKeycap: "opacity-100",
+      },
+      false: {
+        spotlightCompass: "opacity-100",
+        spotlightKeycap: "opacity-0",
+      },
     },
     // data-popup-open keeps the rail open while a menu portaled out of it has
     // focus. focus-visible rather than focus-within: closing a menu restores
@@ -93,6 +124,7 @@ export const navRail = tv({
   },
   defaultVariants: {
     expandable: true,
+    modifierPressed: false,
   },
 });
 
@@ -111,6 +143,11 @@ export const navPanel = tv({
 export const navSpotlight = tv({
   slots: {
     title: "sr-only",
+    field: "group",
+    // The hint stays mounted. Unmounting it on the first keystroke re-renders
+    // the inline combobox and Base UI clears the query.
+    hint: "hidden shrink-0 group-has-[input:placeholder-shown]:inline-flex",
+    icon: "flex size-4 shrink-0 items-center justify-center text-sand-a9 [&_svg]:size-4",
     list: "mt-3 flex max-h-80 flex-col gap-0.5 overflow-y-auto",
     row: "flex w-full items-center justify-between gap-3",
     group: "shrink-0 text-sand-11",

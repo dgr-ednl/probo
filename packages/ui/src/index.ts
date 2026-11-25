@@ -53,7 +53,12 @@ export { Field } from "./Molecules/Field/Field";
 export { Input } from "./Atoms/Input/Input";
 export { DurationInput } from "./Atoms/Input/DurationInput";
 export { Textarea } from "./Atoms/Textarea/Textarea";
-export { Option, Select, SelectGroup, SelectLabel } from "./Atoms/Select/Select";
+export {
+  Option,
+  Select,
+  SelectGroup,
+  SelectLabel,
+} from "./Atoms/Select/Select";
 export { Label } from "./Atoms/Label/Label";
 export { PropertyRow } from "./Atoms/PropertyRow/PropertyRow";
 export { Table, Tbody, Td, Th, Thead, Tr, TrButton } from "./Atoms/Table/Table";
@@ -98,6 +103,7 @@ export { RiskBadge } from "./Molecules/Badge/RiskBadge";
 export { SeverityBadge } from "./Molecules/Badge/SeverityBadge";
 export { DocumentVersionBadge } from "./Molecules/Badge/DocumentVersionBadge";
 export { RisksChart } from "./Molecules/Risks/RisksChart";
+export { levelColors } from "./Molecules/Risks/constants";
 export { RiskOverview } from "./Molecules/Risks/RiskOverview";
 export { Combobox, ComboboxItem } from "./Molecules/Combobox/Combobox";
 export { FileButton } from "./Molecules/FileButton/FileButton";
@@ -118,8 +124,35 @@ export {
 } from "./Molecules/Table/SelectCell";
 export { EditableRow } from "./Molecules/Table/EditableRow";
 
-// Hooks
-export { Toasts, useToast } from "./Atoms/Toasts/Toasts";
-
-// Rich editor
+// Rich editor. Automerge modules stay off this barrel: Vite dev evaluates
+// every export, which instantiated that WebAssembly on every console page.
+export type { MentionItem, MentionSource } from "./RichEditor/MentionExtension";
+export { CommentEditor } from "./RichEditor/CommentEditor";
 export { RichEditor } from "./RichEditor/RichEditor";
+export type { RichEditorAutomergeDocument } from "./RichEditor/collaboration";
+export type { RichEditorHistoryHighlight } from "./RichEditor/historyDecorations";
+export type {
+  RichEditorCollaborationHandle,
+  RichEditorPresence,
+} from "./RichEditor/presence";
+export {
+  decorationsForPresences,
+  presenceColor,
+  presenceHighlightColor,
+} from "./RichEditor/presence";
+export {
+  AUTOMERGE_URL_PREFIX,
+  automergeUrl,
+  decodeDocumentId,
+  deriveAutomergeUrl,
+  deriveDocumentId,
+  DOCUMENT_ID_BYTE_LENGTH,
+  encodeDocumentId,
+  parseAutomergeUrl,
+  validDocumentId,
+} from "./RichEditor/repoDocumentId";
+export type {
+  ResolvedSelection,
+  TextSelection,
+} from "./RichEditor/repoSelection";
+export type { PmPresenceSelection } from "./RichEditor/repoPresence";

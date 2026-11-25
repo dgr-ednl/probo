@@ -20,21 +20,36 @@
 
 import type { INodeProperties, IExecuteFunctions, INodeExecutionData } from 'n8n-workflow';
 import { proboApiRequest } from '../../GenericFunctions';
+import { cookieBannerLocator, organizationLocator } from '../../locators';
 
 export const description: INodeProperties[] = [
+	organizationLocator({
+		resource: ['cookieBanner'],
+		operation: ['get'],
+		required: false,
+		description: 'Organization to search in. Leave this empty when entering an ID.',
+	}),
+	cookieBannerLocator({
+		resource: ['cookieBanner'],
+		operation: ['get'],
+	}),
 	{
-		displayName: 'Cookie Banner ID',
-		name: 'cookieBannerId',
-		type: 'string',
+		displayName: 'Days',
+		name: 'days',
+		type: 'number',
 		displayOptions: {
 			show: {
 				resource: ['cookieBanner'],
 				operation: ['get'],
 			},
 		},
-		default: '',
-		description: 'The ID of the cookie banner',
-		required: true,
+		typeOptions: {
+			minValue: 1,
+			maxValue: 90,
+			numberPrecision: 0,
+		},
+		default: 7,
+		description: 'Number of UTC days of page loads to return, today included',
 	},
 ];
 
@@ -42,10 +57,11 @@ export async function execute(
 	this: IExecuteFunctions,
 	itemIndex: number,
 ): Promise<INodeExecutionData> {
-	const cookieBannerId = this.getNodeParameter('cookieBannerId', itemIndex) as string;
+	const cookieBannerId = this.getNodeParameter('cookieBannerId', itemIndex, '', { extractValue: true }) as string;
+	const days = this.getNodeParameter('days', itemIndex, 7) as number;
 
 	const query = `
-		query GetCookieBanner($cookieBannerId: ID!) {
+		query GetCookieBanner($cookieBannerId: ID!, $days: Int) {
 			node(id: $cookieBannerId) {
 				... on CookieBanner {
 					id
@@ -56,10 +72,12 @@ export async function execute(
 					cookiePolicyUrl
 					consentExpiryDays
 					showBranding
+					forceOptIn
 					capabilities { resourceReporting corsless }
 					defaultLanguage
 					publisherCountryCode
 					tcfCmpId
+					dailyPageLoads(days: $days) { day pageLoads { family count } }
 					createdAt
 					updatedAt
 					publishedVersion {
@@ -74,7 +92,7 @@ export async function execute(
 		}
 	`;
 
-	const responseData = await proboApiRequest.call(this, query, { cookieBannerId });
+	const responseData = await proboApiRequest.call(this, query, { cookieBannerId, days });
 
 	return {
 		json: responseData,

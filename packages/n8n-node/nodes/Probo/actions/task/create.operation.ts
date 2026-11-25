@@ -19,36 +19,20 @@
 // SOFTWARE.
 
 import type { INodeProperties, IExecuteFunctions, INodeExecutionData } from 'n8n-workflow';
+import { organizationLocator, internalControlLocator, personLocator } from '../../locators';
 import { proboApiRequest } from '../../GenericFunctions';
 
 export const description: INodeProperties[] = [
-	{
-		displayName: 'Organization ID',
-		name: 'organizationId',
-		type: 'string',
-		displayOptions: {
-			show: {
-				resource: ['task'],
-				operation: ['create'],
-			},
-		},
-		default: '',
-		description: 'The ID of the organization',
-		required: true,
-	},
-	{
-		displayName: 'Internal Control ID',
-		name: 'internalControlId',
-		type: 'string',
-		displayOptions: {
-			show: {
-				resource: ['task'],
-				operation: ['create'],
-			},
-		},
-		default: '',
+	organizationLocator({
+		resource: ['task'],
+		operation: ['create'],
+	}),
+	internalControlLocator({
+		resource: ['task'],
+		operation: ['create'],
+		required: false,
 		description: 'The ID of the internal control this task belongs to',
-	},
+	}),
 	{
 		displayName: 'Name',
 		name: 'name',
@@ -77,7 +61,7 @@ export const description: INodeProperties[] = [
 			},
 		},
 		default: '',
-		description: 'The content of the task as a ProseMirror document JSON string',
+		description: 'The content of the task as a ProseMirror document JSON string. An image node sets fileId from an attachment upload. A file node sets fileId, fileName, mimeType, and size',
 	},
 	{
 		displayName: 'State',
@@ -162,19 +146,13 @@ export const description: INodeProperties[] = [
 		default: '',
 		description: 'The time estimate for the task',
 	},
-	{
-		displayName: 'Assigned To ID',
+	personLocator({
 		name: 'assignedToId',
-		type: 'string',
-		displayOptions: {
-			show: {
-				resource: ['task'],
-				operation: ['create'],
-			},
-		},
-		default: '',
-		description: 'The ID of the user assigned to this task',
-	},
+		displayName: 'Assignee',
+		resource: ['task'],
+		operation: ['create'],
+		required: false,
+	}),
 	{
 		displayName: 'Deadline',
 		name: 'deadline',
@@ -201,22 +179,36 @@ export const description: INodeProperties[] = [
 		default: '',
 		description: 'ISO-8601 duration for how often the task repeats, e.g. P7D, P1M or P1Y. Requires a deadline. The next task is created when that deadline passes.',
 	},
+	{
+		displayName: 'Linear Team ID',
+		name: 'linearTeamId',
+		type: 'string',
+		displayOptions: {
+			show: {
+				resource: ['task'],
+				operation: ['create'],
+			},
+		},
+		default: '',
+		description: 'Linear team to publish the task to. Leave empty to use the organization\'s default Linear team. Enter "none" to create the task with no Linear team. If the Linear publish attempt fails after the task is created, the task is still returned and the GraphQL error explains why.',
+	},
 ];
 
 export async function execute(
 	this: IExecuteFunctions,
 	itemIndex: number,
 ): Promise<INodeExecutionData> {
-	const organizationId = this.getNodeParameter('organizationId', itemIndex) as string;
-	const internalControlId = this.getNodeParameter('internalControlId', itemIndex, '') as string;
+	const organizationId = this.getNodeParameter('organizationId', itemIndex, '', { extractValue: true }) as string;
+	const internalControlId = this.getNodeParameter('internalControlId', itemIndex, '', { extractValue: true }) as string;
 	const name = this.getNodeParameter('name', itemIndex) as string;
 	const content = this.getNodeParameter('content', itemIndex, '') as string;
 	const state = this.getNodeParameter('state', itemIndex, '') as string;
 	const priority = this.getNodeParameter('priority', itemIndex, '') as string;
 	const timeEstimate = this.getNodeParameter('timeEstimate', itemIndex, '') as string;
-	const assignedToId = this.getNodeParameter('assignedToId', itemIndex, '') as string;
+	const assignedToId = this.getNodeParameter('assignedToId', itemIndex, '', { extractValue: true }) as string;
 	const deadline = this.getNodeParameter('deadline', itemIndex, '') as string;
 	const recurrenceInterval = this.getNodeParameter('recurrenceInterval', itemIndex, '') as string;
+	const linearTeamId = this.getNodeParameter('linearTeamId', itemIndex, '') as string;
 
 	const query = `
 		mutation CreateTask($input: CreateTaskInput!) {
@@ -251,10 +243,17 @@ export async function execute(
 			...(assignedToId && { assignedToId }),
 			...(deadline && { deadline }),
 			...(recurrenceInterval && { recurrenceInterval }),
+			...(linearTeamId === 'none'
+				? { linearTeamId: null }
+				: linearTeamId
+					? { linearTeamId }
+					: {}),
 		},
 	};
 
-	const responseData = await proboApiRequest.call(this, query, variables);
+	const responseData = await proboApiRequest.call(this, query, variables, {
+		keepPartialResult: true,
+	});
 
 	return {
 		json: responseData,

@@ -4,6 +4,1355 @@ All notable changes to `probod` (the server, including the bundled `@probo/conso
 
 ## Unreleased
 
+## [0.351.1] - 2026-11-17
+
+### Fixed
+
+- Collaborative documents open quickly again with several tabs or
+  peers connected. Rooms now catch up on edits from other instances
+  once for all peers, reading only new changes and outside the
+  document lock, instead of each connection rebuilding the document
+  while holding it. Opening a document used to take 25 seconds or
+  never finish
+- Applying a remote edit made deep in a long document is no longer
+  quadratic. A 50k-character document that took 98 seconds to catch
+  up now takes under a second
+- The console editor no longer reports a `script-src` CSP violation on
+  every load
+
+## [0.351.0] - 2026-11-17
+
+This is a security release. Upgrade as soon as possible.
+
+### Security fixes
+
+- A private OAuth client can only be authorized, through the device
+  flow or consent approval, by active members of its organization
+- Manual access tokens last at most 180 days. The create form offers
+  30, 90, and 180 days
+- Recovering an account by email revokes its OAuth tokens, refresh
+  tokens, authorization codes, and device codes. Changing a password
+  while signed in is unchanged
+- The console checks the destination it returns to after sign-in, and
+  replaces one that does not stay on the same origin
+
+### Added
+
+- Cookie banners expose `dailyPageLoads` on the console GraphQL API and
+  `daily_page_loads` on MCP `getCookieBanner`. Tracker patterns expose
+  `dailyHits` and `daily_hits` on `getTrackerPattern`. Each is one
+  entry per UTC day, oldest first. The console shows both as a line
+  chart
+
+### Changed
+
+- Viewers can read tracker patterns and tracker resources, including
+  their hit counts
+- Cookie banners count page loads and tracker hits on every page view,
+  by UTC day, instead of in a start/stop sample window. The console
+  shows the last 7 days, and daily counts are kept for 90 days. Past
+  sample counts are not carried over
+- **Breaking**: the console GraphQL API returns `dailyPageLoads` on
+  cookie banners and `dailyHits` on tracker patterns. Both take
+  `days` (7 by default, at most 90) and replace `latestSample`,
+  `samples`, `sampleHits`, `allowedSampleHits`, and
+  `deniedSampleHits`. MCP `getCookieBanner` returns
+  `daily_page_loads` and `getTrackerPattern` returns `daily_hits`,
+  with the same `days` input, instead of `latest_sample`,
+  `sample_hits`, `allowed_sample_hits`, and `denied_sample_hits`
+- **Breaking**: the public banner config no longer sends
+  `sample_active`. Sites on `@probo/cookie-banner` 0.22.0 or older
+  report no page loads until they upgrade, so hit rates stay
+  incomplete
+- **Breaking**: dynamic client registration accepts only private
+  clients, and existing dynamically registered clients are updated to
+  match. CLI and CIMD clients are unchanged
+
+### Removed
+
+- **Breaking**: the `startCookieBannerSample` and
+  `stopCookieBannerSample` GraphQL mutations, and the
+  `listCookieBannerSamples`, `getCookieBannerSample`,
+  `startCookieBannerSample`, and `stopCookieBannerSample` MCP tools
+
+## [0.350.0] - 2026-11-17
+
+### Changed
+
+- Risk analysis exports name each score's severity, such as "1 — Low",
+  instead of only the numeric range
+- Opening documents with long edit histories uses less memory and loads
+  faster
+
+### Fixed
+
+- The console footer no longer pushes the welcome page link below the
+  fold on short windows, and employee portal pages no longer reserve
+  extra space at the bottom
+
+## [0.349.0] - 2026-11-17
+
+### Added
+
+- Risk analyses store their own score levels, each with a minimum
+  score, so a policy can define Medium or omit Critical. The matrix,
+  score colors, and published document follow those levels, and the
+  legend shows each level's range, such as Low (1-12). The console
+  edits the levels in a grid, and GraphQL, MCP, the CLI, and n8n
+  accept and return them. When no levels are given, the default
+  bands for the matrix size are used, and existing analyses are
+  filled with those bands
+
+## [0.348.0] - 2026-11-17
+
+### Changed
+
+- Members with read-only access to a document now open it live
+  and see other people's edits as they happen. Changes sent
+  from a read-only session are always rejected
+- Opening a live document no longer rebuilds its content on the
+  server; the text loads from the live connection, and only a
+  pinned version is fetched separately
+
+### Fixed
+
+- Assignment notifications are resolved when a task is finished,
+  canceled, marked duplicate, or deleted, so they no longer count
+  as unread. Existing notifications on closed tasks are resolved
+  by a migration. Mentions on a closed task stay pending
+
+## [0.347.2] - 2026-11-16
+
+### Fixed
+
+- The employee home no longer leaves a large gap under the
+  dashboard cards, so the Probo Console link stays on screen
+- File and image attachments in the employee portal use the
+  same layout as the console, including a readable file size,
+  and file names are not underlined as misspellings
+
+## [0.347.1] - 2026-11-16
+
+### Fixed
+
+- Concurrent cookie banner reports from the same site no longer
+  block each other while recording trackers
+- The Probo Console link at the bottom of the employee portal
+  loads its data from the right API
+
+## [0.347.0] - 2026-11-16
+
+### Added
+
+- Suggesting mode tracks table structure. Reviewers can suggest
+  inserting or deleting a row, a column, or a whole table, and the
+  margin card names the change. Row redlines are refused on tables
+  with merged cells, and any other structural edit made while
+  suggesting is dropped with a message instead of saved untracked
+- Suggesting mode tracks character styles the way Google Docs does:
+  bold, italic, underline, strikethrough, code, and links. Readers
+  see the previous formatting until the suggestion is accepted, and
+  rejecting it restores that formatting
+- Suggesting mode tracks block changes: headings, lists, quotes, code
+  blocks, dividers, images, files, mentions, and list nesting.
+  Accepting keeps the new block and rejecting restores the old one
+- Suggestion cards describe the change (`Add: "…"`, `Delete: "…"`,
+  `Format: bold`, `Add row: with text "…"`) instead of a character
+  diff
+- `startDocumentSuggestion` takes a quote, a replacement, a comment,
+  and a quote occurrence, and paints the redline the way the editor
+  does, marking only the changed text.
+  `addDocumentSuggestionChange`, `suggestDocumentTable`, and
+  `addDocumentSuggestionFormatChange` add more redlines to an open
+  suggestion. All are on GraphQL and MCP
+- Text, style, table, and block changes share one operation with an
+  `APPLY` or `SUGGEST` mode, on GraphQL and on MCP as
+  `changeDocumentText`, `changeDocumentFormat`, `changeDocumentTable`,
+  and `changeDocumentBlock`, so agents no longer send ProseMirror
+- Employees can attach files to tasks assigned to them and to
+  comments in the employee portal, with drag and drop and paste.
+  Assigned employees can edit the task description
+- A Probo Console link at the bottom of the employee portal takes
+  console users back to the console
+
+### Changed
+
+- Documents stay editable while a suggestion is open. An edit that
+  misses the suggestion is applied and one that lands on it is
+  refused. Publishing and restoring history still wait until every
+  suggestion is resolved
+
+### Fixed
+
+- MCP `updateDocument` no longer rewrites blocks that differ only by
+  null attributes, which marked untouched text as changed
+- Document history highlights land on the edited text after several
+  edits in a row
+
+## [0.346.0] - 2026-11-13
+
+### Added
+
+- A tracker source names the sibling banner that promoted it. The
+  banner is on GraphQL and MCP, and the console opens that banner's
+  tracker list from an icon beside the source badge
+- Connect Datadog with a service access token or a personal access
+  token and the site the organization is on. The site list adds UK1
+  and US2-FED. An application key is turned away, because it only
+  works beside an API key
+- A Medium band on risk scores, between Low and High, with its own
+  gold color. Score labels use the pale wash behind solid-colored
+  text. Bands are ratios of the matrix maximum, so 3×3, 4×4, and
+  5×5 matrices scale the same way, and exported risk analysis
+  documents use the same labels
+
+### Changed
+
+- The employee portal Tasks heading and breadcrumb say My tasks, so
+  the page is distinct from the compliance console's Tasks area
+- Cookie source promotion runs from the banner that wrote the cookie
+  and compares only the names updated since that write
+- The cookie policy vendor list keeps only vendors of
+  consent-category trackers that match the published snapshot,
+  including a tracker that later moved to uncategorised, and walks
+  every pattern page
+- Assigned and mentioned tasks in the console bell open the console
+  task. Signature and approval notifications still open the employee
+  portal
+
+### Fixed
+
+- A select shows its placeholder when the value render function
+  returns nothing, including the Segment region picker and the
+  Datadog site picker
+- Links in employee portal task descriptions and comments use the
+  info color and an underline. A click follows the link while
+  reading and opens the link editor while the field is focused
+
+## [0.345.0] - 2026-11-13
+
+### Added
+
+- Bidirectional Asana task sync beside the existing Linear sync. Name,
+  description, deadline, assignee, comments, files, and mentions sync
+  both ways. Without a mapped project, state follows completion only;
+  a saved project mapping also moves sections and writes a chosen
+  priority field. Publish and link tasks from the console, GraphQL,
+  and MCP
+- Cookie banners that share a registrable domain are grouped, so a
+  banner reuses a stronger cookie source seen by a sibling domain.
+  Existing banners are attached by the migration
+
+### Changed
+
+- GraphQL client errors log at info with their code instead of
+  UNKNOWN at error level. Store failures and recovered panics are
+  coded INTERNAL
+- Looking up the SSO URL for a domain with no enabled SAML
+  configuration returns null instead of an error
+- TLS handshakes that share no key exchange with the server are no
+  longer logged
+
+### Fixed
+
+- Cookie tracker pattern analysis no longer collapses distinct names
+  that share a short vendor stem, such as `tt_sessionId` and
+  `tt_appInfo`, into one prefix glob. A prefix or sandwich glob is
+  emitted only when the wildcard replaces a segment `looksVariable`
+  already accepts, so a short project id such as `_ga_ABC123` stays
+  exact
+- A replayed SAML assertion is reported as a replay instead of a
+  generic insert error
+- The HTTPS server logger is named `probod.http.server` instead of
+  `probod..http.server`
+
+## [0.344.0] - 2026-11-12
+
+### Added
+
+- Document review. Members comment on a quote in a document, with
+  rich text and member mentions, and reply to, resolve, or reopen
+  threads. Suggesting mode records inserts, deletions, and removed
+  line breaks as redlines that reviewers accept or reject in place.
+  Review cards sit in the margin beside the page and stay in sync
+  across open tabs. Comments and suggestions are also available on
+  the GraphQL and MCP APIs
+- Viewers and auditors can comment on a document without editing it
+- Separate permissions for commenting, updating and deleting
+  comments, resolving threads, suggesting, and accepting or rejecting
+  suggestions. The suggesting mode only shows for members who can
+  suggest
+- Publishing or restoring a document is blocked while a suggestion is
+  still open
+
+### Changed
+
+- Opening and saving a large collaborative document no longer holds
+  the document lock while its history is rebuilt, so saves stop timing
+  out and concurrent editors are not stalled. A failed save retries
+  with a backoff of up to five seconds
+- Every authorization check writes its own audit log entry, including
+  repeated reads of the same document or profile in one request
+
+### Removed
+
+- **Breaking**: the discard-draft action on documents, along with the
+  `deleteDocumentDraft` GraphQL mutation and MCP tool and the
+  `core:document:delete-draft` permission
+- **Breaking**: the MCP `updateDocument` tool no longer accepts
+  `content`. Use fragment edits to change document content
+- Lazy seeding of collaboration documents on first open, announced in
+  0.325.0, and the `migrate-collaboration-documents` command
+
+### Fixed
+
+- Shutting down the server while a collaboration socket is open no
+  longer panics
+- A session write that fails on a live request is reported instead of
+  being ignored when the request is canceled at the same time
+
+## [0.343.0] - 2026-11-12
+
+### Added
+
+- UniFi access review connector. A Site Manager API key reviews the
+  administrators of a console's Network application and the users of
+  its built-in RADIUS server
+
+### Fixed
+
+- Cookie banner scan tab badges show live counts while a scan runs and
+  the final count once it ends. Long identifiers and resource URLs
+  wrap, and the full initiator URL is readable
+- Listing controls or applicability statements ordered by section
+  title no longer skips rows after the first page
+- Compliance portal visitors can re-request access to a document,
+  report, or file they already requested
+- TLS handshakes for a custom domain whose certificate is pending,
+  failed, or expired abort without logging an error, and a still-valid
+  certificate is kept in the cache during renewal
+
+## [0.342.0] - 2026-11-12
+
+### Added
+
+- The console integrations page suggests third-party connectors that
+  match the organization's third parties, in the connectors list and
+  the marketplace
+- The cookie banner scanner detects banners installed through a script
+  tag or an npm package, and reports a dedicated failure reason when
+  the install cannot be read
+
+## [0.341.0] - 2026-11-11
+
+### Added
+
+- `addThirdParty` in MCP accepts `parent_third_party_id`, so an agent
+  can add a sub-processor to a third party's supply chain
+- Findings have a required title. Existing findings are backfilled
+  from the first 200 characters of the description, or from the
+  reference id when that is blank. The title is available on GraphQL,
+  MCP, the CLI, and the n8n node, and in the published findings
+  document
+- Tasks can be linked to a finding, matching the existing finding-audit
+  link. Link and unlink are available on GraphQL, MCP, and n8n
+- The console findings list, details, and create pages use the v2 UI.
+  The list filters by kind, status, priority, owner, and audit. Details
+  show an inline title, property chips, linked tasks, and linked
+  audits. Creation is a page at findings/new
+- A task's findings card can search for a finding and link or unlink
+  it, for viewers who can create or delete the task mapping
+- Linear description files are imported. Attachments stored in the
+  issue's ProseMirror description are downloaded on webhook updates
+  and when an issue is linked. Already linked tasks pick them up on
+  the next description update
+- One machine can be enrolled in more than one organization and report
+  posture to each. A second enrollment in the same organization still
+  conflicts on the hardware UUID, and the pending device is revoked
+
+### Changed
+
+- People who have not saved a notification preference now get reminder
+  emails for task mentions, the same as task assignments. A saved
+  preference still wins
+- The add-source page hides SCIM connectors and leaves their accounts
+  out of the vendor account count
+- GraphQL traces and logs use the name written on the operation when
+  the request omits operationName
+
+### Fixed
+
+- PDF previews in the compliance portal, the employee portal, and the
+  console work on older Safari, iOS, and Chromium browsers. The viewer
+  used pdf.js APIs those browsers do not provide
+- Outlook SafeLinks no longer shows up as an error when it opens a
+  portal link. The scanner rejects a promise; that is not a visitor
+  failure
+- Cancelling a signature request resolves the recipient's pending
+  signature notification in the same transaction. It stays pending
+  when they still have an open request on another version of the
+  document
+- Running processes load renewed TLS certificates during the 30-day
+  renewal window, instead of keeping the previously parsed certificate
+
+## [0.340.0] - 2026-11-04
+
+### Changed
+
+- People who have not saved a notification preference now get an email
+  for every task mention, and reminder emails when a task is assigned.
+  Other notification types stay on reminders. A saved preference still
+  wins
+
+## [0.339.0] - 2026-11-04
+
+### Added
+
+- Email notifications. Every notification lands in the in-app inbox,
+  and email is sent from pending inbox items. Each organization and
+  membership profile chooses per notification type: no email, a single
+  email, up to four follow-up reminders until the item is handled, or a
+  weekly digest. Settings live on the employee portal
+- Task assignment and mention emails, linking to the task in the
+  employee portal
+
+### Changed
+
+- Signature and approval requests use the notification email schedule
+  instead of their own reminder schedule.
+  `PROBOD_DOCUMENT_NOTIFICATION_INTERVAL`,
+  `PROBOD_DOCUMENT_NOTIFICATION_DEBOUNCE_DELAY`, and
+  `PROBOD_DOCUMENT_NOTIFICATION_REMINDER_INTERVAL` are renamed to
+  `PROBOD_NOTIFICATION_EMAIL_INTERVAL`,
+  `PROBOD_NOTIFICATION_EMAIL_DEBOUNCE_DELAY`, and
+  `PROBOD_NOTIFICATION_EMAIL_REMINDER_INTERVAL`.
+  `PROBOD_NOTIFICATION_WEEKLY_WEEKDAY` and
+  `PROBOD_NOTIFICATION_WEEKLY_HOUR` set when the weekly digest is sent
+  (default Monday, 16:00 UTC)
+- GraphQL client errors such as `NOT_FOUND` and `INVALID` are logged at
+  info instead of error
+
+### Fixed
+
+- Long finding descriptions no longer push the findings table headers
+  out of place
+
+## [0.338.0] - 2026-11-04
+
+### Added
+
+- Clicking an image in a read-only task comment opens it at viewport
+  size. Escape, the close control, or a click on the backdrop dismisses
+  it
+
+### Changed
+
+- The access review campaign page filters sources by provider instead of
+  by connector account. Sources without a connector (CSV imports) are
+  hidden while a provider filter is active
+- MCP clients are no longer told to listen for tool list changes, since
+  the tool list is fixed for the life of the server
+
+## [0.337.0] - 2026-11-03
+
+### Added
+
+- Cookie banner scans. Request a scan of a cookie banner's site, list
+  past scans, and see the resources and trackers each scan found
+- The tracker list has views for categorised, uncategorised, visitor,
+  scan, and all trackers, a Seen by column that filters by any
+  combination of observers, and cookie details on each detection
+- The Slack settings page shows the connected workspace name,
+  including for existing installs
+
+### Changed
+
+- The portal Slack setup page no longer asks reviewers to run
+  `/probot login`. It only asks to invite @Probo into a channel
+
+### Fixed
+
+- The Slack channel picker follows empty pages that still have a
+  cursor, so channels past them load and Show more stays available
+
+## [0.336.0] - 2026-11-03
+
+### Added
+
+- The measure category field is a combobox that lists existing
+  categories and creates a new one when no match exists. Category
+  matching ignores case and surrounding whitespace
+- The Linux OS version posture check reports the full kernel
+  version next to the distribution name, and the console shows the
+  kernel's major, minor, and patch numbers
+
+### Fixed
+
+- Large collaborative documents open from far-away regions. A
+  client far from the server no longer sees the document reported
+  as unavailable while a large snapshot loads, and the initial
+  sync of an 8 MiB document has enough time to finish on a
+  long-haul link
+- A collaboration connection rejects frames that name a document
+  other than the one its URL authorized
+
+## [0.335.1] - 2026-11-02
+
+### Fixed
+
+- PDFs no longer raise a Content Security Policy violation in the
+  compliance and employee portals: both now allow WebAssembly
+  compilation for pdf.js
+- A PDF that fails to load in the compliance or employee portal
+  shows an inline error with a reload button in the viewer,
+  instead of replacing the whole page with an error screen
+
+## [0.335.0] - 2026-11-02
+
+### Added
+
+- A campaign source whose fetch failed can be retried from the
+  campaign page, the API, and MCP. The campaign goes back to in
+  progress until the new fetch settles, and decisions cannot be
+  recorded while the retry runs
+
+### Changed
+
+- 1Password Users API connectors use the v1 API. The token
+  endpoint comes from the Region setting, and existing
+  connections move to it on their next fetch. The `tokenUrl`
+  input of the client-credentials connector mutation is
+  deprecated and ignored. The Enterprise region is supported
+- The 1Password account ID is checked when a connector is
+  created: it must be 26 letters and digits. The connect form
+  says where to find it, and that it is not the client ID
+- The 1Password connection check lists one user from the Users
+  API or the customer's SCIM bridge, so a token for another
+  account, or without the View users scope, is refused
+- A campaign cannot start while a source uses a connector that
+  needs an organization and has none selected. The error names
+  each source to fix
+- The compliance portal Slack channel picker lists the
+  channels the bot has joined, 50 at a time, with Show more
+  for the next page. It shows an error when the next page fails
+
+### Fixed
+
+- An access review campaign cannot be completed while a source fetch
+  has failed. Retry the fetch, or cancel the campaign
+- 1Password Users API sources list their users. They always
+  reported zero accounts
+- Vercel connectors saved without a team record it when they
+  are reconnected, so their source fetches work again
+- AWS Identity Center discovery skips a region that does not
+  answer within five seconds, so one unreachable region no
+  longer fails the whole fetch
+- Apollo.io source fetches decode the users response again
+- Grafana sources with 100 or more organization users fetch
+  them in one request instead of failing on the page limit
+- Cancelling a campaign stops its queued and running source
+  fetches. A cancelled campaign no longer receives entries
+- The Complete campaign button turns on after the last pending
+  decision, without a reload
+- Adding a source to a draft campaign no longer shows the
+  error screen
+- List searches accept punctuation such as `:` or `(`. A pasted
+  document title no longer fails the documents, controls,
+  risks, internal controls, or devices list
+- The compliance portal PDF viewer shows an error card with a
+  retry when a document fails to load, resets the page when the
+  file changes, and formats the zoom percent for the locale
+- The console Go to dialog keeps the first character typed
+- Employee portal shared documents use the wide top bar, like
+  signature and approval documents
+
+## [0.334.0] - 2026-10-30
+
+### Added
+
+- Published documents can be shared with the employee portal.
+  The console catalog is paged and searchable. Employees who
+  can open the portal see those documents and can export the
+  current published PDF. The built-in prb client gains the
+  employee portal scope
+- Elastic Cloud access reviews connect with an organization
+  API key. The roster is members and API keys, with each role
+  and whether it administers the organization. A key that
+  cannot read that roster is refused, and the error names the
+  Organization owner role it needs
+- Front access reviews list a company's teammates through an
+  OAuth app or a company API token
+- Daytona access reviews list an organization's members with
+  an API key. Owners are admins. Pending invitations are not
+  listed, and there is no member status, MFA, or last login
+- Task comments send with Command-Enter on macOS and
+  Control-Enter elsewhere. The composer shows a paperclip
+  that opens a picker for images and files
+- OpenAI and Anthropic can use a custom base URL
+  (`PROBOD_OPENAI_BASE_URL` and `PROBOD_ANTHROPIC_BASE_URL`),
+  for Azure OpenAI or a gateway. Unset keeps the default
+  endpoints
+
+### Changed
+
+- Federation tokens set `nbf` equal to `iat` again
+- The Azure token exchange uses azidentity again. The request includes
+  the scopes that library adds
+
+### Fixed
+
+- Microsoft 365 access reviews assign a directory role to the
+  users of a group that holds it. Those users were reported
+  as non-admins, including Global Administrator. A user whose
+  only roles sit outside the admin list is unknown rather
+  than a non-admin. A user with no role is still not an admin
+- Brex access reviews read `user_role`. `ACCOUNT_ADMIN` is an
+  admin, `EMPLOYEE` and `BOOKKEEPER` are not, and any other
+  role stays unclassified instead of looking like it has no
+  role
+- Probo member access reviews read state from the membership
+  profile. Campaign fetches of this source failed after that
+  column moved off the membership. Deactivated members,
+  pending invitees, and memberships without a profile are
+  inactive
+- A failed Linear sync deletes the files it stored. A failed
+  apply or a lost webhook lease left those files in storage
+
+## [0.333.0] - 2026-10-29
+
+### Added
+
+- Task mentions sync with Linear. A new mention in a task
+  description or comment is sent as a profile URL, and a profile
+  URL coming back from Linear becomes a mention chip. Re-syncing
+  the same document does not notify a profile it already contains.
+  A mention that cannot be resolved stays plain text
+
+### Changed
+
+- Listing, counting, and exporting audit logs uses an index on
+  organization, tenant, and time, so a page no longer walks every
+  tenant
+
+### Fixed
+
+- The employee portal greeting and account menu show the membership
+  profile name, the same name the console shows. The organization
+  picker and device enrollment still use the identity name
+
+## [0.332.0] - 2026-10-28
+
+### Added
+
+- The console, employee portal, and compliance portal can report
+  browser telemetry to a Grafana Faro collector. It is off unless
+  `faro.enabled` is set, with `faro.collector-url` and `faro.api-key`
+- Hovering a mention shows the member's avatar, name, and email, in
+  the console and the employee portal
+
+### Changed
+
+- Internal controls show one status. The list, the form, and linked
+  controls use implementation status, and the list can filter on it
+- The internal controls list shows each control's code, who owns it,
+  its status, and the next evidence or test that is due. Search matches
+  the name or the code. Filters, sort, the page, and a Needs attention
+  view stay in the URL. The list can filter on several statuses, an
+  owner, and controls that need attention, and it can sort by the next
+  due date. Owner and Needs attention filters are rejected on as-of
+  snapshots, which do not record owners or due dates
+
+### Fixed
+
+- Date pickers, dropdowns, and popovers opened from a dialog or drawer
+  show above it instead of behind it
+
+## [0.331.0] - 2026-10-28
+
+### Changed
+
+- Creating a task opens a full page instead of a dialog, with every
+  field the task page offers. The task is saved once it has a name
+- The integrations list and the access review source pages render
+  right away, and each connector card fills in its connection status
+  as the vendor responds. Filtering by status waits for the statuses
+  while search and filters stay usable
+
+### Fixed
+
+- Integrations lists no longer time out for organizations with many
+  connectors
+- Filtering integrations by status matches the status each card
+  shows. A connector that needs a reconnect is no longer listed under
+  Connected
+- GraphQL operation logs record only error counts and codes instead of
+  full error objects, which could include submitted values
+
+## [0.330.3] - 2026-10-28
+
+### Fixed
+
+- Compliance portal document previews load again. The PDF worker came
+  from a different pdfjs-dist than react-pdf uses, so previews failed
+  with an API and worker version mismatch
+- Employee portal task editor shows mentions and task checkboxes
+  styled like the console instead of plain text and stacked checkboxes
+
+## [0.330.2] - 2026-10-27
+
+### Fixed
+
+- The Users destination in the console spotlight opens the users
+  settings page instead of an error page
+
+## [0.330.1] - 2026-10-27
+
+### Fixed
+
+- Employee portal PDF previews load again. The worker was a newer
+  pdfjs-dist than react-pdf uses, so previews failed with an unknown
+  worker action
+- Task-list checkboxes no longer freeze the page. Updating focus was
+  rewriting the checkbox on every editor change, which looped
+
+## [0.330.0] - 2026-10-27
+
+### Added
+
+- Rich text can include a task list of checkboxes, from the block
+  menu or by pasting markdown checkbox syntax. A description synced
+  with Linear keeps those checkboxes when the issue comes back
+- Employees can mention members in a task description or comment on
+  the employee portal, with the same picker as the console
+
+### Fixed
+
+- Framework lists return a single page. The page-size arguments were
+  dropped, so every framework came back
+- Viewing a DPIA, a TIA, or a tracker resource by id checks the
+  matching permission and loads the record
+
+## [0.329.0] - 2026-10-27
+
+### Added
+
+- Cookie banners can force the opt-in banner for every visitor,
+  including in opt-out and notice jurisdictions. Tracker hits are
+  scored as opt-in, the detected regulation stays on the consent
+  record, and California keeps its privacy-choices link
+
+### Fixed
+
+- Opening a collaborative document no longer fails when a client
+  drops during the handshake, and a disconnected client stops
+  waiting for the document to open
+
+## [0.328.0] - 2026-10-27
+
+### Added
+
+- Mention organization members in task descriptions and comments.
+  Newly mentioned members get an in-app notification; the author and
+  members already mentioned are skipped
+
+### Fixed
+
+- The compliance portal PDF viewer loads documents again when another
+  dependency installs a different `pdfjs-dist` version
+
+## [0.327.0] - 2026-10-26
+
+### Changed
+
+- The compliance portal Requests item is now Privacy Requests in the
+  portal nav, page, and console settings. The dialog says the visitor
+  submits a request to access or delete personal data
+
+### Fixed
+
+- The document editor shows image and file blocks again. They
+  disappeared when documents moved to the collaborative editor
+- MCP webhook list, get, create, and update accept document events
+  such as `document:archived`. A subscription that included one no
+  longer fails output validation and hides its ID
+- Closing the document collaboration socket without a status code is
+  a clean disconnect
+
+### Removed
+
+- Personal API keys. OAuth2 access tokens authenticate API, MCP, file,
+  and n8n requests
+
+## [0.326.0] - 2026-10-23
+
+### Added
+
+- PlanetScale access review connector, with multi-organization
+  selection
+- Access review connect dialogs link to the vendor page where the API
+  key or client credential is created
+- Linear comments now appear on the task timeline, including comments
+  imported before this release
+
+### Changed
+
+- Task list aligns avatars and created dates, and empty filters use a
+  consistent placeholder color
+
+### Fixed
+
+- OAuth2 access review connections keep rotated refresh tokens even
+  when building the source fails, and providers can send scopes on
+  refresh
+- Canceled GraphQL requests no longer panic the server
+- Tracker policy rendering drops a stale render when the website label
+  or published snapshot changes while it is being built
+
+## [0.325.1] - 2026-10-23
+
+### Fixed
+
+- Bumped DOMPurify to 3.4.17 to pick up its sanitization security
+  fixes
+
+## [0.325.0] - 2026-10-23
+
+### Added
+
+- This version still seeds a document into its collaboration CRDT
+  the first time someone opens it for editing. The next version will
+  not. Run `go run ./cmd/migrate-collaboration-documents` before
+  upgrading, or a document that was never opened stays unconverted.
+  Run the command after the migration that copies the latest version
+  content onto documents. It skips archived, soft-deleted, and
+  already seeded documents. `-dry-run` lists what it would seed, and
+  `-continue-on-error` keeps going after a failure
+
+### Fixed
+
+- Seeding a large document into its collaboration CRDT finishes
+  instead of stalling on the text append and on documents with
+  thousands of marks
+- The Azure token request sends only the scope the caller asked for.
+  It no longer adds openid, offline_access, or profile
+- The compliance portal loads published documents again instead of
+  failing with an ambiguous `tenant_id` column error
+
+## [0.324.0] - 2026-10-22
+
+### Added
+
+- Documents support real-time collaborative editing. Other editors
+  appear in a facepile with a live caret for each open tab, and caret
+  names come from the signed-in user so they cannot be spoofed
+- The document editor has a history panel that groups edits into
+  sessions by author, highlights inserts and deletes, and restores a
+  session from the draft. GraphQL gains `Document.history`,
+  `Document.revision`, and `restoreDocumentHistory`, and MCP gains
+  `listDocumentCollaborationHistorySessions`,
+  `getDocumentCollaborationHistorySnapshot`, and
+  `restoreDocumentCollaborationHistory`
+- MCP document tools return the collaboration heads, and fragment
+  edits apply on those heads so agents can edit a document while
+  others are typing
+
+### Changed
+
+- The console edits the live document directly. A version is created
+  only when publishing or requesting approval, and a version URL shows
+  a frozen snapshot. Rejected and voided versions keep their number
+  for the next publish
+- GraphQL `Document` exposes `title`, `classification`,
+  `documentType`, `orientation`, and `content`. Version and history
+  `content` is a `DocumentContent` object with `prosemirror` and
+  `markdown` fields. The `DRAFT` version status is replaced by
+  `REJECTED` and `VOIDED`, and `createDocument` no longer returns
+  `documentVersionEdge`
+- Documents pending approval stay read-only, and an open approver
+  form closes when the document locks
+
+## [0.323.0] - 2026-10-22
+
+### Added
+
+- Employees can open their assigned tasks in the employee portal and
+  act on them as their permissions allow
+- The task details page has a Linear card under the properties that
+  links an existing issue or creates a new one, and lists the linked
+  internal controls with a search menu to add more
+- Task comments appear in the activity timeline, oldest first, and can
+  be edited or deleted from there. GraphQL task activities gain the
+  `COMMENTED` type and a `comment` field
+- `getCompliancePortal` in MCP returns the public URL, custom domain,
+  and Slack status. Creating a custom domain returns the DNS records
+  needed to point it at Probo
+- Cmd/Ctrl+F focuses the page search field, the sidebar shows the
+  Cmd/Ctrl+K Go to shortcut, and confirm dialogs accept Mod+Enter to
+  confirm and Mod+C to cancel
+
+### Changed
+
+- The task details page is restyled around soft cards, with attributes
+  edited through the same menus as the task list. Opening a task keeps
+  the list filters when navigating back
+- Task description edits no longer create activity entries. The
+  `DESCRIPTION` task activity field is removed from GraphQL and MCP
+
+### Fixed
+
+- Identity federation discovery is also served with the well-known
+  segment before the organization id. Entra fetches that URL and was
+  receiving 404, so it never loaded the key that verifies the assertion
+
+## [0.322.0] - 2026-10-22
+
+### Added
+
+- Cookie banners measure trackers in a start/stop sample window, with
+  one open sample per banner. Tracker cards rate each pattern over the
+  page loads where it may fire, split by whether consent allowed it.
+  The header shows page loads for the current window
+- The public banner HTTP API accepts `sample_active` and
+  `consent_action`. `discovery_hit` is still accepted
+- The console and the employee portal show notifications for signature
+  requests, approval requests, and task assignments made by someone
+  else
+- Webhook deliveries include an `actor` object identifying the member
+  who performed the action: profile id, full name, email address, and
+  role. `actor` is null when no member can be identified
+
+### Changed
+
+- Cookie banner discovery windows are samples in the console GraphQL
+  API and the MCP tools. Past discovery counts are not carried over;
+  start a new sample to measure again
+- Connector region settings declare their control. 1Password's
+  client-credentials region uses the same US, EU, or CA select as
+  OVHcloud, and any other value is rejected
+
+### Fixed
+
+- Linking a framework on the compliance portal reports it as public.
+  An empty visibility failed MCP output validation after the row was
+  written
+
+### Removed
+
+- OVHcloud Canada is removed. An account cannot be created in that
+  region yet, and the connector can be added again when one can
+
+## [0.321.1] - 2026-10-21
+
+### Fixed
+
+- Built with Go 1.27.3 (up from 1.27.2) to pick up the standard-library
+  security fix in `crypto/x509` (CVE-2026-111943)
+
+## [0.321.0] - 2026-10-21
+
+### Added
+
+- Cookie banner trackers can be created from a new page in the console;
+  exact or glob matching is derived from a `*` wildcard in the pattern
+
+### Changed
+
+- The cookie banner theme section moved from settings to the install
+  page, next to the embed code
+
+### Removed
+
+- Tracker patterns no longer have a display name; the pattern itself is
+  the name. `displayName` is removed from the console GraphQL API and
+  `display_name` from the MCP tracker pattern tools
+
+## [0.320.0] - 2026-10-20
+
+### Added
+
+- OVHcloud US and OVHcloud Canada are separate connectors, next to
+  OVHcloud EU. Each region has its own app, configured with
+  `PROBOD_CONNECTOR_OVHCLOUD_US_*` and `PROBOD_CONNECTOR_OVHCLOUD_CA_*`
+  beside the existing EU pair. The console labels each one OVHcloud
+  and shows the region as a flag. Connectors created before regions
+  existed stay on OVHcloud EU.
+- Connector API keys can be replaced without deleting the connector,
+  preserving its name and enabled accounts
+
+### Fixed
+
+- Images and files imported from Linear are stored as private Probo
+  files so they render in task descriptions and comments
+- Removed SCIM users whose profiles must be retained no longer reappear
+  in the user list or get deleted repeatedly during synchronization
+- Compliance portal managers and access managers can open the employee
+  portal and sign policies without authorization errors
+
+## [0.319.0] - 2026-10-20
+
+### Added
+
+- The integrations marketplace highlights third parties that have a
+  matching connector but are not connected yet, and can filter the
+  catalog to them
+
+### Changed
+
+- Signed-in users accept an invitation from the memberships page without
+  being logged out
+- Activating an invitation no longer lets the invitee set a password;
+  they are sent to sign in with a magic link or a password-reset email
+
+### Fixed
+
+- OAuth callback errors on the integrations and access review sources
+  pages no longer loop toasts until the page goes blank
+
+## [0.318.1] - 2026-10-20
+
+### Fixed
+
+- The task assignee picker and filter load assignee names within the
+  organization the console is viewing, and no longer reuse a cached
+  profile from another organization
+- Employee document approvals and signatures no longer send a completion
+  email to the signer; compliance-portal NDAs still do
+- The OAuth tokens list and new-token form are centered at the page max
+  width like other account screens
+
+## [0.318.0] - 2026-10-19
+
+### Changed
+
+- Risk treatment, scores, and owner are read-only on catalog risks; they
+  now live on treatment plans. Existing values stay visible on the risk
+  detail page and in read responses. GraphQL `createRisk`/`updateRisk`
+  and MCP risk create/update no longer accept `treatment`, likelihood,
+  impact, or owner, and the console risk list drops those columns and
+  both risk matrices
+
+### Fixed
+
+- The task assignee picker and filter show assignee names again
+
+## [0.317.0] - 2026-10-19
+
+### Added
+
+- The console device list filters by posture warnings, keeping devices
+  whose latest posture is failing or unknown. The warning badge opens
+  its list of failing checks in a popover that stays open until closed
+
+### Changed
+
+- Device list filters accept several values and keep devices that match
+  any of them. GraphQL `state`, `platform`, and `agentVersion` become
+  `states`, `platforms`, and `agentVersions`. MCP `state`, `platform`,
+  and `agent_version` become `states`, `platforms`, and
+  `agent_versions`
+- The device evidence PDF uses the same masthead, kickers, and table
+  style as the compliance documents
+- The Linear connector card is named Linear Task Sync and shows the
+  Linear logo
+
+### Fixed
+
+- Device posture badges match the stored agent verdicts. A screen-lock
+  delay and a recorded password length no longer show as failures, and
+  a check that does not apply is no longer shown as a warning
+- The device details back link only covers its label and icon
+- The compliance portal audit list shows the translated "To book" state
+  instead of a raw key
+- Accepting an invitation on a SAML or SCIM profile no longer fails as
+  an internal error. The page follows the continue URL, and SCIM
+  expires pending invitations when it leaves the profile active
+
+## [0.316.0] - 2026-10-16
+
+### Added
+
+- Employees can view and update their assigned tasks from the employee
+  portal
+- The employee portal home groups signatures and approvals under a
+  single Documents hub
+- Audits can cover several frameworks. GraphQL adds
+  `createAuditFrameworkMapping` / `deleteAuditFrameworkMapping`, and MCP
+  adds `linkAuditFramework` / `unlinkAuditFramework`
+- The console task list groups tasks into collapsible status cards.
+  Rows change state, priority, due date, estimate, and assignee in place,
+  link, unlink, or open a Linear issue, and reorder by drag within a
+  group. Canceled and duplicate groups start collapsed
+- Tasks can be filtered by due date (overdue, due within a horizon, or
+  no deadline) and by "Not assigned". Searching opens every group with
+  a match
+
+### Changed
+
+- `Audit.framework` is replaced by the `Audit.frameworks` connection,
+  and `createAudit` takes `frameworkIds`. MCP audits use
+  `framework_ids`. Creating an audit still requires at least one
+  framework
+- The console tasks toolbar no longer filters by internal control
+
+## [0.315.0] - 2026-10-16
+
+### Added
+
+- Task settings can disconnect Linear Sync and update Linear settings.
+  Settings hold the default team and whether new issues on that team
+  are imported. New tasks start on the default team, and the choice can
+  still be changed before the task is created. MCP
+  `updateLinearSettings` changes both fields together
+- Active Linear issue import creates a Probo task for each new issue
+  on the default Linear team and keeps that task in sync
+
+### Changed
+
+- Creating a task in GraphQL and MCP uses the organization's default
+  Linear team when `linearTeamId` / `linear_team_id` is omitted. Null
+  creates the task with no Linear team
+- `createTask` returns the created task and a GraphQL error when the
+  Linear publish attempt fails after the task is created
+
+### Fixed
+
+- A rich-text image that only declares a viewBox no longer collapses to
+  zero width
+
+## [0.314.0] - 2026-10-15
+
+### Added
+
+- Device postures can be downloaded as a PDF snapshot, one page per
+  device, from the console and MCP. Employees cannot download it
+- Device list filters (owner search, state, platform, agent version)
+  apply to the whole list, including the total and later pages
+- Several devices can be revoked or deleted in a single all-or-nothing
+  call (`revokeDevices`, `deleteDevices`)
+
+### Changed
+
+- Device pages use the v2 kit. Rows show the owner and a posture
+  summary, and the list loads 25 devices at a time with the total
+- MCP `Device` has a required `postures_included` field, so an empty
+  `latest_postures` is no longer read as "no checks"
+
+## [0.313.0] - 2026-10-15
+
+### Added
+
+- Access review sources show the connected account name and a provider
+  tag in the console, including when picking sources for a campaign
+- MCP transport requests are logged with structured fields
+
+### Changed
+
+- SCIM provider requests that fail with a 5xx response are retried with
+  bounded memory and wait time
+
+### Fixed
+
+- Audits accept the same start and end date
+- SVG attachments display in rich text
+
+## [0.312.0] - 2026-10-14
+
+### Added
+
+- Documents, tasks, comments, and risk descriptions can include images
+  and files. The file is private, and readers load it from
+  `/api/files/v1/{id}`
+- GraphQL and MCP `uploadFile` uploads a file for someone who can create
+  or edit a task, a document, or a risk
+- Task sync copies those files to Linear and maps the asset URL back to
+  the file id
+- Generated documents include those images
+
+## [0.311.1] - 2026-10-14
+
+### Fixed
+
+- Evidence uploads sent as `application/octet-stream` use the content type
+  implied by the filename instead of being rejected
+- Rejected evidence files return a validation error instead of an internal
+  server error: `OUT_OF_RANGE` when the file is too large, `INVALID_FORMAT`
+  when its type or extension is not allowed
+
+## [0.311.0] - 2026-10-14
+
+### Added
+
+- Every minted federation assertion logs its header and claims, and
+  whether this process's key set verifies the signature. The signature
+  is never logged
+
+### Changed
+
+- Cookie banner discovery hit counts are buffered in memory and flushed
+  in batches, and a hit no longer needs an existing stats row. Detected
+  trackers and patterns no longer show a last-seen timestamp
+
+### Fixed
+
+- GitHub access review marks an SSO credential authorization inactive
+  once its token has expired, instead of reporting every authorization
+  as active. Expired tokens stay in the list so a reviewer can still
+  see and revoke them
+
+## [0.310.0] - 2026-10-13
+
+### Added
+
+- Connector accounts store the instance name. Source cards and the accounts
+  drawer show it, a campaign snapshots it, and names already resolved on
+  access sources are copied over. A CSV source keeps its own name
+
+### Changed
+
+- MCP can create an API-key or client-credentials connector for a provider
+  that needs no extra setting. An access source takes a connector that
+  already exists, or CSV data, and no longer collects credentials
+- The console loads the employee portal list and leaves a forbidden result
+  on that field. The shell hides the employee-portal item in that case, and
+  any other list error still fails the shell. Switching organization no
+  longer reuses the previous portal query
+
+### Fixed
+
+- Reconnect is shown only when reconnecting fixes the connection
+- Connect stays on the right of a vendor form when the provider has no
+  documentation link
+- MCP evidence lists return the file download URL for file evidences
+- An access-source MCP error for a missing account, more than one account,
+  or a SCIM binding is returned to the client instead of as an internal
+  error
+- A blank OAuth client id or secret is rejected instead of being stored as
+  a disconnected connector
+- Viewers can list their own devices in the employee portal
+- Banners published before discovery stats were frozen get a frozen
+  timestamp, so the console no longer treats them as still discovering
+
+## [0.309.1] - 2026-10-09
+
+### Fixed
+
+- The console skips the employee portal list unless the viewer can list
+  portals, so auditor and compliance-portal roles keep the organization
+
+## [0.309.0] - 2026-10-09
+
+### Added
+
+- Employee portal settings page in the console, with branding (logo) and
+  capabilities sections and a dedicated navigation entry
+
+### Changed
+
+- The employee portal agent is hidden from the console navigation
+
+### Fixed
+
+- Bump `golang.org/x/net` to v0.60.0 to pick up the HTTP/2 HPACK encoder
+  race fix (CVE-2026-97032)
+
+## [0.308.0] - 2026-10-09
+
+### Added
+
+- Cookie banner discovery counts page loads and tracker hits by browser
+  family (Chrome, Edge, Firefox, Safari, Other) over one shared window that
+  is frozen on first publish. The console shows them as stat tiles with
+  browser logos and a callout until the banner is frozen, and they are
+  exposed on the GraphQL, MCP, CLI, and n8n APIs
+- Cookie detections record the cookie `Domain` and promote the tracker
+  source, so extension cookies are no longer reported as site trackers
+
+### Changed
+
+- The cookie banner **Configure** navigation entry is now **Settings** and
+  is the banner landing page. Delete moved to the page header
+- Tracker and pattern lists keep their page in the URL, so opening a pattern
+  and going back returns to the same page
+- Console success and error feedback uses the v2 toaster
+
+### Fixed
+
+- Host-only and Domain-scoped cookies with the same name are kept as
+  separate detections
+- A tracker report with an oversized cookie `Max-Age` no longer aborts the
+  whole batch
+- Android Edge is no longer counted as Chrome, and the SDK stops retrying
+  page views after a 404
+- Tracker pagination no longer reuses another banner's cursor
+
+
+## [0.307.0] - 2026-10-09
+
+### Added
+
+- Connectors have a required name that tells several connections to one
+  provider apart, such as Production or Access review only. Existing
+  connectors are numbered per organization and provider (AWS #1, AWS #2).
+  The name is collected on every connect form and can be changed from the
+  provider page
+- A task can be linked to several internal controls, and the task list
+  filters by internal control. Deleting an internal control unlinks its
+  tasks instead of deleting them
+- Vendors are connected from Marketplace pages, with a second step to pick
+  the credential type when a vendor offers more than one. A new Linear Sync
+  connector is stored as "tasks"
+- Adding access review sources has its own page. Connected accounts are
+  grouped by vendor and every selected account is added in one step. CSV
+  sources show a file icon
+
+### Changed
+
+- Access review sources, source cards, and the integrations screens use the
+  v2 kit. Deleting a source confirms in a dialog and success messages use
+  the v2 toast
+- The connector accounts drawer lists only the accounts already stored on the
+  connector
+- The old access review connection URLs no longer redirect to the sources
+  pages
+
+### Fixed
+
+- The initial account of a connector can no longer be disabled, since
+  connection checks and cloud sessions always use it
+- Built with Go 1.27.2 (up from 1.27.1) to pick up the standard-library
+  security fixes in `net/http`, `crypto/tls`, `html/template`,
+  `net/textproto`, and `os` (including CVE-2026-97032, CVE-2026-78659,
+  and CVE-2026-97031)
+
+## [0.306.0] - 2026-10-08
+
+### Added
+
+- Organizations own an employee portal with a display name, branding,
+  and a setting for whether the device agent is offered. It is managed
+  through GraphQL and MCP. Every organization has exactly one portal,
+  and existing organizations are backfilled with a default one
+- Cookie banner detections record the cookie Domain and keep a source
+  that is not demoted by later, weaker observations. Detections split
+  by Domain scope, so a host-only cookie and a Domain-scoped cookie
+  that share a name are tracked separately
+- Open tasks past their deadline show an Overdue badge
+
+### Changed
+
+- The employee app URL uses the employee portal id. Old
+  organization-id URLs redirect to the organization's portal
+- Linked safeguards are called internal controls instead of measures
+- Comments created in Linear are attributed to the Probo author
+  instead of only the Probo application
+
+### Fixed
+
+- A cookie report with an oversized Max-Age no longer aborts the whole
+  report batch. The value is omitted and the rest is saved
+- A Mac without a managed profile on macOS 27 is no longer reported as
+  unknown for the automatic software update check
+
 ## [0.305.0] - 2026-10-07
 
 ### Added

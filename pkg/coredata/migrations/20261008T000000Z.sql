@@ -21,7 +21,7 @@
 ALTER TYPE connector_provider ADD VALUE IF NOT EXISTS 'GOOGLE_DRIVE';
 ALTER TYPE document_write_mode ADD VALUE IF NOT EXISTS 'GOOGLE_DRIVE';
 
-CREATE TABLE document_external_links (
+CREATE TABLE IF NOT EXISTS document_external_links (
     document_id TEXT PRIMARY KEY REFERENCES documents(id) ON DELETE CASCADE,
     tenant_id TEXT NOT NULL,
     organization_id TEXT NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
@@ -37,4 +37,4 @@ CREATE TABLE document_external_links (
     UNIQUE (organization_id, provider, external_id)
 );
 
-CREATE INDEX idx_document_external_links_org ON document_external_links(organization_id);
+CREATE INDEX IF NOT EXISTS idx_document_external_links_org ON document_external_links(organization_id);

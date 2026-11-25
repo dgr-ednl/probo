@@ -38,16 +38,19 @@ import (
 	cloudgcp "go.probo.inc/probo/pkg/cloud/gcp"
 	"go.probo.inc/probo/pkg/complianceportal/management"
 	"go.probo.inc/probo/pkg/cookiebanner"
+	employeeportalmgmt "go.probo.inc/probo/pkg/employeeportal/management"
 	"go.probo.inc/probo/pkg/filemanager"
+	"go.probo.inc/probo/pkg/gid"
 	"go.probo.inc/probo/pkg/iam"
 	"go.probo.inc/probo/pkg/identityfederation"
 	"go.probo.inc/probo/pkg/itam"
 	"go.probo.inc/probo/pkg/mailman"
 	"go.probo.inc/probo/pkg/probo"
+	slackchannel "go.probo.inc/probo/pkg/probot/channel/slack"
 	"go.probo.inc/probo/pkg/resourcealias"
 	"go.probo.inc/probo/pkg/riskmanagement"
 	"go.probo.inc/probo/pkg/server/api/authn"
-	"go.probo.inc/probo/pkg/server/api/mcp/mcputils"
+	"go.probo.inc/probo/pkg/server/api/mcp/mcpx"
 	"go.probo.inc/probo/pkg/server/api/mcp/v1/server"
 	"go.probo.inc/probo/pkg/task"
 	"go.probo.inc/probo/pkg/thirdparty"
@@ -63,17 +66,20 @@ func NewMux(
 	iamSvc *iam.Service,
 	accessReviewSvc *accessreview.Service,
 	cookieBannerSvc *cookiebanner.Service,
+	employeePortalSvc *employeeportalmgmt.Service,
 	riskManagementSvc *riskmanagement.Service,
 	itamSvc *itam.Service,
 	taskSvc *task.Service,
 	mailmanSvc *mailman.Service,
-	tokenSecret string,
 	fileManagerSvc *filemanager.Service,
 	baseURL *baseurl.BaseURL,
 	identityFederation *identityfederation.Issuer,
 	awsConnectorInstall cloudaws.ConnectorInstallConfig,
 	gcpConnectorInstall cloudgcp.ConnectorInstallConfig,
 	azureConnectorInstall cloudazure.ConnectorInstallConfig,
+	customDomainCname string,
+	slackbotInstallations *slackchannel.InstallationService,
+	slackDestinations SlackDestinations,
 ) *chi.Mux {
 	logger = logger.Named("mcp.v1")
 
@@ -88,6 +94,7 @@ func NewMux(
 		iamSvc:                iamSvc,
 		accessReview:          accessReviewSvc,
 		cookieBanner:          cookieBannerSvc,
+		employeePortal:        employeePortalSvc,
 		riskManagement:        riskManagementSvc,
 		itamSvc:               itamSvc,
 		task:                  taskSvc,
@@ -99,12 +106,27 @@ func NewMux(
 		awsConnectorInstall:   awsConnectorInstall,
 		gcpConnectorInstall:   gcpConnectorInstall,
 		azureConnectorInstall: azureConnectorInstall,
+		customDomainCname:     customDomainCname,
+		slackbotInstallations: slackbotInstallations,
+		slackDestinations:     slackDestinations,
 	}
 
-	mcpServer := server.New(resolver, mcpgenmcp.WithRecoverFunc(mcputils.NewRecoverFunc(logger)))
+	// Tools are registered once for this process, so clients should not
+	// listen for list changes. Logging is omitted because it is deprecated,
+	// and a non-nil Capabilities value replaces the SDK default that would
+	// advertise it.
+	mcpServer := server.New(
+		resolver,
+		mcpgenmcp.WithRecoverFunc(mcpx.NewRecoverFunc(logger)),
+		mcpgenmcp.WithServerOptions(&mcp.ServerOptions{
+			Capabilities: &mcp.ServerCapabilities{
+				Tools: &mcp.ToolCapabilities{ListChanged: false},
+			},
+		}),
+	)
 
-	mcpServer.AddReceivingMiddleware(mcputils.LoggingMiddleware(logger))
-	mcpServer.AddReceivingMiddleware(mcputils.ListToolsCacheMiddleware(5 * time.Minute))
+	mcpServer.AddReceivingMiddleware(mcpx.LoggingMiddleware(logger))
+	mcpServer.AddReceivingMiddleware(mcpx.ListToolsCacheMiddleware(5 * time.Minute))
 
 	getServer := func(r *http.Request) *mcp.Server { return mcpServer }
 	eventStore := mcp.NewMemoryEventStore(nil)
@@ -115,12 +137,11 @@ func NewMux(
 			Stateless: true,
 			// SessionTimeout: 30 * time.Minute,
 			EventStore: eventStore,
-			Logger:     nil, // TODO put logger here
+			Logger:     mcpx.NewSlogLogger(logger.Named("transport")),
 		},
 	)
 
 	r := chi.NewMux()
-	r.Use(authn.NewAPIKeyMiddleware(iamSvc, tokenSecret))
 	r.Use(authn.NewOAuth2AccessTokenMiddleware(iamSvc))
 	r.Use(authn.NewIdentityPresenceMiddleware(baseURL))
 	r.Handle("/", handler)
@@ -138,6 +159,22 @@ func UnwrapOmittable[T any](field mcpgenmcp.Omittable[T]) *T {
 	value, _ := field.Value()
 
 	return &value
+}
+
+// replaceInternalControlIDs turns an omittable nullable internal control list
+// into the task service's replace-or-omit pointer. An unset field leaves links
+// unchanged. A null or empty list clears them.
+func replaceInternalControlIDs(ids **[]gid.GID) *[]gid.GID {
+	if ids == nil {
+		return nil
+	}
+
+	if *ids == nil {
+		empty := []gid.GID{}
+		return &empty
+	}
+
+	return *ids
 }
 
 func optionalIntSlice(values *[]any) (*[]int, error) {

@@ -54,8 +54,8 @@
     "description": "Choisissez les référentiels, engagements et références affichés sur la page d’accueil."
   },
   "rightRequestsPage": {
-    "title": "Demandes de droits",
-    "description": "Permettez aux visiteurs de soumettre des demandes de droits sur le portail."
+    "title": "Demandes de confidentialité",
+    "description": "Permettez aux visiteurs de soumettre des demandes de confidentialité concernant leurs données personnelles."
   },
   "accessPage": {
     "description": "Ajoutez des personnes au portail, ou attendez qu’elles se connectent pour demander des documents ou accepter un NDA."
@@ -239,7 +239,10 @@
     },
     "noExpiry": "Aucune expiration",
     "untitled": "Sans titre",
+    "noFrameworks": "Aucun référentiel",
     "states": {
+      "to_book": "À réserver",
+      "audit_booked": "Audit réservé",
       "not_started": "Non commencé",
       "in_progress": "En cours",
       "completed": "Terminé",
@@ -515,8 +518,8 @@
       "disabledHint": "Activez d’abord votre portail de conformité pour permettre l’indexation par les moteurs de recherche"
     },
     "rightsRequests": {
-      "title": "Demandes de droits",
-      "description": "Permettez aux visiteurs de soumettre des demandes relatives aux droits des personnes concernées sur votre portail de conformité"
+      "title": "Demandes de confidentialité",
+      "description": "Permettez aux visiteurs de soumettre des demandes de confidentialité concernant leurs données personnelles sur votre portail de conformité"
     }
   },
   "domainsSection": {
@@ -529,22 +532,18 @@
     "notInstalledTitle": "Bot Slack non installé",
     "description": "Choisissez où envoyer les demandes d’accès à ce portail de conformité.",
     "notInstalled": "Installez l’application Slack Probo depuis les paramètres de l’organisation avant de choisir un canal.",
-    "loginRequired": {
-      "title": "L’accès Slack nécessite /probot login",
-      "description": "Chaque relecteur doit exécuter <cmd>/probot login</cmd> dans Slack pour lier son compte Probo avant de pouvoir traiter les demandes d’accès."
-    },
     "channel": {
       "label": "Canal",
       "placeholder": "Sélectionner un canal",
-      "help": "Invitez @Probo dans un canal avant de le sélectionner.",
-      "emptyTitle": "Aucun canal Slack pour le moment",
-      "emptyDescription": "Dans Slack, invitez @Probo dans un canal, puis rouvrez cette liste."
+      "loadMore": "Afficher plus",
+      "loadError": "Impossible de charger les canaux Slack.",
+      "emptyTitle": "En attente que vous invitiez @Probo dans un canal",
+      "emptyDescription": "@Probo n’a encore été invité dans aucun canal."
     },
     "actions": {
       "clear": "Effacer",
       "install": "Installer",
-      "refresh": "Actualiser",
-      "loadingMore": "Chargement…"
+      "refresh": "Actualiser"
     }
   },
   "externalUrls": {

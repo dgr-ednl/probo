@@ -22,15 +22,15 @@ package accessreview
 
 import (
 	"context"
+	"errors"
 	"fmt"
-	"net/http"
 	"strings"
 	"time"
 
 	"go.gearno.de/kit/pg"
 	"go.probo.inc/probo/pkg/accessreview/drivers"
-	"go.probo.inc/probo/pkg/connector"
-	"go.probo.inc/probo/pkg/connector/provider"
+	"go.probo.inc/probo/pkg/connectorprotocol"
+	"go.probo.inc/probo/pkg/connectorprotocol/provider"
 	"go.probo.inc/probo/pkg/coredata"
 	"go.probo.inc/probo/pkg/gid"
 )
@@ -41,6 +41,10 @@ import (
 // also walk a long audit log.
 const sourceFetchTimeout = 2 * time.Minute
 
+var (
+	errCampaignNotInProgress = errors.New("campaign is not in progress")
+)
+
 // FetchSource pulls accounts from a single campaign source snapshot and upserts
 // access entries against that snapshot.
 func (s *Service) FetchSource(
@@ -50,6 +54,12 @@ func (s *Service) FetchSource(
 	campaignSource *coredata.AccessReviewCampaignSource,
 ) (int, error) {
 	fetchedCount := 0
+
+	// Best effort: a cancel committing after this check is caught by the
+	// share-locked status check before the entries are written.
+	if campaign.Status != coredata.AccessReviewCampaignStatusInProgress {
+		return 0, errCampaignNotInProgress
+	}
 
 	if campaignSource.AccessReviewSourceID == nil {
 		return 0, fmt.Errorf("cannot fetch source %s: the access source no longer exists", campaignSource.ID)
@@ -76,7 +86,8 @@ func (s *Service) FetchSource(
 
 			driver, err = s.resolveDriver(ctx, tx, scope, source)
 			if err != nil {
-				return fmt.Errorf("cannot resolve driver for source %s: %w", source.Name, err)
+				// Commit a refreshed token anyway: rotated refresh tokens are single-use.
+				return pg.NoRollback(fmt.Errorf("cannot resolve driver for source %s: %w", source.Name, err))
 			}
 
 			return nil
@@ -100,6 +111,21 @@ func (s *Service) FetchSource(
 	err = s.pg.WithTx(
 		ctx,
 		func(ctx context.Context, conn pg.Tx) error {
+			// A share lock orders this write against CancelCampaign without
+			// serializing the other sources' writes.
+			current := &coredata.AccessReviewCampaign{ID: campaign.ID}
+			if err := current.LockForShare(ctx, conn, scope); err != nil {
+				return fmt.Errorf("cannot lock campaign for share: %w", err)
+			}
+
+			if err := current.LoadByID(ctx, conn, scope, campaign.ID); err != nil {
+				return fmt.Errorf("cannot load campaign: %w", err)
+			}
+
+			if current.Status != coredata.AccessReviewCampaignStatusInProgress {
+				return errCampaignNotInProgress
+			}
+
 			now := time.Now()
 
 			for _, account := range accounts {
@@ -156,59 +182,6 @@ func normalizeAccountKey(email, externalID string) string {
 	return emailKey
 }
 
-// oauthClient returns an HTTP client for an OAuth2 connection, using
-// RefreshableClient when a refresh config is available for the provider.
-func oauthClient(
-	ctx context.Context,
-	connectorRegistry *connector.Registry,
-	conn *connector.OAuth2Connection,
-	provider coredata.ConnectorProvider,
-) (*http.Client, error) {
-	refreshCfg := connectorRegistry.GetOAuth2RefreshConfig(string(provider))
-	if refreshCfg != nil {
-		return conn.RefreshableClient(ctx, *refreshCfg)
-	}
-
-	return conn.Client(ctx)
-}
-
-// buildHTTPClient returns an HTTP client for the given connection.
-// For OAuth2 connections it delegates to oauthClient so that token refresh
-// is handled transparently. For API-key connections it overlays a
-// Probo-held key onto a copy when the provider is managed, so the loaded
-// row is never mutated. Other connection types use the standard Client
-// method.
-func buildHTTPClient(
-	ctx context.Context,
-	connectorRegistry *connector.Registry,
-	providerRegistry *provider.Registry,
-	provider coredata.ConnectorProvider,
-	conn connector.HTTPConnection,
-) (*http.Client, error) {
-	if err := connectorRegistry.ConfigureConnection(string(provider), conn); err != nil {
-		return nil, err
-	}
-
-	if oauth2Conn, ok := conn.(*connector.OAuth2Connection); ok {
-		return oauthClient(ctx, connectorRegistry, oauth2Conn, provider)
-	}
-
-	apiKeyConn, ok := conn.(*connector.APIKeyConnection)
-	if !ok {
-		return conn.Client(ctx)
-	}
-
-	key, err := providerRegistry.APIKeyFor(provider, apiKeyConn)
-	if err != nil {
-		return nil, fmt.Errorf("cannot resolve API key for %s connector: %w", provider, err)
-	}
-
-	prepared := *apiKeyConn
-	prepared.APIKey = key
-
-	return prepared.Client(ctx)
-}
-
 // resolveDriver creates a Driver for the given AccessReviewSource based on
 // connector_account_id (null = CSV or built-in, set = connector-backed).
 func (s *Service) resolveDriver(
@@ -245,12 +218,12 @@ func (s *Service) resolveDriver(
 	// The connection decides which credential the driver can be built from, so
 	// it decides which factory runs. A protocol added later without a factory
 	// lands in the default arm and fails loudly rather than fetching nothing.
-	switch conn := dbConnector.Connection.(type) {
-	case *connector.WorkloadIdentityConnection:
-		return s.newCloudDriver(ctx, tx, scope, reg, dbConnector, source)
+	switch dbConnector.Connection.(type) {
+	case *connectorprotocol.WorkloadIdentityConnection:
+		return s.newCloudDriver(ctx, reg, dbConnector, account.ExternalAccountID)
 
-	case connector.HTTPConnection:
-		return s.newHTTPDriver(ctx, tx, scope, reg, dbConnector, conn)
+	case connectorprotocol.HTTPConnection:
+		return s.newHTTPDriver(ctx, tx, scope, reg, dbConnector)
 
 	default:
 		return nil, fmt.Errorf(
@@ -264,22 +237,11 @@ func (s *Service) resolveDriver(
 // cloud session rather than an HTTP client.
 func (s *Service) newCloudDriver(
 	ctx context.Context,
-	tx pg.Tx,
-	scope coredata.Scoper,
 	reg *provider.Registration,
 	dbConnector *coredata.Connector,
-	source *coredata.AccessReviewSource,
+	externalAccountID string,
 ) (drivers.Driver, error) {
-	if source.ConnectorAccountID == nil {
-		return nil, fmt.Errorf("cannot resolve driver: source %s has no connector account", source.ID)
-	}
-
-	account := &coredata.ConnectorAccount{}
-	if err := account.LoadByID(ctx, tx, scope, *source.ConnectorAccountID); err != nil {
-		return nil, fmt.Errorf("cannot load connector account %s: %w", *source.ConnectorAccountID, err)
-	}
-
-	session, err := s.OpenSession(ctx, dbConnector, account.ExternalAccountID)
+	session, err := s.OpenSession(ctx, dbConnector, externalAccountID)
 	if err != nil {
 		return nil, err
 	}
@@ -295,23 +257,23 @@ func (s *Service) newHTTPDriver(
 	scope coredata.Scoper,
 	reg *provider.Registration,
 	dbConnector *coredata.Connector,
-	conn connector.HTTPConnection,
 ) (drivers.Driver, error) {
 	if reg.NewDriver == nil {
 		return nil, fmt.Errorf("cannot resolve driver: provider %q registers no driver", dbConnector.Provider)
 	}
 
+	oauth2Conn := connectorprotocol.OAuth2ConnectionOf(dbConnector.Connection)
+
 	var tokenBefore string
-	if oauth2Conn, ok := conn.(*connector.OAuth2Connection); ok {
+	if oauth2Conn != nil {
 		tokenBefore = oauth2Conn.AccessToken
 	}
 
-	httpClient, err := buildHTTPClient(
+	httpClient, err := provider.HTTPClient(
 		ctx,
 		s.connectorRegistry,
 		s.providerRegistry,
-		reg.Provider,
-		conn,
+		dbConnector,
 	)
 	if err != nil {
 		return nil, fmt.Errorf("cannot create HTTP client for %s connector: %w", reg.Provider, err)
@@ -319,14 +281,12 @@ func (s *Service) newHTTPDriver(
 
 	// Persist the refreshed token back to the database so subsequent
 	// calls (and other workers) use the updated credentials. Providers
-	// that rotate refresh tokens (HubSpot, DocuSign) will fail on the
+	// that rotate refresh tokens (HubSpot, DocuSign, Slack) will fail on the
 	// next poll if the old refresh token is reused.
-	if oauth2Conn, ok := conn.(*connector.OAuth2Connection); ok {
-		if oauth2Conn.AccessToken != tokenBefore {
-			dbConnector.UpdatedAt = time.Now()
-			if err := dbConnector.Update(ctx, tx, scope, s.encryptionKey); err != nil {
-				return nil, fmt.Errorf("cannot persist refreshed token for connector %s: %w", dbConnector.ID, err)
-			}
+	if oauth2Conn != nil && oauth2Conn.AccessToken != tokenBefore {
+		dbConnector.UpdatedAt = time.Now()
+		if err := dbConnector.UpdateConnection(ctx, tx, scope, s.encryptionKey); err != nil {
+			return nil, fmt.Errorf("cannot persist refreshed token for connector %s: %w", dbConnector.ID, err)
 		}
 	}
 

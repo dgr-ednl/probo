@@ -34,7 +34,10 @@ import * as trackerPattern from './trackerPattern';
 import * as datum from './datum';
 import * as device from './device';
 import * as document from './document';
+import * as documentComment from './documentComment';
+import * as documentSuggestion from './documentSuggestion';
 import * as dpia from './dpia';
+import * as employeePortal from './employeePortal';
 import * as evidence from './evidence';
 import * as execute from './execute';
 import * as finding from './finding';
@@ -56,6 +59,7 @@ import * as taskComment from './taskComment';
 import * as taskActivity from './taskActivity';
 import * as tia from './tia';
 import * as compliancePortal from './compliancePortal';
+import * as attachment from './attachment';
 import * as connector from './connector';
 import * as thirdParty from './thirdParty';
 import * as webhook from './webhook';
@@ -67,7 +71,10 @@ export interface ResourceModule {
 
 export interface OperationModule {
 	description: INodeProperties[];
-	execute: (this: IExecuteFunctions, itemIndex: number) => Promise<INodeExecutionData>;
+	execute: (
+		this: IExecuteFunctions,
+		itemIndex: number,
+	) => Promise<INodeExecutionData | INodeExecutionData[]>;
 }
 
 export const resources: Record<string, ResourceModule> = {
@@ -79,6 +86,8 @@ export const resources: Record<string, ResourceModule> = {
 	auditLog: auditLog as ResourceModule,
 	businessFunction: businessFunction as ResourceModule,
 	control: control as ResourceModule,
+	connector: connector as ResourceModule,
+	attachment: attachment as ResourceModule,
 	cookieBanner: cookieBanner as ResourceModule,
 	cookieCategory: cookieCategory as ResourceModule,
 	cookieConsentRecord: cookieConsentRecord as ResourceModule,
@@ -86,7 +95,10 @@ export const resources: Record<string, ResourceModule> = {
 	datum: datum as ResourceModule,
 	device: device as ResourceModule,
 	document: document as ResourceModule,
+	documentComment: documentComment as ResourceModule,
+	documentSuggestion: documentSuggestion as ResourceModule,
 	dpia: dpia as ResourceModule,
+	employeePortal: employeePortal as ResourceModule,
 	evidence: evidence as ResourceModule,
 	execute: execute as ResourceModule,
 	finding: finding as ResourceModule,
@@ -108,7 +120,6 @@ export const resources: Record<string, ResourceModule> = {
 	treatmentPlan: treatmentPlan as ResourceModule,
 	tia: tia as ResourceModule,
 	compliancePortal: compliancePortal as ResourceModule,
-	connector: connector as ResourceModule,
 	thirdParty: thirdParty as ResourceModule,
 	webhook: webhook as ResourceModule,
 };

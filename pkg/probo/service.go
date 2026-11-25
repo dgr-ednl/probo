@@ -28,8 +28,9 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/s3"
 	"go.gearno.de/kit/log"
 	"go.gearno.de/kit/pg"
+	"go.probo.inc/probo/pkg/collaboration"
 	"go.probo.inc/probo/pkg/connector"
-	"go.probo.inc/probo/pkg/connector/provider"
+	"go.probo.inc/probo/pkg/connectorprotocol"
 	"go.probo.inc/probo/pkg/coredata"
 	"go.probo.inc/probo/pkg/crypto/cipher"
 	"go.probo.inc/probo/pkg/esign"
@@ -78,15 +79,14 @@ type (
 		bucket                                string
 		encryptionKey                         cipher.EncryptionKey
 		baseURL                               string
-		tokenSecret                           string
 		llmClient                             *llm.Client
 		llmConfig                             LLMConfig
 		html2pdfConverter                     *html2pdf.Converter
 		fileManager                           *filemanager.Service
 		logger                                *log.Logger
 		esign                                 *esign.Service
-		connectorRegistry                     *connector.Registry
-		invitationTokenValidity               time.Duration
+		connectorRegistry                     *connectorprotocol.Registry
+		Collaboration                         *collaboration.Service
 		Frameworks                            *FrameworkService
 		InternalControls                      *InternalControlService
 		Evidences                             *EvidenceService
@@ -101,7 +101,7 @@ type (
 		ThirdPartyContacts                    *ThirdPartyContactService
 		ThirdPartyDataPrivacyAgreements       *ThirdPartyDataPrivacyAgreementService
 		ThirdPartyServices                    *ThirdPartyServiceService
-		Connectors                            *ConnectorService
+		Connectors                            *connector.Service
 		Assets                                *AssetService
 		Data                                  *DatumService
 		Audits                                *AuditService
@@ -129,7 +129,6 @@ func NewService(
 	s3Client *s3.Client,
 	bucket string,
 	baseURL string,
-	tokenSecret string,
 	llmClient *llm.Client,
 	llmConfig LLMConfig,
 	html2pdfConverter *html2pdf.Converter,
@@ -137,9 +136,9 @@ func NewService(
 	logger *log.Logger,
 	iamService *iam.Service,
 	esignService *esign.Service,
-	connectorRegistry *connector.Registry,
-	providerRegistry *provider.Registry,
-	invitationTokenValidity time.Duration,
+	collaborationService *collaboration.Service,
+	connectorsService *connector.Service,
+	connectorRegistry *connectorprotocol.Registry,
 ) (*Service, error) {
 	if bucket == "" {
 		return nil, fmt.Errorf("bucket is required")
@@ -148,20 +147,19 @@ func NewService(
 	iamService.Authorizer.RegisterPolicySet(ProboPolicySet())
 
 	svc := &Service{
-		pg:                      pgClient,
-		s3:                      s3Client,
-		bucket:                  bucket,
-		encryptionKey:           encryptionKey,
-		baseURL:                 baseURL,
-		tokenSecret:             tokenSecret,
-		llmClient:               llmClient,
-		llmConfig:               llmConfig,
-		html2pdfConverter:       html2pdfConverter,
-		fileManager:             fileManagerService,
-		logger:                  logger,
-		esign:                   esignService,
-		connectorRegistry:       connectorRegistry,
-		invitationTokenValidity: invitationTokenValidity,
+		pg:                pgClient,
+		s3:                s3Client,
+		bucket:            bucket,
+		encryptionKey:     encryptionKey,
+		baseURL:           baseURL,
+		llmClient:         llmClient,
+		llmConfig:         llmConfig,
+		html2pdfConverter: html2pdfConverter,
+		fileManager:       fileManagerService,
+		logger:            logger,
+		esign:             esignService,
+		connectorRegistry: connectorRegistry,
+		Collaboration:     collaborationService,
 	}
 
 	svc.Frameworks = &FrameworkService{
@@ -185,16 +183,13 @@ func NewService(
 	}
 	svc.ThirdParties = &ThirdPartyService{svc: svc}
 	svc.Documents = &DocumentService{
-		svc:                     svc,
-		html2pdfConverter:       html2pdfConverter,
-		invitationTokenValidity: invitationTokenValidity,
-		tokenSecret:             tokenSecret,
+		svc:               svc,
+		collaboration:     collaborationService,
+		html2pdfConverter: html2pdfConverter,
 	}
 	svc.DocumentApprovals = &DocumentApprovalService{
-		svc:                     svc,
-		html2pdfConverter:       html2pdfConverter,
-		invitationTokenValidity: invitationTokenValidity,
-		tokenSecret:             tokenSecret,
+		svc:               svc,
+		html2pdfConverter: html2pdfConverter,
 	}
 	svc.Organizations = &OrganizationService{
 		svc: svc,
@@ -215,7 +210,7 @@ func NewService(
 	svc.ThirdPartyContacts = &ThirdPartyContactService{svc: svc}
 	svc.ThirdPartyDataPrivacyAgreements = &ThirdPartyDataPrivacyAgreementService{svc: svc}
 	svc.ThirdPartyServices = &ThirdPartyServiceService{svc: svc}
-	svc.Connectors = &ConnectorService{svc: svc, providerRegistry: providerRegistry}
+	svc.Connectors = connectorsService
 	svc.Assets = &AssetService{svc: svc}
 	svc.Data = &DatumService{svc: svc}
 	svc.Audits = &AuditService{svc: svc}
@@ -238,7 +233,7 @@ func NewService(
 }
 
 func (s *Service) processExportJob(ctx context.Context, exportJob *coredata.ExportJob) error {
-	scope := coredata.NewScope(exportJob.ID.TenantID())
+	scope := coredata.NewScope(exportJob.ID.TenantID(), gid.Nil)
 
 	var exportService ExportService
 
@@ -311,7 +306,7 @@ func (s *Service) lockExportJob(ctx context.Context) (*coredata.ExportJob, error
 				return fmt.Errorf("cannot load next pending export job: %w", err)
 			}
 
-			scope = coredata.NewScope(exportJob.ID.TenantID())
+			scope = coredata.NewScope(exportJob.ID.TenantID(), gid.Nil)
 
 			if err := exportJob.MarkProcessing(ctx, tx, scope); err != nil {
 				return fmt.Errorf("cannot update %s export job: %w", exportJob.Type, err)
@@ -336,7 +331,7 @@ func (s *Service) commitFailedExport(ctx context.Context, exportJob *coredata.Ex
 	return s.pg.WithTx(
 		ctx,
 		func(ctx context.Context, tx pg.Tx) error {
-			scope := coredata.NewScope(exportJob.ID.TenantID())
+			scope := coredata.NewScope(exportJob.ID.TenantID(), gid.Nil)
 			if err := exportJob.UpdateIfStatus(ctx, tx, scope, coredata.ExportJobStatusProcessing); err != nil {
 				return fmt.Errorf("cannot update %s export job: %w", exportJob.Type, err)
 			}
@@ -353,7 +348,7 @@ func (s *Service) commitSuccessfulExport(ctx context.Context, exportJob *coredat
 	return s.pg.WithTx(
 		ctx,
 		func(ctx context.Context, tx pg.Tx) error {
-			scope := coredata.NewScope(exportJob.ID.TenantID())
+			scope := coredata.NewScope(exportJob.ID.TenantID(), gid.Nil)
 			if err := exportJob.UpdateIfStatus(ctx, tx, scope, coredata.ExportJobStatusProcessing); err != nil {
 				return fmt.Errorf("cannot update %s export job: %w", exportJob.Type, err)
 			}

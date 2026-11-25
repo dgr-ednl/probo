@@ -23,10 +23,19 @@ import type { ReactNode } from "react";
 interface ExampleShellProps {
   title: string;
   description: ReactNode;
+  siblingHref?: string | null;
   children: ReactNode;
 }
 
-export function ExampleShell({ title, description, children }: ExampleShellProps) {
+function siblingHost(href: string): string {
+  try {
+    return new URL(href).host;
+  } catch {
+    return href;
+  }
+}
+
+export function ExampleShell({ title, description, siblingHref, children }: ExampleShellProps) {
   return (
     <div
       style={{
@@ -48,6 +57,11 @@ export function ExampleShell({ title, description, children }: ExampleShellProps
         <div>
           <h1 style={{ margin: "0 0 4px" }}>{title}</h1>
           <p style={{ color: "#666", margin: 0 }}>{description}</p>
+          {siblingHref != null && siblingHref !== "" && (
+            <p style={{ margin: "8px 0 0" }}>
+              <a href={siblingHref}>Sibling site ({siblingHost(siblingHref)})</a>
+            </p>
+          )}
         </div>
         <probo-settings-link
           style={{
@@ -66,6 +80,31 @@ export function ExampleShell({ title, description, children }: ExampleShellProps
           Cookie settings
         </probo-settings-link>
       </header>
+
+      <div
+        style={{
+          position: "relative",
+          marginBottom: 24,
+          paddingBottom: "56.25%",
+          height: 0,
+        }}
+      >
+        <iframe
+          data-cookie-consent="advertising"
+          data-src="https://www.youtube.com/embed/4kHl4FoK1Ys"
+          title="Modern Talking - You're My Heart, You're My Soul"
+          style={{
+            position: "absolute",
+            top: 0,
+            left: 0,
+            width: "100%",
+            height: "100%",
+            border: 0,
+          }}
+          allow="accelerometer; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
+          allowFullScreen
+        />
+      </div>
 
       {children}
     </div>

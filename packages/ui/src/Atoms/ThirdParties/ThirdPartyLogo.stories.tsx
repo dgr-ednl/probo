@@ -51,3 +51,33 @@ export const Attio: Story = {
     thirdParty: "ATTIO",
   },
 };
+
+export const PlanetScale: Story = {
+  args: {
+    thirdParty: "PLANETSCALE",
+  },
+};
+
+export const Front: Story = {
+  args: {
+    thirdParty: "FRONT",
+  },
+};
+
+export const ElasticCloud: Story = {
+  args: {
+    thirdParty: "ELASTIC_CLOUD",
+  },
+};
+
+export const Daytona: Story = {
+  args: {
+    thirdParty: "DAYTONA",
+  },
+};
+
+export const UniFi: Story = {
+  args: {
+    thirdParty: "UNIFI",
+  },
+};

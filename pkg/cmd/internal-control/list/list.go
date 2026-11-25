@@ -21,7 +21,6 @@
 package list
 
 import (
-	"encoding/json"
 	"fmt"
 
 	"github.com/spf13/cobra"
@@ -30,7 +29,7 @@ import (
 )
 
 const listQuery = `
-query($id: ID!, $first: Int, $after: CursorKey, $orderBy: InternalControlOrder, $filter: InternalControlFilter) {
+query InternalControlList($id: ID!, $first: Int, $after: CursorKey, $orderBy: InternalControlOrder, $filter: InternalControlFilter) {
   node(id: $id) {
     __typename
     ... on Organization {
@@ -67,12 +66,16 @@ type internalControl struct {
 
 func NewCmdList(f *cmdutil.Factory) *cobra.Command {
 	var (
-		flagOrg      string
-		flagLimit    int
-		flagOrderBy  string
-		flagOrderDir string
-		flagFilter   string
-		flagOutput   *string
+		flagOrg                    string
+		flagLimit                  int
+		flagAfter                  string
+		flagOrderBy                string
+		flagOrderDir               string
+		flagFilter                 string
+		flagImplementationStatuses []string
+		flagOwner                  string
+		flagNeedsAttention         bool
+		flagOutput                 *string
 	)
 
 	cmd := &cobra.Command{
@@ -86,37 +89,28 @@ func NewCmdList(f *cmdutil.Factory) *cobra.Command {
   prb internal-control list --filter "encryption"
 
   # List internal controls sorted by name
-  prb internal-control ls --order-by NAME --json`,
+  prb internal-control ls --order-by NAME --json
+
+  # List controls that need attention, owned by one profile
+  prb internal-control list --needs-attention --owner <profile-id>`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if err := cmdutil.ValidateOutputFlag(flagOutput); err != nil {
 				return err
 			}
 
-			cfg, err := f.Config()
+			if err := cmdutil.ValidateLimit(flagLimit); err != nil {
+				return err
+			}
+
+			client, hc, err := f.GraphQLClient(cmdutil.ConsoleEndpoint)
 			if err != nil {
 				return err
 			}
 
-			host, hc, err := cfg.DefaultHost()
+			flagOrg, err = cmdutil.ResolveOrganization(flagOrg, hc.Organization)
 			if err != nil {
 				return err
-			}
-
-			client := api.NewClient(
-				host,
-				hc.Token,
-				"/api/console/v1/graphql",
-				cfg.HTTPTimeoutDuration(),
-				cmdutil.TokenRefreshOption(cfg, host, hc),
-			)
-
-			if flagOrg == "" {
-				flagOrg = hc.Organization
-			}
-
-			if flagOrg == "" {
-				return fmt.Errorf("organization is required; pass --org or set a default with 'prb auth login'")
 			}
 
 			variables := map[string]any{
@@ -124,7 +118,7 @@ func NewCmdList(f *cmdutil.Factory) *cobra.Command {
 			}
 
 			if flagOrderBy != "" {
-				if err := cmdutil.ValidateEnum("order-by", flagOrderBy, []string{"CREATED_AT", "NAME"}); err != nil {
+				if err := cmdutil.ValidateEnum("order-by", flagOrderBy, []string{"CREATED_AT", "NAME", "NEXT_DUE"}); err != nil {
 					return err
 				}
 
@@ -134,91 +128,96 @@ func NewCmdList(f *cmdutil.Factory) *cobra.Command {
 				}
 			}
 
+			filter := map[string]any{}
 			if flagFilter != "" {
-				variables["filter"] = map[string]any{
-					"query": flagFilter,
-				}
+				filter["query"] = flagFilter
 			}
 
-			internalControls, totalCount, err := api.Paginate(
+			if len(flagImplementationStatuses) > 0 {
+				if err := cmdutil.ValidateEnum(
+					"implementation-status",
+					flagImplementationStatuses[0],
+					[]string{"NOT_IMPLEMENTED", "IN_PROGRESS", "IMPLEMENTED", "OPERATING"},
+				); err != nil {
+					return err
+				}
+
+				for _, status := range flagImplementationStatuses[1:] {
+					if err := cmdutil.ValidateEnum(
+						"implementation-status",
+						status,
+						[]string{"NOT_IMPLEMENTED", "IN_PROGRESS", "IMPLEMENTED", "OPERATING"},
+					); err != nil {
+						return err
+					}
+				}
+
+				filter["implementationStatuses"] = flagImplementationStatuses
+			}
+
+			if flagOwner != "" {
+				filter["ownerId"] = flagOwner
+			}
+
+			if flagNeedsAttention {
+				filter["needsAttention"] = true
+			}
+
+			if len(filter) > 0 {
+				variables["filter"] = filter
+			}
+
+			internalControls, totalCount, nextCursor, err := api.Paginate(
 				client,
 				listQuery,
 				variables,
 				flagLimit,
-				func(data json.RawMessage) (*api.Connection[internalControl], error) {
-					var resp struct {
-						Node *struct {
-							Typename         string                          `json:"__typename"`
-							InternalControls api.Connection[internalControl] `json:"internalControls"`
-						} `json:"node"`
-					}
-					if err := json.Unmarshal(data, &resp); err != nil {
-						return nil, err
-					}
-
-					if resp.Node == nil {
-						return nil, fmt.Errorf("organization %s not found", flagOrg)
-					}
-
-					if resp.Node.Typename != "Organization" {
-						return nil, fmt.Errorf("expected Organization node, got %s", resp.Node.Typename)
-					}
-
-					return &resp.Node.InternalControls, nil
-				},
+				flagAfter,
+				api.NodeConnection[internalControl]("internalControls", "Organization", fmt.Sprintf("organization %s not found", flagOrg)),
 			)
 			if err != nil {
 				return err
 			}
 
-			if *flagOutput == cmdutil.OutputJSON {
-				return cmdutil.PrintJSON(f.IOStreams.Out, internalControls)
-			}
+			return cmdutil.PrintList(
+				f.IOStreams,
+				*flagOutput,
+				internalControls,
+				totalCount,
+				cmdutil.ListView[internalControl]{
+					Empty:      "No internal controls found.",
+					Noun:       "internal controls",
+					NextCursor: nextCursor,
+					Headers:    []string{"ID", "CODE", "NAME", "CATEGORY", "STATUS", "STATE"},
+					Row: func(m internalControl) ([]string, error) {
+						code := ""
+						if m.Code != nil {
+							code = *m.Code
+						}
 
-			if len(internalControls) == 0 {
-				_, _ = fmt.Fprintln(f.IOStreams.Out, "No internal controls found.")
-				return nil
-			}
-
-			rows := make([][]string, 0, len(internalControls))
-			for _, m := range internalControls {
-				code := ""
-				if m.Code != nil {
-					code = *m.Code
-				}
-
-				rows = append(rows, []string{
-					m.ID,
-					code,
-					m.Name,
-					m.Category,
-					m.ImplementationStatus,
-					m.State,
-				})
-			}
-
-			t := cmdutil.NewTable("ID", "CODE", "NAME", "CATEGORY", "STATUS", "STATE").Rows(rows...)
-
-			_, _ = fmt.Fprintln(f.IOStreams.Out, t)
-
-			if totalCount > len(internalControls) {
-				_, _ = fmt.Fprintf(
-					f.IOStreams.ErrOut,
-					"\nShowing %d of %d internal controls\n",
-					len(internalControls),
-					totalCount,
-				)
-			}
-
-			return nil
+						return []string{
+							m.ID,
+							code,
+							m.Name,
+							m.Category,
+							m.ImplementationStatus,
+							m.State,
+						}, nil
+					},
+				},
+			)
 		},
 	}
 
-	cmd.Flags().StringVar(&flagOrg, "org", "", "Organization ID")
+	cmdutil.AddOrganizationFlag(cmd, &flagOrg, "Organization ID")
 	cmd.Flags().IntVarP(&flagLimit, "limit", "L", 30, "Maximum number of internal controls to list")
-	cmd.Flags().StringVar(&flagOrderBy, "order-by", "", "Order by field (CREATED_AT, NAME)")
-	cmd.Flags().StringVar(&flagOrderDir, "order-direction", "DESC", "Sort direction (ASC, DESC)")
-	cmd.Flags().StringVarP(&flagFilter, "filter", "q", "", "Filter internal controls by search query")
+	cmdutil.AddAfterFlag(cmd, &flagAfter)
+	cmd.Flags().StringVar(&flagOrderBy, "order-by", "", "Order by field (CREATED_AT, NAME, NEXT_DUE)")
+	cmdutil.AddOrderDirectionFlag(cmd, &flagOrderDir, "DESC")
+	cmd.Flags().StringVarP(&flagFilter, "filter", "q", "", "Filter internal controls by name or code")
+	cmd.Flags().StringArrayVar(&flagImplementationStatuses, "implementation-status", nil, "Filter by implementation status (repeatable)")
+	cmd.Flags().StringVar(&flagOwner, "owner", "", "Filter by owner profile ID")
+	cmd.Flags().BoolVar(&flagNeedsAttention, "needs-attention", false, "Only controls that are not implemented or overdue")
 	flagOutput = cmdutil.AddOutputFlag(cmd)
 
 	return cmd

@@ -24,7 +24,7 @@ import (
 	"encoding/json"
 	"fmt"
 
-	"go.probo.inc/probo/pkg/connector"
+	"go.probo.inc/probo/pkg/connectorprotocol"
 )
 
 const (
@@ -37,6 +37,15 @@ type (
 	SlackConnectorSettings struct {
 		Channel   string `json:"channel,omitempty"`
 		ChannelID string `json:"channel_id,omitempty"`
+	}
+
+	LinearSyncConnectorSettings struct {
+		DefaultTeamID        string `json:"default_team_id,omitempty"`
+		DefaultTeamName      string `json:"default_team_name,omitempty"`
+		DefaultTeamKey       string `json:"default_team_key,omitempty"`
+		LinearOrganizationID string `json:"linear_organization_id,omitempty"`
+		LinearAppActorID     string `json:"linear_app_actor_id,omitempty"`
+		ImportNewIssues      bool   `json:"import_new_issues,omitempty"`
 	}
 
 	TallyConnectorSettings struct {
@@ -89,7 +98,27 @@ type (
 	}
 
 	AsanaConnectorSettings struct {
-		WorkspaceGID string `json:"workspace_gid"`
+		WorkspaceGID       string                                 `json:"workspace_gid"`
+		DefaultProjectGID  string                                 `json:"default_project_gid,omitempty"`
+		DefaultProjectName string                                 `json:"default_project_name,omitempty"`
+		ImportNewTasks     bool                                   `json:"import_new_tasks,omitempty"`
+		Webhooks           map[string]AsanaWebhookRegistration    `json:"webhooks,omitempty"`
+		Mappings           map[string]AsanaProjectMappingSettings `json:"mappings,omitempty"`
+	}
+
+	// Secret is ciphertext, base64-encoded, not the hook secret itself.
+	AsanaWebhookRegistration struct {
+		GID    string `json:"gid"`
+		Nonce  string `json:"nonce"`
+		Secret string `json:"secret"`
+	}
+
+	AsanaProjectMappingSettings struct {
+		States           map[string]string `json:"states,omitempty"`
+		SectionInbound   map[string]string `json:"section_inbound,omitempty"`
+		PriorityFieldGID string            `json:"priority_field_gid,omitempty"`
+		Priorities       map[string]string `json:"priorities,omitempty"`
+		OptionInbound    map[string]string `json:"option_inbound,omitempty"`
 	}
 
 	NetlifyConnectorSettings struct {
@@ -128,10 +157,11 @@ type (
 		BaseURL string `json:"base_url"`
 	}
 
-	// DatadogConnectorSettings holds the per-customer Datadog site captured
-	// during the OAuth callback. Region is the site key (e.g. "US3") used for
-	// the AccessReviewSource title; Domain is the API domain (e.g.
-	// "us3.datadoghq.com") the driver and name resolver use to build hosts.
+	// DatadogConnectorSettings holds the per-customer Datadog site, captured
+	// at the OAuth callback or picked on the API-key form. Region is the site
+	// key (e.g. "US3") used for the AccessReviewSource title; Domain is the
+	// API domain (e.g. "us3.datadoghq.com") the driver and name resolver use
+	// to build hosts.
 	DatadogConnectorSettings struct {
 		Region string `json:"region"`
 		Domain string `json:"domain"`
@@ -143,7 +173,7 @@ type (
 	// the per-org API host (https://<domain>/api/v1/...). Okta has no
 	// central API gateway — every org authenticates against its own
 	// domain — so the host is operator-supplied and validated (see
-	// connector.NormalizeOktaDomain) before it reaches URL construction.
+	// connectorprotocol.NormalizeOktaDomain) before it reaches URL construction.
 	OktaConnectorSettings struct {
 		Domain string `json:"domain"`
 	}
@@ -262,6 +292,12 @@ type (
 		Network string `json:"network"`
 	}
 
+	// UniFiConnectorSettings holds the UniFi console the source reviews, as Site
+	// Manager identifies it in api.ui.com connector paths.
+	UniFiConnectorSettings struct {
+		ConsoleID string `json:"console_id"`
+	}
+
 	// AWSConnectorSettings names the IAM role Probo assumes. Every field is
 	// public knowledge — the account owns the trust, and the connection
 	// itself holds no credential — so unlike the connection blob these stay
@@ -300,6 +336,10 @@ type (
 		SubscriptionID string `json:"subscription_id"`
 		Environment    string `json:"environment"`
 	}
+
+	PlanetScaleConnectorSettings struct {
+		Organization string `json:"organization"`
+	}
 )
 
 // GrantType returns the OAuth2 grant type recorded on the connector's
@@ -307,7 +347,7 @@ type (
 // connector. Driver factories that dispatch on grant type (1Password)
 // read this instead of inspecting the typed Connection directly.
 func (c *Connector) GrantType() string {
-	if oauth2Conn, ok := c.Connection.(*connector.OAuth2Connection); ok {
+	if oauth2Conn, ok := c.Connection.(*connectorprotocol.OAuth2Connection); ok {
 		return string(oauth2Conn.GrantType)
 	}
 

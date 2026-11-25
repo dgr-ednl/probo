@@ -5,6 +5,72 @@ documented in this file.
 
 ## Unreleased
 
+## [0.9.0] - 2026-11-09
+
+### Added
+
+- One machine can be enrolled in multiple organizations. The agent keeps
+  an enrollment per organization and reports posture to each of them.
+  A second enrollment in the same organization is still rejected.
+
+## [0.9.0-rc.1] - 2026-11-06
+
+### Added
+
+- One machine can be enrolled in multiple organizations. The agent keeps
+  an enrollment per organization and reports posture to each of them.
+  A second enrollment in the same organization is still rejected.
+
+## [0.8.0] - 2026-11-03
+
+### Added
+
+- On Linux, the OS version posture evidence includes the full kernel
+  version in addition to the distribution name and version
+
+## [0.7.4] - 2026-10-30
+
+### Fixed
+
+- The Linux firewall check continues past an installed frontend that
+  is not active. A Fedora machine with `firewalld` installed but
+  stopped, and `nftables` managing the firewall, was reported as
+  failing.
+
+## [0.7.3] - 2026-10-28
+
+### Changed
+
+- Each posture command may run for 60 seconds, and each check for 150
+  seconds. `probo-agent collect` waits 30 minutes for the full set
+
+### Fixed
+
+- Posture checks now report the same verdicts as the console. A macOS
+  screen lock with a delay, and a Linux or Windows password policy with
+  a recorded minimum length, are passes instead of failures. A Linux
+  remote login service that is still starting or stopping is judged by
+  its direction, and an unrecognized state is reported as unknown.
+
+## [0.7.3-rc.1] - 2026-10-19
+
+### Fixed
+
+- Posture checks now report the same verdicts as the console. A macOS
+  screen lock with a delay, and a Linux or Windows password policy with
+  a recorded minimum length, are passes instead of failures. A Linux
+  remote login service that is still starting or stopping is judged by
+  its direction, and an unrecognized state is reported as unknown.
+
+## [0.7.2] - 2026-10-08
+
+### Fixed
+
+- macOS 27 no longer reports the automatic software update check as
+  unknown on Macs without a managed profile. A missing Software Update
+  preference domain is now treated as unset, so the check falls back to
+  the system setting.
+
 ## [0.7.1] - 2026-09-14
 
 ### Fixed

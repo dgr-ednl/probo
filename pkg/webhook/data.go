@@ -37,6 +37,7 @@ type Payload struct {
 	OrganizationID string          `json:"organizationId"`
 	EventType      string          `json:"eventType"`
 	CreatedAt      time.Time       `json:"createdAt"`
+	Actor          json.RawMessage `json:"actor"`
 	Data           json.RawMessage `json:"data"`
 	UpdatedFrom    json.RawMessage `json:"updatedFrom,omitempty"`
 }
@@ -52,6 +53,7 @@ func NewPayload(event *coredata.WebhookEvent, data *coredata.WebhookData) *Paylo
 		OrganizationID: data.OrganizationID.String(),
 		EventType:      data.EventType.String(),
 		CreatedAt:      data.CreatedAt,
+		Actor:          data.Actor,
 		Data:           data.Data,
 		UpdatedFrom:    data.UpdatedFrom,
 	}
@@ -113,6 +115,11 @@ func InsertUpdateData(
 		return nil
 	}
 
+	actor, err := marshalActor(ctx, tx, scope, organizationID)
+	if err != nil {
+		return fmt.Errorf("cannot marshal webhook actor: %w", err)
+	}
+
 	raw, err := json.Marshal(data)
 	if err != nil {
 		return fmt.Errorf("cannot marshal webhook event data: %w", err)
@@ -133,6 +140,7 @@ func InsertUpdateData(
 		EventType:      eventType,
 		Data:           raw,
 		UpdatedFrom:    updatedFromRaw,
+		Actor:          actor,
 		CreatedAt:      now,
 		ProcessedAt:    &now,
 	}

@@ -64,7 +64,16 @@ func (ta *TaskActivity) AuthorizationAttributes(
 	conn pg.Querier,
 	resourceIDs []gid.GID,
 ) (policy.AttributesByID, error) {
-	q := `SELECT id, organization_id FROM task_activities WHERE id = ANY(@resource_ids)`
+	q := `
+SELECT
+    ta.id,
+    ta.organization_id,
+    ta.task_id
+FROM
+    task_activities ta
+WHERE
+    ta.id = ANY(@resource_ids)
+`
 
 	args := pgx.StrictNamedArgs{
 		"resource_ids": resourceIDs,
@@ -78,21 +87,29 @@ func (ta *TaskActivity) AuthorizationAttributes(
 	defer rows.Close()
 
 	attrsByID := make(policy.AttributesByID)
+	taskIDByActivity := make(map[gid.GID]gid.GID, len(resourceIDs))
+	taskIDs := make([]gid.GID, 0, len(resourceIDs))
 
 	for rows.Next() {
-		var id, organizationID gid.GID
+		var id, organizationID, taskID gid.GID
 
-		if err := rows.Scan(&id, &organizationID); err != nil {
+		if err := rows.Scan(&id, &organizationID, &taskID); err != nil {
 			return nil, fmt.Errorf("cannot scan authorization attributes: %w", err)
 		}
 
 		attrsByID[id] = policy.Attributes{
 			"organization_id": organizationID.String(),
 		}
+		taskIDByActivity[id] = taskID
+		taskIDs = append(taskIDs, taskID)
 	}
 
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("cannot iterate authorization attributes: %w", err)
+	}
+
+	if err := applyTaskAssigneeAttribute(ctx, conn, attrsByID, taskIDByActivity, taskIDs); err != nil {
+		return nil, err
 	}
 
 	return attrsByID, nil
@@ -281,4 +298,48 @@ VALUES (
 	}
 
 	return nil
+}
+
+func DeleteCommentedActivity(
+	ctx context.Context,
+	conn pg.Tx,
+	scope Scoper,
+	commentID gid.GID,
+) (gid.GID, error) {
+	q := `
+DELETE FROM
+    task_activities
+WHERE
+    %s
+    AND activity_type = @activity_type
+    AND new_value = @comment_id
+RETURNING
+    id
+`
+
+	q = fmt.Sprintf(q, scope.SQLFragment())
+
+	args := pgx.StrictNamedArgs{
+		"comment_id":    commentID.String(),
+		"activity_type": TaskActivityTypeCommented,
+	}
+	maps.Copy(args, scope.SQLArguments())
+
+	rows, err := conn.Query(ctx, q, args)
+	if err != nil {
+		return gid.Nil, fmt.Errorf("cannot delete comment activity: %w", err)
+	}
+
+	deleted, err := pgx.CollectExactlyOneRow(rows, pgx.RowToStructByName[struct {
+		ID gid.GID `db:"id"`
+	}])
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return gid.Nil, nil
+		}
+
+		return gid.Nil, fmt.Errorf("cannot delete comment activity: %w", err)
+	}
+
+	return deleted.ID, nil
 }

@@ -32,12 +32,17 @@ export const button = tv({
   ],
   variants: {
     // Corner radius is bound to size (per the Figma, radius is global/theme,
-    // not a per-instance prop).
+    // not a per-instance prop). Padding and gap follow size and density.
+    // Descendant selector sizes wrapped icons. Skip shortcut hints so size-2.5 stays.
     size: {
-      1: "h-6 gap-1 rounded-2 px-2 text-1 [&_svg]:size-4",
-      2: "h-8 gap-2 rounded-2 px-3 text-2 [&_svg]:size-4",
-      3: "h-10 gap-2 rounded-3 px-4 text-3 [&_svg]:size-5",
-      4: "h-12 gap-2 rounded-3 px-5 text-4 [&_svg]:size-5",
+      1: "h-6 rounded-2 text-1 [&_svg:not([data-shortcut-hint]_svg)]:size-4",
+      2: "h-8 rounded-2 text-2 [&_svg:not([data-shortcut-hint]_svg)]:size-4",
+      3: "h-10 rounded-3 text-3 [&_svg:not([data-shortcut-hint]_svg)]:size-5",
+      4: "h-12 rounded-3 text-4 [&_svg:not([data-shortcut-hint]_svg)]:size-5",
+    },
+    density: {
+      regular: "",
+      tight: "",
     },
     variant: {
       classic: "",
@@ -55,6 +60,7 @@ export const button = tv({
       amber: "",
       sky: "",
       indigo: "",
+      linear: "",
     },
     highContrast: {
       true: "",
@@ -68,6 +74,14 @@ export const button = tv({
     },
   },
   compoundVariants: [
+    { size: 1, density: "regular", class: "gap-1 px-2" },
+    { size: 2, density: "regular", class: "gap-2 px-3" },
+    { size: 3, density: "regular", class: "gap-2 px-4" },
+    { size: 4, density: "regular", class: "gap-2 px-5" },
+    { size: 1, density: "tight", class: "gap-1 px-2" },
+    { size: 2, density: "tight", class: "gap-1 pl-2 pr-3" },
+    { size: 3, density: "tight", class: "gap-1 px-3" },
+    { size: 4, density: "tight", class: "gap-1 px-4" },
     // ── solid: filled step-9 background, white text (dark for light hues) ──
     // Gated on highContrast:false so the high-contrast rules below don't also
     // apply (tailwind-variants/lite has no merge — both would emit and a static
@@ -79,6 +93,7 @@ export const button = tv({
     { variant: ["solid", "classic"], color: "amber", highContrast: false, class: "bg-amber-9 text-amber-12 hover:bg-amber-10" },
     { variant: ["solid", "classic"], color: "sky", highContrast: false, class: "bg-sky-9 text-sky-12 hover:bg-sky-10" },
     { variant: ["solid", "classic"], color: "indigo", highContrast: false, class: "bg-indigo-9 text-white hover:bg-indigo-10" },
+    { variant: ["solid", "classic"], color: "linear", highContrast: false, class: "bg-linear text-white hover:bg-linear/90" },
     { variant: ["solid", "classic", "soft", "ghost"], class: "border-transparent" },
     // classic adds elevation over solid
     { variant: "classic", class: "shadow-2" },
@@ -90,6 +105,7 @@ export const button = tv({
     { variant: ["solid", "classic"], color: "amber", highContrast: true, class: "bg-amber-12 text-amber-1 hover:bg-amber-12" },
     { variant: ["solid", "classic"], color: "sky", highContrast: true, class: "bg-sky-12 text-sky-1 hover:bg-sky-12" },
     { variant: ["solid", "classic"], color: "indigo", highContrast: true, class: "bg-indigo-12 text-indigo-1 hover:bg-indigo-12" },
+    { variant: ["solid", "classic"], color: "linear", highContrast: true, class: "bg-linear text-white hover:bg-linear/90" },
 
     // ── soft: tinted step-3 background, step-11 text ──
     { variant: "soft", color: "neutral", class: "bg-sand-3 text-sand-11 hover:bg-sand-4" },
@@ -99,6 +115,7 @@ export const button = tv({
     { variant: "soft", color: "amber", class: "bg-amber-3 text-amber-11 hover:bg-amber-4" },
     { variant: "soft", color: "sky", class: "bg-sky-3 text-sky-11 hover:bg-sky-4" },
     { variant: "soft", color: "indigo", class: "bg-indigo-3 text-indigo-11 hover:bg-indigo-4" },
+    { variant: "soft", color: "linear", class: "bg-linear/16 text-linear hover:bg-linear/24" },
 
     // ── surface: subtle background + border ──
     { variant: "surface", color: "neutral", class: "bg-sand-2 text-sand-11 border-sand-6 hover:bg-sand-3" },
@@ -108,6 +125,7 @@ export const button = tv({
     { variant: "surface", color: "amber", class: "bg-amber-2 text-amber-11 border-amber-6 hover:bg-amber-3" },
     { variant: "surface", color: "sky", class: "bg-sky-2 text-sky-11 border-sky-6 hover:bg-sky-3" },
     { variant: "surface", color: "indigo", class: "bg-indigo-2 text-indigo-11 border-indigo-6 hover:bg-indigo-3" },
+    { variant: "surface", color: "linear", class: "bg-linear/16 text-linear border-linear/24 hover:bg-linear/24" },
 
     // ── outline: transparent background, step-7 border ──
     { variant: "outline", color: "neutral", class: "text-sand-11 border-sand-7 hover:bg-sand-3" },
@@ -117,6 +135,7 @@ export const button = tv({
     { variant: "outline", color: "amber", class: "text-amber-11 border-amber-7 hover:bg-amber-3" },
     { variant: "outline", color: "sky", class: "text-sky-11 border-sky-7 hover:bg-sky-3" },
     { variant: "outline", color: "indigo", class: "text-indigo-11 border-indigo-7 hover:bg-indigo-3" },
+    { variant: "outline", color: "linear", class: "text-linear border-linear/40 hover:bg-linear/16" },
 
     // ── ghost: transparent until hover ──
     { variant: "ghost", color: "neutral", class: "text-sand-11 hover:bg-sand-3" },
@@ -126,6 +145,7 @@ export const button = tv({
     { variant: "ghost", color: "amber", class: "text-amber-11 hover:bg-amber-3" },
     { variant: "ghost", color: "sky", class: "text-sky-11 hover:bg-sky-3" },
     { variant: "ghost", color: "indigo", class: "text-indigo-11 hover:bg-indigo-3" },
+    { variant: "ghost", color: "linear", class: "text-linear hover:bg-linear/16" },
 
     // ── active: persistent selected background + high-contrast text ──
     // ghost goes from transparent to the step-3 tint; soft bumps to step-4.
@@ -136,6 +156,7 @@ export const button = tv({
     { variant: "ghost", color: "amber", active: true, class: "bg-amber-3 text-amber-12" },
     { variant: "ghost", color: "sky", active: true, class: "bg-sky-3 text-sky-12" },
     { variant: "ghost", color: "indigo", active: true, class: "bg-indigo-3 text-indigo-12" },
+    { variant: "ghost", color: "linear", active: true, class: "bg-linear/16 text-linear" },
     { variant: "soft", color: "neutral", active: true, class: "bg-sand-4 text-sand-12" },
     { variant: "soft", color: "gold", active: true, class: "bg-gold-4 text-gold-12" },
     { variant: "soft", color: "red", active: true, class: "bg-red-4 text-red-12" },
@@ -143,6 +164,7 @@ export const button = tv({
     { variant: "soft", color: "amber", active: true, class: "bg-amber-4 text-amber-12" },
     { variant: "soft", color: "sky", active: true, class: "bg-sky-4 text-sky-12" },
     { variant: "soft", color: "indigo", active: true, class: "bg-indigo-4 text-indigo-12" },
+    { variant: "soft", color: "linear", active: true, class: "bg-linear/24 text-linear" },
 
     // ── high-contrast text bump for the tinted variants ──
     { variant: ["soft", "surface", "outline", "ghost"], color: "neutral", highContrast: true, class: "text-sand-12" },
@@ -155,6 +177,7 @@ export const button = tv({
   ],
   defaultVariants: {
     size: 2,
+    density: "regular",
     variant: "solid",
     color: "gold",
     highContrast: false,

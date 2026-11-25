@@ -35,25 +35,26 @@ type (
 	// type via @goModel. The first block contains the fields gqlgen
 	// fulfills directly from the model; resolver-only fields
 	// (cookieCategory, detectedTrackers, commonThirdParty, attribution,
-	// detectedCount, permission) are populated by the resolver.
+	// sourceCookieBanner, detectedCount, hits, permission) are
+	// populated by the resolver. SourceCookieBannerID is the sibling
+	// banner that promoted source, when one did.
 	//
 	// CommonTrackerPatternID is exposed directly as the
 	// commonTrackerPatternId field: a non-null value indicates the
 	// pattern is linked to the common tracker-pattern catalog, which is
 	// used to debug the provenance of agent-generated descriptions.
 	TrackerPattern struct {
-		ID            gid.GID                          `json:"id"`
-		TrackerType   coredata.TrackerType             `json:"trackerType"`
-		Pattern       string                           `json:"pattern"`
-		MatchType     coredata.TrackerPatternMatchType `json:"matchType"`
-		DisplayName   string                           `json:"displayName"`
-		MaxAgeSeconds *int                             `json:"maxAgeSeconds,omitempty"`
-		Description   string                           `json:"description"`
-		Source        *coredata.CookieSource           `json:"source,omitempty"`
-		Excluded      bool                             `json:"excluded"`
-		LastMatchedAt *time.Time                       `json:"lastMatchedAt,omitempty"`
-		CreatedAt     time.Time                        `json:"createdAt"`
-		UpdatedAt     time.Time                        `json:"updatedAt"`
+		ID                   gid.GID                          `json:"id"`
+		TrackerType          coredata.TrackerType             `json:"trackerType"`
+		Pattern              string                           `json:"pattern"`
+		MatchType            coredata.TrackerPatternMatchType `json:"matchType"`
+		MaxAgeSeconds        *int                             `json:"maxAgeSeconds,omitempty"`
+		Description          string                           `json:"description"`
+		Source               *coredata.CookieSource           `json:"source,omitempty"`
+		SourceCookieBannerID *gid.GID                         `json:"sourceCookieBannerId,omitempty"`
+		Excluded             bool                             `json:"excluded"`
+		CreatedAt            time.Time                        `json:"createdAt"`
+		UpdatedAt            time.Time                        `json:"updatedAt"`
 
 		CookieCategory   *CookieCategory            `json:"cookieCategory,omitempty"`
 		DetectedTrackers *DetectedTrackerConnection `json:"detectedTrackers,omitempty"`
@@ -81,6 +82,7 @@ type (
 		ThirdPartyID     *gid.GID
 		Excluded         *bool
 		Categorized      *bool
+		ObservedBy       []coredata.DetectedTrackerObserver
 	}
 )
 
@@ -97,7 +99,8 @@ func NewCoredataTrackerPatternFilter(filter *TrackerPatternFilter) *coredata.Tra
 		WithCategorized(filter.Categorized).
 		WithQuery(filter.Query).
 		WithSource(filter.Source).
-		WithTrackerType(filter.TrackerType)
+		WithTrackerType(filter.TrackerType).
+		WithObservedBy(filter.ObservedBy)
 }
 
 func NewTrackerPatternConnection(
@@ -151,12 +154,11 @@ func NewTrackerPatternNode(tp *coredata.TrackerPattern) *TrackerPattern {
 		TrackerType:            tp.TrackerType,
 		Pattern:                tp.Pattern,
 		MatchType:              tp.MatchType,
-		DisplayName:            tp.DisplayName,
 		MaxAgeSeconds:          tp.MaxAgeSeconds,
 		Description:            tp.Description,
 		Source:                 tp.Source,
+		SourceCookieBannerID:   tp.SourceCookieBannerID,
 		Excluded:               tp.Excluded,
-		LastMatchedAt:          tp.LastMatchedAt,
 		CreatedAt:              tp.CreatedAt,
 		UpdatedAt:              tp.UpdatedAt,
 		CommonTrackerPatternID: tp.CommonTrackerPatternID,

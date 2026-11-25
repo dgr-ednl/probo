@@ -26,9 +26,9 @@ import {
   PageHeader,
   TabItem,
   Tabs,
-  useToast,
 } from "@probo/ui";
-import { useEffect, useState } from "react";
+import useToast from "@probo/ui/src/v2/Toaster/useToast";
+import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
   type PreloadedQuery,
@@ -72,19 +72,21 @@ export default function DocumentsPage(props: {
     throw new Error("invalid type for node");
   }
 
-  const { toast } = useToast();
+  const toast = useToast();
   const [searchParams, setSearchParams] = useSearchParams();
   const callbackError = searchParams.get("error");
+  const shownErrorRef = useRef<string | null>(null);
 
   useEffect(() => {
-    if (callbackError) {
-      toast({
+    if (callbackError && shownErrorRef.current !== callbackError) {
+      shownErrorRef.current = callbackError;
+      toast.add({
         title: t("documentsPage.messages.error", { defaultValue: "Connection error" }),
         description: callbackError,
-        variant: "error",
+        type: "error",
       });
       setSearchParams(
-        prev => {
+        (prev) => {
           const next = new URLSearchParams(prev);
           next.delete("error");
           return next;

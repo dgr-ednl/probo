@@ -21,7 +21,6 @@
 package listapprovaldecisions
 
 import (
-	"encoding/json"
 	"fmt"
 
 	"github.com/spf13/cobra"
@@ -30,7 +29,7 @@ import (
 )
 
 const listQuery = `
-query($id: ID!, $first: Int, $after: CursorKey, $orderBy: DocumentVersionApprovalDecisionOrder) {
+query DocumentListApprovalDecisions($id: ID!, $first: Int, $after: CursorKey, $orderBy: DocumentVersionApprovalDecisionOrder) {
   node(id: $id) {
     __typename
     ... on DocumentVersionApprovalQuorum {
@@ -70,6 +69,7 @@ type approvalDecision struct {
 func NewCmdListApprovalDecisions(f *cmdutil.Factory) *cobra.Command {
 	var (
 		flagLimit    int
+		flagAfter    string
 		flagOrderBy  string
 		flagOrderDir string
 		flagOutput   *string
@@ -86,22 +86,14 @@ func NewCmdListApprovalDecisions(f *cmdutil.Factory) *cobra.Command {
 				return err
 			}
 
-			cfg, err := f.Config()
-			if err != nil {
+			if err := cmdutil.ValidateLimit(flagLimit); err != nil {
 				return err
 			}
 
-			host, hc, err := cfg.DefaultHost()
+			client, _, err := f.GraphQLClient(cmdutil.ConsoleEndpoint)
 			if err != nil {
 				return err
 			}
-
-			client := api.NewClient(
-				host,
-				hc.Token,
-				"/api/console/v1/graphql",
-				cfg.HTTPTimeoutDuration(),
-			)
 
 			variables := map[string]any{
 				"id": args[0],
@@ -116,101 +108,62 @@ func NewCmdListApprovalDecisions(f *cmdutil.Factory) *cobra.Command {
 					return err
 				}
 
-				if err := cmdutil.ValidateEnum(
-					"order-direction",
-					flagOrderDir,
-					[]string{"ASC", "DESC"},
-				); err != nil {
-					return err
-				}
-
 				variables["orderBy"] = map[string]any{
 					"field":     flagOrderBy,
 					"direction": flagOrderDir,
 				}
 			}
 
-			decisions, totalCount, err := api.Paginate(
+			decisions, totalCount, nextCursor, err := api.Paginate(
 				client,
 				listQuery,
 				variables,
 				flagLimit,
-				func(data json.RawMessage) (*api.Connection[approvalDecision], error) {
-					var resp struct {
-						Node *struct {
-							Typename  string                           `json:"__typename"`
-							Decisions api.Connection[approvalDecision] `json:"decisions"`
-						} `json:"node"`
-					}
-					if err := json.Unmarshal(data, &resp); err != nil {
-						return nil, err
-					}
-
-					if resp.Node == nil {
-						return nil, fmt.Errorf("approval quorum %s not found", args[0])
-					}
-
-					if resp.Node.Typename != "DocumentVersionApprovalQuorum" {
-						return nil, fmt.Errorf("expected DocumentVersionApprovalQuorum node, got %s", resp.Node.Typename)
-					}
-
-					return &resp.Node.Decisions, nil
-				},
+				flagAfter,
+				api.NodeConnection[approvalDecision]("decisions", "DocumentVersionApprovalQuorum", fmt.Sprintf("approval quorum %s not found", args[0])),
 			)
 			if err != nil {
 				return err
 			}
 
-			if *flagOutput == cmdutil.OutputJSON {
-				return cmdutil.PrintJSON(f.IOStreams.Out, decisions)
-			}
+			return cmdutil.PrintList(
+				f.IOStreams,
+				*flagOutput,
+				decisions,
+				totalCount,
+				cmdutil.ListView[approvalDecision]{
+					Empty:      "No approval decisions found.",
+					Noun:       "approval decisions",
+					NextCursor: nextCursor,
+					Headers:    []string{"ID", "APPROVER", "STATE", "COMMENT", "DECIDED AT"},
+					Row: func(d approvalDecision) ([]string, error) {
+						comment := ""
+						if d.Comment != nil {
+							comment = *d.Comment
+						}
 
-			if len(decisions) == 0 {
-				_, _ = fmt.Fprintln(f.IOStreams.Out, "No approval decisions found.")
-				return nil
-			}
+						decidedAt := ""
+						if d.DecidedAt != nil {
+							decidedAt = cmdutil.FormatTime(*d.DecidedAt)
+						}
 
-			rows := make([][]string, 0, len(decisions))
-			for _, d := range decisions {
-				comment := ""
-				if d.Comment != nil {
-					comment = *d.Comment
-				}
-
-				decidedAt := ""
-				if d.DecidedAt != nil {
-					decidedAt = cmdutil.FormatTime(*d.DecidedAt)
-				}
-
-				rows = append(rows, []string{
-					d.ID,
-					d.Approver.FullName,
-					d.State,
-					comment,
-					decidedAt,
-				})
-			}
-
-			t := cmdutil.NewTable("ID", "APPROVER", "STATE", "COMMENT", "DECIDED AT").Rows(rows...)
-
-			_, _ = fmt.Fprintln(f.IOStreams.Out, t)
-
-			if totalCount > len(decisions) {
-				_, _ = fmt.Fprintf(
-					f.IOStreams.ErrOut,
-					"\nShowing %d of %d approval decisions\n",
-					len(decisions),
-					totalCount,
-				)
-			}
-
-			return nil
+						return []string{
+							d.ID,
+							d.Approver.FullName,
+							d.State,
+							comment,
+							decidedAt,
+						}, nil
+					},
+				},
+			)
 		},
 	}
 
 	cmd.Flags().IntVarP(&flagLimit, "limit", "L", 30, "Maximum number of approval decisions to list")
+	cmdutil.AddAfterFlag(cmd, &flagAfter)
 	cmd.Flags().StringVar(&flagOrderBy, "order-by", "", "Order by field (CREATED_AT)")
-	cmd.Flags().StringVar(&flagOrderDir, "order-direction", "DESC", "Sort direction (ASC, DESC)")
+	cmdutil.AddOrderDirectionFlag(cmd, &flagOrderDir, "DESC")
 	flagOutput = cmdutil.AddOutputFlag(cmd)
 
 	return cmd

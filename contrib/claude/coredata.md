@@ -389,6 +389,37 @@ func (f *CookieBannerFilter) SQLArguments() pgx.StrictNamedArgs {
 
 For complex multi-field filters, use `CASE WHEN` in SQL and always declare all argument keys in every code path (use `nil` for inactive ones).
 
+### List text search
+
+Text search on a filterable list uses a stored `search_vector`. A typed word is a prefix of a stored word, every word is required, and punctuation is ignored. A query that keeps no words matches every row. Words may sit in different columns because those columns are concatenated into one vector.
+
+```sql
+search_vector tsvector
+GENERATED ALWAYS AS (
+    to_tsvector(
+        'simple',
+        COALESCE(name, '') || ' ' || COALESCE(description, '')
+    )
+) STORED
+```
+
+Index it with GIN. Copy this predicate into `SQLFragment` and write the real column name in place. Do not build it from a Go constant or a function that interpolates the column name. Bind `@query` on every path, including when it is unset.
+
+```sql
+CASE
+    WHEN to_tsvector('simple', COALESCE(@query::text, '')) <> ''::tsvector THEN
+        search_vector @@ (
+            SELECT to_tsquery('simple', string_agg(quote_literal(lexeme) || ':*', ' & '))
+            FROM unnest(to_tsvector('simple', @query::text)) AS lex(lexeme, positions)
+        )
+    ELSE TRUE
+END
+```
+
+Columns that store codes such as `POL-004`, `AC-2`, or `RSK-001` pass the text through `translate(text, '-+', '  ')` before `to_tsvector`. Do the same to `@query` in that list's `SQLFragment`. Documents, controls, and risks do this. Leave the query unchanged on a list whose stored vector has not been rebuilt the same way. A hyphen before digits is otherwise stored as a signed number, so a search for the digits misses.
+
+On a new module, one escaped `ILIKE '%…%' ESCAPE '\'` on a single column is acceptable for the first implementation. Replace it with a `search_vector` once the list searches more than one column, needs word prefixes, or the table is large enough that a scan matters. Do not mix `ILIKE` and `search_vector` in the same text search.
+
 ## Enums
 
 Coredata enums are always `type X string` with a single validation source of truth (`IsValid`) and text marshalling support for pgx/JSON wiring.
@@ -444,9 +475,72 @@ Rules:
 
 - Keep enums as string types only (no iota/int enums).
 - `UnmarshalText` must validate via `IsValid`; do not duplicate validation switches in `Scan`/`Value`.
-- Do not implement `database/sql` `Scan`/`Value` on singular enums in coredata; pgx uses `MarshalText` / `UnmarshalText`.
+- Do not implement `database/sql` `Scan`/`Value` on singular enums in coredata; pgx uses `MarshalText` / `UnmarshalText`. A slice of the enum passed as a Postgres array is the exception below.
 - Add compile-time interface checks in a `var` block for every enum (`fmt.Stringer`, `encoding.TextMarshaler`, `encoding.TextUnmarshaler`).
 - Keep a `Values()` helper named as the pluralized enum type when there is no naming conflict.
+
+## Enum arrays
+
+pgx does not know our PostgreSQL enum array types. A single enum value encodes through `MarshalText`. A slice of the named type does not: `[]XXXType` has no encode plan, and the query fails before it reaches Postgres.
+
+Pass a named slice type that implements `database/sql/driver.Valuer`. `Value` returns the Postgres array literal. Do not loop the values into `[]string` at the call site. Enum labels are plain ASCII tokens, so `%q` produces the same literal PostgreSQL parses.
+
+Name the slice type the plural of the enum when that name is free (`DocumentVersionSignatureStates`). When a plural helper already uses that name (`ProfileStates()`, `CompliancePortalDocumentAccessStatuses()`, `DocumentTypes()`), append `Values` to the enum type (`ProfileStateValues`, `CompliancePortalDocumentAccessStatusValues`).
+
+```go
+type (
+    XXXType       string
+    XXXTypeValues []XXXType
+)
+
+var (
+    _ driver.Valuer = XXXTypeValues(nil)
+)
+
+func (values XXXTypeValues) Value() (driver.Value, error) {
+    if len(values) == 0 {
+        return nil, nil
+    }
+
+    var result strings.Builder
+    result.WriteString("{")
+
+    for i, value := range values {
+        if i > 0 {
+            result.WriteString(",")
+        }
+
+        fmt.Fprintf(&result, "%q", value.String())
+    }
+
+    result.WriteString("}")
+
+    return result.String(), nil
+}
+```
+
+An empty slice encodes as SQL NULL, so a filter written as `WHEN @states::xxx_type[] IS NOT NULL` stays off when no values were supplied.
+
+The SQL still casts the parameter:
+
+```sql
+status = ANY(@statuses::xxx_type[])
+```
+
+```go
+// GOOD
+"statuses": XXXTypeValues{XXXTypeAlpha, XXXTypeBeta},
+
+// BAD — pgx cannot encode a slice of the named type
+"statuses": []XXXType{XXXTypeAlpha, XXXTypeBeta},
+
+// BAD — converts at the call site instead of implementing driver.Valuer
+encoded := make([]string, len(values))
+for i, value := range values {
+    encoded[i] = value.String()
+}
+"statuses": encoded,
+```
 
 Collection enum wrappers (`OAuth2Scopes`, `CountryCodes`, etc.) may keep custom parsing/encoding methods when wire format differs from a single enum token.
 

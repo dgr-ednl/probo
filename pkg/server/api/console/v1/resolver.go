@@ -35,10 +35,11 @@ import (
 	cloudazure "go.probo.inc/probo/pkg/cloud/azure"
 	cloudgcp "go.probo.inc/probo/pkg/cloud/gcp"
 	"go.probo.inc/probo/pkg/complianceportal/management"
-	"go.probo.inc/probo/pkg/connector"
-	"go.probo.inc/probo/pkg/connector/provider"
+	"go.probo.inc/probo/pkg/connectorprotocol"
+	"go.probo.inc/probo/pkg/connectorprotocol/provider"
 	"go.probo.inc/probo/pkg/cookiebanner"
 	"go.probo.inc/probo/pkg/coredata"
+	employeeportalmgmt "go.probo.inc/probo/pkg/employeeportal/management"
 	"go.probo.inc/probo/pkg/esign"
 	"go.probo.inc/probo/pkg/filemanager"
 	"go.probo.inc/probo/pkg/gid"
@@ -46,6 +47,7 @@ import (
 	"go.probo.inc/probo/pkg/identityfederation"
 	"go.probo.inc/probo/pkg/itam"
 	"go.probo.inc/probo/pkg/mailman"
+	"go.probo.inc/probo/pkg/notification"
 	"go.probo.inc/probo/pkg/probo"
 	"go.probo.inc/probo/pkg/probot"
 	slackchannel "go.probo.inc/probo/pkg/probot/channel/slack"
@@ -56,9 +58,10 @@ import (
 	"go.probo.inc/probo/pkg/securecookie"
 	"go.probo.inc/probo/pkg/server/api/authn"
 	"go.probo.inc/probo/pkg/server/api/authz"
+	collaboration_v1 "go.probo.inc/probo/pkg/server/api/collaboration/v1"
 	"go.probo.inc/probo/pkg/server/api/console/v1/dataloader"
 	"go.probo.inc/probo/pkg/server/api/console/v1/types"
-	"go.probo.inc/probo/pkg/server/gqlutils"
+	"go.probo.inc/probo/pkg/server/gqlx"
 	"go.probo.inc/probo/pkg/task"
 	"go.probo.inc/probo/pkg/thirdparty"
 )
@@ -88,12 +91,14 @@ type (
 		agentExecution          *agentexecution.Service
 		mailman                 *mailman.Service
 		cookieBanner            *cookiebanner.Service
-		connectorRegistry       *connector.Registry
+		employeePortal          *employeeportalmgmt.Service
+		connectorRegistry       *connectorprotocol.Registry
 		providerRegistry        *provider.Registry
 		riskManagement          *riskmanagement.Service
 		thirdParty              *thirdparty.Service
 		itam                    *itam.Service
 		task                    *task.Service
+		notification            *notification.Service
 		logger                  *log.Logger
 		fileManager             *filemanager.Service
 		baseURL                 *baseurl.BaseURL
@@ -112,6 +117,7 @@ type (
 func NewMux(
 	logger *log.Logger,
 	proboSvc *probo.Service,
+	collaborationHandler *collaboration_v1.Handler,
 	resourceAliasSvc *resourcealias.Service,
 	iamSvc *iam.Service,
 	esignSvc *esign.Service,
@@ -121,13 +127,14 @@ func NewMux(
 	agentExecutionSvc *agentexecution.Service,
 	mailmanSvc *mailman.Service,
 	cookieBannerSvc *cookiebanner.Service,
+	employeePortalSvc *employeeportalmgmt.Service,
 	cookieConfig securecookie.Config,
-	tokenSecret string,
 	installStateKey string,
-	connectorRegistry *connector.Registry,
+	connectorRegistry *connectorprotocol.Registry,
 	providerRegistry *provider.Registry,
 	fileManagerSvc *filemanager.Service,
 	baseURL *baseurl.BaseURL,
+	allowedOrigins []string,
 	customDomainCname string,
 	thirdPartySvc *thirdparty.Service,
 	riskManagementSvc *riskmanagement.Service,
@@ -135,9 +142,10 @@ func NewMux(
 	slackbotInstallations *slackchannel.InstallationService,
 	botDeliveryDestinations BotDeliveryDestinations,
 	complianceMessages ComplianceMessages,
-	graphqlLimits gqlutils.Limits,
+	graphqlLimits gqlx.Limits,
 	itamSvc *itam.Service,
 	taskSvc *task.Service,
+	notificationSvc *notification.Service,
 	identityFederation *identityfederation.Issuer,
 	awsConnectorInstall cloudaws.ConnectorInstallConfig,
 	gcpConnectorInstall cloudgcp.ConnectorInstallConfig,
@@ -158,6 +166,7 @@ func NewMux(
 		agentExecutionSvc,
 		mailmanSvc,
 		cookieBannerSvc,
+		employeePortalSvc,
 		connectorRegistry,
 		providerRegistry,
 		customDomainCname,
@@ -169,6 +178,7 @@ func NewMux(
 		graphqlLimits,
 		itamSvc,
 		taskSvc,
+		notificationSvc,
 		probotIdentityBindings,
 		slackbotInstallations,
 		botDeliveryDestinations,
@@ -181,7 +191,6 @@ func NewMux(
 
 	r.Group(func(r chi.Router) {
 		r.Use(authn.NewSessionMiddleware(iamSvc, cookieConfig))
-		r.Use(authn.NewAPIKeyMiddleware(iamSvc, tokenSecret))
 		r.Use(authn.NewOAuth2AccessTokenMiddleware(iamSvc))
 		r.Use(authn.NewIdentityPresenceMiddleware(baseURL))
 		r.Use(newMembershipAccessMiddleware(iamSvc, logger))
@@ -193,9 +202,14 @@ func NewMux(
 			managementSvc,
 			riskManagementSvc,
 			taskSvc,
+			employeePortalSvc,
 		))
 
 		r.Handle("/graphql", graphqlHandler)
+		r.Get(
+			"/documents/{documentID}/collaboration",
+			collaborationHandler.HandleRepo,
+		)
 
 		r.Get(
 			"/connectors/initiate",
@@ -254,8 +268,8 @@ func NewMux(
 
 	// Public in the sense that the vendor top-level-redirects the customer's
 	// browser here carrying no Probo credentials of its own, so the full auth
-	// group above -- API key, OAuth2 access token, identity presence,
-	// membership -- cannot gate it. NewSessionMiddleware is mounted alone
+	// group above -- session, OAuth2 access token, identity presence,
+	// and membership -- cannot gate it. NewSessionMiddleware is mounted alone
 	// because it is the one middleware that is non-blocking when no cookie is
 	// present: it hands the request straight to the next handler, attaching an
 	// identity only when a valid session cookie rides along.
@@ -332,7 +346,7 @@ func (r *Resolver) treatmentPlanNetScores(
 	progress, err := loaders.TreatmentProgress.Load(ctx, obj.ID)
 	if err != nil {
 		r.logger.ErrorCtx(ctx, "cannot get treatment plan progress", log.Error(err))
-		return 0, 0, 0, gqlutils.Internal(ctx)
+		return 0, 0, 0, gqlx.Internal(ctx)
 	}
 
 	likelihood, impact, score := riskmanagement.NetScores(

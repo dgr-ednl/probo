@@ -40,6 +40,16 @@ Both documents declare
 `https://agent-plugins.org/schemas/1.0.0/{plugin,mcp}.schema.json`, and the
 spec requires the two versions to match.
 
+`using-prb` is a skill in that same `skills/` directory. It describes the
+`prb` CLI and does not use the MCP servers. Install it from the repository
+pinned to the `@probo/skills` tag matching the installed CLI (see
+`CHANGELOG.md` for the version):
+
+```bash
+gh skill install getprobo/probo using-prb --pin @probo/skills/vX.Y.Z
+npx skills add "getprobo/probo#@probo/skills/vX.Y.Z" --skill using-prb
+```
+
 Commands, marketplace catalogs, and the client manifests are outside the v1
 format — Agent Plugins v1 standardizes only skills and MCP servers. Clients
 ignore the extra files.

@@ -4,6 +4,422 @@ All notable changes to the `prb` CLI will be documented in this file.
 
 ## Unreleased
 
+## [0.271.0] - 2026-11-17
+
+### Added
+
+- `cookie-banner view` prints page loads for each UTC day in the
+  requested window, oldest first
+- `cookie-banner view --days` and `tracker-pattern view --days` set
+  how many UTC days to count, today included. The default is 7 and the
+  maximum is 90
+
+### Changed
+
+- **Breaking**: `cookie-banner view` shows page loads for each UTC day
+  in the requested window instead of the latest sample. The JSON
+  output has `dailyPageLoads` instead of `latestSample`
+- **Breaking**: `tracker-pattern view` shows hits for each UTC day in
+  the requested window instead of sample hits. The JSON output has
+  `dailyHits` instead of `sampleHits`
+
+### Removed
+
+- **Breaking**: `cookie-banner start-sample`, `stop-sample`, and
+  `list-samples`. Page views are always counted, by UTC day
+
+## [0.270.1] - 2026-11-17
+
+### Fixed
+
+- CLI release builds again. `prb risk-analysis create` still uses the
+  same default score bands, without pulling in the email templates
+  that stopped the 0.270.0 build
+
+## [0.270.0] - 2026-11-17
+
+### Added
+
+- `prb risk-analysis create --score-levels` and
+  `prb risk-analysis update --score-levels` set each level's minimum
+  score, as `LOW=1,MEDIUM=5,HIGH=10`. Omitting the flag on create
+  uses the default bands for the matrix size. `list` and `view`
+  print the levels, and `fork` returns them
+
+## [0.269.0] - 2026-11-16
+
+### Added
+
+- `prb document suggestion start --quote --replacement --comment
+  --occurrence` starts a suggestion with its first redline
+- `prb document suggestion add`, `table`, and `format` add a text,
+  table row, column, or table, or character style redline to an open
+  suggestion
+- `prb document change text`, `format`, `table`, and `block` edit a
+  document with `--mode APPLY`, or store the same change on an open
+  suggestion with `--mode SUGGEST`. `block` covers headings, lists,
+  quotes, code blocks, dividers, images, files, and mentions
+
+## [0.268.0] - 2026-11-13
+
+### Added
+
+- `prb tracker-pattern view` shows a `Source Banner:` line when a
+  tracker source was promoted from a sibling banner
+
+## [0.267.0] - 2026-11-13
+
+### Added
+
+- Asana task sync commands: `prb task publish-asana` publishes a task
+  as a new Asana task, `prb task link-asana` links it to an existing
+  one, `prb task list-asana-teams`, `list-asana-projects`, and
+  `list-asana-tasks` search Asana, `prb task asana-project-setup`
+  shows a project's sections, priority fields, and mapping,
+  `prb task update-asana-project-mapping` saves that mapping, and
+  `prb task update-asana-settings` updates the organization's settings
+- `prb task create --asana-project` publishes the new task to an Asana
+  project, and `--no-asana-project` skips the default project
+
+
+## [0.266.0] - 2026-11-12
+
+### Added
+
+- `prb document comment` lists (`ls`), views, creates, replies to,
+  updates, deletes, resolves, and reopens document comments
+- `prb document suggestion` lists (`ls`), views, starts, accepts, and
+  rejects document suggestions
+
+### Removed
+
+- **Breaking**: `prb document delete-draft`
+
+## [0.265.0] - 2026-11-11
+
+### Added
+
+- `prb file download <id> [path]` downloads a private file. An existing
+  destination is left in place. Pass `-` to write the bytes to stdout
+- `prb third-party create --parent-id` adds the new third party to a
+  parent's supply chain
+- `prb finding ls --query` (`-q`) searches by title or reference ID.
+  `prb finding update --title` sets the title
+
+### Changed
+
+- **Breaking**: `prb finding create` requires `--title`. `finding ls`
+  includes the title, and `finding view` uses it as the heading
+
+## [0.264.0] - 2026-11-03
+
+### Added
+
+- `prb cookie-banner request-scan`, `list-scans`, and `view-scan`
+  request and inspect cookie banner scans
+- `prb cookie-banner list-scan-resources` and `list-scan-trackers`
+  list what a scan found
+
+## [0.263.1] - 2026-11-03
+
+### Fixed
+
+- `prb` keeps the saved login for the refresh-token lifetime. Every
+  command refreshes an expired access token, and overlapping commands
+  share that refresh instead of invalidating it
+
+## [0.263.0] - 2026-11-02
+
+### Added
+
+- `access-review campaign retry-fetch <campaign-id> --source-id <source-id>`
+  queues a new fetch for a campaign source whose fetch failed
+
+### Changed
+
+- **Breaking**: non-interactive `prb auth login` requires `--hostname`
+  and no longer uses `eu.probo.com` when the flag is omitted. In a
+  terminal, the prompt lists US, then EU, then a custom host
+- `connector create --token-url` is deprecated and ignored. The
+  server names the token endpoint
+
+## [0.262.0] - 2026-10-30
+
+### Added
+
+- `employee-portal document add` shares a published document with
+  an employee portal. `employee-portal document list` (`ls`) lists
+  those documents. `employee-portal document remove` stops sharing
+  one and asks for confirmation unless `--yes` is set. Login now
+  requests the `v1:employee-portal` scope
+
+### Fixed
+
+- A resource id that starts with `-` is accepted as a positional
+  argument. Base64url ids use `-` in the alphabet, and the flag
+  parser was rejecting them as unknown flags
+
+## [0.261.0] - 2026-10-28
+
+### Added
+
+- `internal-control list` filters with `--implementation-status`
+  (repeatable), `--owner`, and `--needs-attention`, and sorts with
+  `--order-by NEXT_DUE`. `--filter` matches the name or the code
+
+## [0.260.0] - 2026-10-27
+
+### Added
+
+- `--json` is shorthand for `--output json` on commands that print a
+  result. Combining it with a different `--output` value is an error
+- `risk-analysis diagram mermaid --json` prints the diagram node
+- List commands take `--after`. The next cursor is printed on stderr.
+  Repeat the same command and filters with that cursor. Stdout stays
+  the table or the JSON array
+- `processing-activity create` asks whether processing involves
+  international transfers. `--international-transfers` sets the field
+
+### Changed
+
+- How to call `prb` is published as the `using-prb` skill in
+  `@probo/skills`. Install it from the repository with `gh skill` or
+  `npx skills`. The binary does not embed a copy
+- **Breaking**: `third-party` is the command name; the `thirdParty` and
+  `third_party` command aliases are removed. `tp` is the short alias
+- `--org` and `--organization` are the same organization flag.
+  `connector connect --organization` stays the boolean that connects a
+  cloud organization
+- **Breaking**: `--third-party-ids` is the vendor-id flag; the hidden
+  `--thirdParty-ids` flag alias is removed
+- `auth status` shows the host selected by `PROBO_HOST` and whether
+  `PROBO_TOKEN` is set
+- `webhook list` lists one organization's subscriptions and takes `--org`
+- A missing organization is reported the same way on every command
+- Creates now require the fields the API requires: task priority, asset
+  amount, owner, and data types, datum and obligation owner,
+  processing-activity role and assessments, and control description
+
+### Fixed
+
+- `org list` filters active profiles with `states`
+- `asset list` no longer queries an `AssetFilter` the API does not define
+- `document list` and `document view` show the document title, type, and
+  classification
+- A non-positive `--limit` is an error, and a bad `--order-direction`
+  is rejected before the command calls the API
+- `dpia create` and `tia create` match the API payload. `dpia view`,
+  `tia view`, `cookie-category view`, and `tracker-pattern view` accept
+  null text and boolean fields
+
+## [0.259.0] - 2026-10-27
+
+### Added
+
+- `cookie-banner update --force-opt-in` shows the opt-in banner to
+  every visitor regardless of regulation; `cookie-banner view` shows
+  the setting
+
+## [0.258.0] - 2026-10-22
+
+### Added
+
+- `document list-history`, `document view-history-snapshot`, and
+  `document restore-history` list edit sessions, show a highlighted
+  snapshot, and restore a session
+
+### Changed
+
+- `document view-version` reads the ProseMirror content of the
+  version. `document create` reads the title from the document
+
+## [0.257.0] - 2026-10-22
+
+### Added
+
+- `compliance-portal view` prints the public URL, the custom domain
+  with its full DNS records, and the Slack status. Slack is hidden
+  when the caller cannot read connectors
+
+## [0.256.0] - 2026-10-22
+
+### Added
+
+- `cookie-banner start-sample`, `cookie-banner stop-sample`, and
+  `cookie-banner list-samples` open, close, and list sample windows.
+  `list-samples` is also `ls-samples`
+
+### Changed
+
+- `cookie-banner view` shows the latest sample id, whether it is
+  frozen, and sample page loads, instead of discovery loads
+- `tracker-pattern view` shows sample hits instead of discovery hits
+
+## [0.255.0] - 2026-10-21
+
+### Removed
+
+- `tracker-pattern create` no longer takes `--display-name`, and
+  `tracker-pattern list` drops the `DISPLAY NAME` column; the pattern is
+  shown as the name
+
+### Fixed
+
+- `evidence view` requests `fileName` and `mimeType` on File so the
+  console API accepts the query
+
+## [0.254.0] - 2026-10-20
+
+### Added
+
+- `connector update-api-key` replaces a connector's customer API key
+  without deleting the connector or losing its enabled accounts
+
+### Fixed
+
+- The `connector create` help examples no longer suggest OVHcloud
+  without its required region
+
+## [0.253.0] - 2026-10-19
+
+### Changed
+
+- `risk create` and `risk update` no longer accept `--treatment`,
+  `--inherent-likelihood`, `--inherent-impact`, `--residual-likelihood`,
+  `--residual-impact`, or `--owner`; these now live on treatment plans.
+  `risk view` still shows existing values
+
+## [0.252.0] - 2026-10-19
+
+### Changed
+
+- `device list` accepts `--state`, `--platform`, and `--agent-version`
+  several times and keeps devices that match any value
+
+## [0.251.0] - 2026-10-16
+
+### Added
+
+- `audit link-framework` and `audit unlink-framework` add or remove a
+  framework on an audit
+
+### Changed
+
+- `audit create` accepts `--framework` several times, and the
+  interactive prompt selects one or more frameworks. `audit view` lists
+  every framework linked to the audit
+
+## [0.250.0] - 2026-10-16
+
+### Added
+
+- `task create` accepts `--linear-team` to publish the task to a Linear
+  team. Omit it to use the organization's default Linear team.
+  `--no-linear-team` creates the task with no Linear team
+- `task update-linear-settings` sets the organization's default Linear
+  team and whether new issues on that team are imported
+
+### Changed
+
+- `task create` prints the created task and reports a failed Linear
+  publish on stderr. The command still exits successfully because the
+  task exists
+
+## [0.249.0] - 2026-10-15
+
+### Added
+
+- `device download` saves the PDF snapshot of device postures
+- `device list` filters by owner, state, platform, and agent version
+- Revoke and delete several devices in a single all-or-nothing call
+
+## [0.248.0] - 2026-10-15
+
+### Changed
+
+- `access-review source list` and `access-review source view` show the
+  account name of each source
+
+## [0.247.0] - 2026-10-14
+
+### Added
+
+- `file upload` uploads a private file to embed in rich text
+
+### Changed
+
+- `--content` on document, task, task comment, and risk analysis
+  commands accepts markdown or ProseMirror JSON. Images and links to
+  `/api/files/v1/{id}` are kept
+
+## [0.246.1] - 2026-10-14
+
+### Fixed
+
+- `evidence upload` sends the file's content type instead of
+  `application/octet-stream`, which the server rejected
+- File uploads reject filenames containing control characters instead of
+  writing them into the multipart headers
+
+## [0.246.0] - 2026-10-14
+
+### Changed
+
+- `tracker-pattern` and `tracker-resource` list and view no longer show
+  last-seen timestamps
+
+## [0.245.0] - 2026-10-13
+
+### Added
+
+- `connector create` creates an API-key or client-credentials connector
+  for a provider that needs no extra setting. A blank client id or secret
+  is rejected. AWS, GCP, and Azure workload identity stay on
+  `connector connect`
+
+### Changed
+
+- **Breaking**: `access-review source create` no longer collects cloud
+  credentials. Connect the provider first, then pass `--connector-id`.
+  A CSV source is `--csv-file` and has no provider
+
+### Fixed
+
+- `employee-portal list` reports that the list is unavailable when the
+  server omits it
+
+## [0.244.0] - 2026-10-09
+
+### Added
+
+- `cookie-banner view` and `tracker-pattern view` show discovery page loads
+  and hits by browser family
+
+
+## [0.243.0] - 2026-10-09
+
+### Added
+
+- `connector update <connector-id> --name` renames a connector
+
+### Changed
+
+- `connector connect` and `access-review source create` take a required
+  `--name` that identifies the connector, so several connections to one
+  provider stay distinct. `connector list` and `connector view` show it
+- `task create` and `task update` accept a repeatable `--internal-control`
+  to link a task to several internal controls. Passing an empty value on
+  `task update` clears them all
+- `access-review source create` sends the source in a single list, which
+  matches the new server API
+
+## [0.242.0] - 2026-10-08
+
+### Added
+
+- `employee-portal list`, `employee-portal view`, and
+  `employee-portal update` manage an organization's employee portal
+
 ## [0.241.0] - 2026-10-06
 
 ### Changed

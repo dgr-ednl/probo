@@ -40,7 +40,7 @@ func TestRightsRequestService_WebhookLifecycle(t *testing.T) {
 
 	client := test.PGClient(t)
 	organizationID := insertRightsRequestWebhookOrganization(t, client)
-	scope := coredata.NewScope(organizationID.TenantID())
+	scope := coredata.NewScope(organizationID.TenantID(), gid.Nil)
 	insertRightsRequestWebhookSubscription(t, client, scope, organizationID)
 
 	service := RightsRequestService{svc: &Service{pg: client}}

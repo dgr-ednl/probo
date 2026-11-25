@@ -21,7 +21,6 @@
 package list
 
 import (
-	"encoding/json"
 	"fmt"
 
 	"github.com/spf13/cobra"
@@ -30,7 +29,7 @@ import (
 )
 
 const listQuery = `
-query($id: ID!, $first: Int, $after: CursorKey, $orderBy: ApplicabilityStatementOrder) {
+query SoaStatementList($id: ID!, $first: Int, $after: CursorKey, $orderBy: ApplicabilityStatementOrder) {
   node(id: $id) {
     __typename
     ... on StatementOfApplicability {
@@ -72,6 +71,7 @@ type applicabilityStatement struct {
 func NewCmdList(f *cmdutil.Factory) *cobra.Command {
 	var (
 		flagLimit    int
+		flagAfter    string
 		flagOrderBy  string
 		flagOrderDir string
 		flagOutput   *string
@@ -87,23 +87,14 @@ func NewCmdList(f *cmdutil.Factory) *cobra.Command {
 				return err
 			}
 
-			cfg, err := f.Config()
-			if err != nil {
+			if err := cmdutil.ValidateLimit(flagLimit); err != nil {
 				return err
 			}
 
-			host, hc, err := cfg.DefaultHost()
+			client, _, err := f.GraphQLClient(cmdutil.ConsoleEndpoint)
 			if err != nil {
 				return err
 			}
-
-			client := api.NewClient(
-				host,
-				hc.Token,
-				"/api/console/v1/graphql",
-				cfg.HTTPTimeoutDuration(),
-				cmdutil.TokenRefreshOption(cfg, host, hc),
-			)
 
 			variables := map[string]any{
 				"id": args[0],
@@ -120,83 +111,52 @@ func NewCmdList(f *cmdutil.Factory) *cobra.Command {
 				}
 			}
 
-			statements, totalCount, err := api.Paginate(
+			statements, totalCount, nextCursor, err := api.Paginate(
 				client,
 				listQuery,
 				variables,
 				flagLimit,
-				func(data json.RawMessage) (*api.Connection[applicabilityStatement], error) {
-					var resp struct {
-						Node *struct {
-							Typename                string                                 `json:"__typename"`
-							ApplicabilityStatements api.Connection[applicabilityStatement] `json:"applicabilityStatements"`
-						} `json:"node"`
-					}
-					if err := json.Unmarshal(data, &resp); err != nil {
-						return nil, err
-					}
-
-					if resp.Node == nil {
-						return nil, fmt.Errorf("statement of applicability %s not found", args[0])
-					}
-
-					if resp.Node.Typename != "StatementOfApplicability" {
-						return nil, fmt.Errorf("expected StatementOfApplicability node, got %s", resp.Node.Typename)
-					}
-
-					return &resp.Node.ApplicabilityStatements, nil
-				},
+				flagAfter,
+				api.NodeConnection[applicabilityStatement]("applicabilityStatements", "StatementOfApplicability", fmt.Sprintf("statement of applicability %s not found", args[0])),
 			)
 			if err != nil {
 				return err
 			}
 
-			if *flagOutput == cmdutil.OutputJSON {
-				return cmdutil.PrintJSON(f.IOStreams.Out, statements)
-			}
+			return cmdutil.PrintList(
+				f.IOStreams,
+				*flagOutput,
+				statements,
+				totalCount,
+				cmdutil.ListView[applicabilityStatement]{
+					Empty:      "No applicability statements found.",
+					Noun:       "statements",
+					NextCursor: nextCursor,
+					Headers:    []string{"ID", "SECTION", "CONTROL", "APPLICABLE", "JUSTIFICATION"},
+					Row: func(s applicabilityStatement) ([]string, error) {
+						applicable := "No"
+						if s.Applicability {
+							applicable = "Yes"
+						}
 
-			if len(statements) == 0 {
-				_, _ = fmt.Fprintln(f.IOStreams.Out, "No applicability statements found.")
-				return nil
-			}
-
-			rows := make([][]string, 0, len(statements))
-			for _, s := range statements {
-				applicable := "No"
-				if s.Applicability {
-					applicable = "Yes"
-				}
-
-				rows = append(rows, []string{
-					s.ID,
-					s.Control.SectionTitle,
-					s.Control.Name,
-					applicable,
-					s.Justification,
-				})
-			}
-
-			t := cmdutil.NewTable("ID", "SECTION", "CONTROL", "APPLICABLE", "JUSTIFICATION").Rows(rows...)
-
-			_, _ = fmt.Fprintln(f.IOStreams.Out, t)
-
-			if totalCount > len(statements) {
-				_, _ = fmt.Fprintf(
-					f.IOStreams.ErrOut,
-					"\nShowing %d of %d statements\n",
-					len(statements),
-					totalCount,
-				)
-			}
-
-			return nil
+						return []string{
+							s.ID,
+							s.Control.SectionTitle,
+							s.Control.Name,
+							applicable,
+							s.Justification,
+						}, nil
+					},
+				},
+			)
 		},
 	}
 
 	cmd.Flags().IntVarP(&flagLimit, "limit", "L", 30, "Maximum number of statements to list")
+	cmdutil.AddAfterFlag(cmd, &flagAfter)
 	cmd.Flags().StringVar(&flagOrderBy, "order-by", "", "Order by field (CREATED_AT, CONTROL_SECTION_TITLE)")
 	flagOutput = cmdutil.AddOutputFlag(cmd)
-	cmd.Flags().StringVar(&flagOrderDir, "order-direction", "DESC", "Sort direction (ASC, DESC)")
+	cmdutil.AddOrderDirectionFlag(cmd, &flagOrderDir, "DESC")
 
 	return cmd
 }

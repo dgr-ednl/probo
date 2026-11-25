@@ -1,10 +1,10 @@
 # @probo/skills
 
-Multi-agent compliance skills for open-source GRC workflows. Ships an
+Multi-agent skills for open-source GRC workflows and the `prb` CLI. Ships an
 [Agent Plugins 1.0.0](https://agent-plugins.org/) package: Agent
 Skills–compatible instructions plus portable MCP wiring to the [Probo MCP
 API](https://github.com/getprobo/probo/tree/main/pkg/server/api/mcp/v1) over
-OAuth 2.0.
+OAuth 2.0. `using-prb` is the CLI skill and does not use MCP.
 
 **Supported agents:** any Agent Plugins client, plus Claude Code, Codex,
 OpenCode, and Cursor through their own plugin or MCP configuration.
@@ -70,16 +70,28 @@ claude plugin install probo@probo
 claude --plugin-dir ./packages/skills
 ```
 
+### prb CLI
+
+`using-prb` lives in `skills/` next to the MCP workflows. It covers sign-in,
+organization choice, and record changes. Install it from the repository
+pinned to the `@probo/skills` tag that matches the installed `prb` (see
+`CHANGELOG.md` for the version). The binary does not embed a copy.
+
+```bash
+gh skill install getprobo/probo using-prb --pin @probo/skills/vX.Y.Z
+npx skills add "getprobo/probo#@probo/skills/vX.Y.Z" --skill using-prb
+```
+
 ## What's included
 
 | Component | Location | Purpose |
 | --- | --- | --- |
 | Manifest | `plugin.json` | Agent Plugins 1.0.0 plugin identity |
 | MCP | `mcp.json` | Portable hosted Probo servers |
-| Skills | `skills/` | Compliance workflows |
+| Skills | `skills/` | MCP compliance workflows, plus `using-prb` for the CLI |
 | Commands | `commands/` | `access-review`, `missing-signatures` — semi-auto workflows (Claude Code) |
 
-Skills: `/probo:<skill-name>` (e.g. `/probo:open-source-compliance`, `/probo:missing-signatures`).
+MCP skills: `/probo:<skill-name>` (e.g. `/probo:open-source-compliance`, `/probo:missing-signatures`).
 
 Commands: `/probo:<command-name>` (e.g. `/probo:access-review`, `/probo:missing-signatures`).
 

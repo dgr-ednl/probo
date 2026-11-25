@@ -32,15 +32,17 @@ import (
 	cloudazure "go.probo.inc/probo/pkg/cloud/azure"
 	cloudgcp "go.probo.inc/probo/pkg/cloud/gcp"
 	"go.probo.inc/probo/pkg/complianceportal/management"
-	"go.probo.inc/probo/pkg/connector"
-	"go.probo.inc/probo/pkg/connector/provider"
+	"go.probo.inc/probo/pkg/connectorprotocol"
+	"go.probo.inc/probo/pkg/connectorprotocol/provider"
 	"go.probo.inc/probo/pkg/cookiebanner"
+	employeeportalmgmt "go.probo.inc/probo/pkg/employeeportal/management"
 	"go.probo.inc/probo/pkg/esign"
 	"go.probo.inc/probo/pkg/filemanager"
 	"go.probo.inc/probo/pkg/iam"
 	"go.probo.inc/probo/pkg/identityfederation"
 	"go.probo.inc/probo/pkg/itam"
 	"go.probo.inc/probo/pkg/mailman"
+	"go.probo.inc/probo/pkg/notification"
 	"go.probo.inc/probo/pkg/probo"
 	slackchannel "go.probo.inc/probo/pkg/probot/channel/slack"
 	"go.probo.inc/probo/pkg/probot/identitybinding"
@@ -49,7 +51,7 @@ import (
 	"go.probo.inc/probo/pkg/server/api/authz"
 	"go.probo.inc/probo/pkg/server/api/console/v1/dataloader"
 	"go.probo.inc/probo/pkg/server/api/console/v1/schema"
-	"go.probo.inc/probo/pkg/server/gqlutils"
+	"go.probo.inc/probo/pkg/server/gqlx"
 	"go.probo.inc/probo/pkg/task"
 	"go.probo.inc/probo/pkg/thirdparty"
 )
@@ -65,7 +67,8 @@ func NewGraphQLHandler(
 	agentExecutionSvc *agentexecution.Service,
 	mailmanSvc *mailman.Service,
 	cookieBannerSvc *cookiebanner.Service,
-	connectorRegistry *connector.Registry,
+	employeePortalSvc *employeeportalmgmt.Service,
+	connectorRegistry *connectorprotocol.Registry,
 	providerRegistry *provider.Registry,
 	customDomainCname string,
 	logger *log.Logger,
@@ -73,9 +76,10 @@ func NewGraphQLHandler(
 	riskManagementSvc *riskmanagement.Service,
 	fileManagerSvc *filemanager.Service,
 	baseURL *baseurl.BaseURL,
-	limits gqlutils.Limits,
+	limits gqlx.Limits,
 	itamSvc *itam.Service,
 	taskSvc *task.Service,
+	notificationSvc *notification.Service,
 	probotIdentityBindings *identitybinding.Service,
 	slackbotInstallations *slackchannel.InstallationService,
 	botDeliveryDestinations BotDeliveryDestinations,
@@ -99,6 +103,7 @@ func NewGraphQLHandler(
 			agentExecution:          agentExecutionSvc,
 			mailman:                 mailmanSvc,
 			cookieBanner:            cookieBannerSvc,
+			employeePortal:          employeePortalSvc,
 			connectorRegistry:       connectorRegistry,
 			providerRegistry:        providerRegistry,
 			riskManagement:          riskManagementSvc,
@@ -108,6 +113,7 @@ func NewGraphQLHandler(
 			baseURL:                 baseURL,
 			itam:                    itamSvc,
 			task:                    taskSvc,
+			notification:            notificationSvc,
 			logger:                  logger,
 			identityFederation:      identityFederation,
 			awsConnectorInstall:     awsConnectorInstall,
@@ -121,7 +127,7 @@ func NewGraphQLHandler(
 	}
 
 	es := schema.NewExecutableSchema(config)
-	gqlh := gqlutils.NewHandler(es, logger, limits)
+	gqlh := gqlx.NewHandler(es, logger, limits)
 
 	return gqlh
 }

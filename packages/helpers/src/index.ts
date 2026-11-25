@@ -20,7 +20,7 @@
 
 export { objectKeys, objectEntries, cleanFormData } from "./object";
 export { avatarColor, avatarInitial } from "./avatar";
-export { sprintf, faviconUrl, slugify } from "./string";
+export { sprintf, faviconUrl, slugify, emptyToNull, clampUtf8 } from "./string";
 export {
   getCertificateProvisioningErrorMessage,
   getCustomDomainStatusBadgeLabel,
@@ -30,9 +30,13 @@ export {
   getTreatment,
   getRiskImpacts,
   getRiskLikelihoods,
+  defaultScoreLevels,
   getRiskScoreLevel,
   getSeverity,
+  riskScoreLevelOrder,
   type RiskMatrixSize,
+  type RiskScoreLevel,
+  type RiskScoreLevelMapping,
 } from "./risk";
 export {
   withViewTransition,
@@ -135,9 +139,14 @@ export {
 export { getTrackerTypeBadge, getTrackerSourceBadge } from "./tracker";
 export { detectSocialName } from "./socialUrl";
 export {
+  catchResultValue,
+  type CatchResult,
   type FieldRejection,
   formatError,
   graphqlErrorField,
+  graphqlErrorMessage,
+  graphqlErrorsMessage,
+  isForbiddenGraphqlError,
   toFieldErrors,
   toFieldRejections,
   type GraphQLError,

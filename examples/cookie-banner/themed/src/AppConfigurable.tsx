@@ -27,7 +27,9 @@ import {
   EventLog,
   ExampleShell,
   enableNamedLoggers,
+  themedTcfExampleOrigin,
   getExampleLogger,
+  scheduleEnableNamedLoggers,
   isValidBannerApiBaseUrl,
   useConfig,
   useEventLog,
@@ -52,6 +54,7 @@ export function App() {
   useEffect(() => {
     themedLogger.debug("[themed] registerCookieBanner");
     registerCookieBanner();
+    scheduleEnableNamedLoggers();
     initPosthog();
   }, []);
 
@@ -76,6 +79,9 @@ export function App() {
       };
       el.addEventListener("probo-ready", onReady);
       el.addEventListener("probo-consent", onConsent);
+      if (customElements.get("probo-cookie-banner")) {
+        scheduleEnableNamedLoggers();
+      }
       return () => {
         el.removeEventListener("probo-ready", onReady);
         el.removeEventListener("probo-consent", onConsent);
@@ -96,6 +102,7 @@ export function App() {
   return (
     <ExampleShell
       title="@probo/cookie-banner — themed"
+      siblingHref={themedTcfExampleOrigin()}
       description={
         <>
           Category banner only. This app never installs the TCF stub or starts

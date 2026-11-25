@@ -32,7 +32,7 @@ import (
 )
 
 const viewQuery = `
-query($id: ID!) {
+query ScimView($id: ID!) {
   node(id: $id) {
     __typename
     ... on Organization {
@@ -125,12 +125,9 @@ func NewCmdView(f *cmdutil.Factory) *cobra.Command {
 				cmdutil.TokenRefreshOption(cfg, host, hc),
 			)
 
-			if flagOrg == "" {
-				flagOrg = hc.Organization
-			}
-
-			if flagOrg == "" {
-				return fmt.Errorf("organization is required; pass --org or set a default with 'prb auth login'")
+			flagOrg, err = cmdutil.ResolveOrganization(flagOrg, hc.Organization)
+			if err != nil {
+				return err
 			}
 
 			data, err := client.Do(
@@ -202,7 +199,7 @@ func NewCmdView(f *cmdutil.Factory) *cobra.Command {
 		},
 	}
 
-	cmd.Flags().StringVar(&flagOrg, "org", "", "Organization ID")
+	cmdutil.AddOrganizationFlag(cmd, &flagOrg, "Organization ID")
 	flagOutput = cmdutil.AddOutputFlag(cmd)
 
 	return cmd

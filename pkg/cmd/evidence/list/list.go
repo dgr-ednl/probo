@@ -21,7 +21,6 @@
 package list
 
 import (
-	"encoding/json"
 	"fmt"
 
 	"github.com/spf13/cobra"
@@ -30,7 +29,7 @@ import (
 )
 
 const listQuery = `
-query($id: ID!, $first: Int, $after: CursorKey, $orderBy: EvidenceOrder) {
+query EvidenceList($id: ID!, $first: Int, $after: CursorKey, $orderBy: EvidenceOrder) {
   node(id: $id) {
     __typename
     ... on InternalControl {
@@ -69,6 +68,7 @@ func NewCmdList(f *cmdutil.Factory) *cobra.Command {
 	var (
 		flagInternalControl string
 		flagLimit           int
+		flagAfter           string
 		flagOrderBy         string
 		flagOrderDir        string
 		flagOutput          *string
@@ -89,23 +89,14 @@ func NewCmdList(f *cmdutil.Factory) *cobra.Command {
 				return err
 			}
 
-			cfg, err := f.Config()
-			if err != nil {
+			if err := cmdutil.ValidateLimit(flagLimit); err != nil {
 				return err
 			}
 
-			host, hc, err := cfg.DefaultHost()
+			client, _, err := f.GraphQLClient(cmdutil.ConsoleEndpoint)
 			if err != nil {
 				return err
 			}
-
-			client := api.NewClient(
-				host,
-				hc.Token,
-				"/api/console/v1/graphql",
-				cfg.HTTPTimeoutDuration(),
-				cmdutil.TokenRefreshOption(cfg, host, hc),
-			)
 
 			variables := map[string]any{
 				"id": flagInternalControl,
@@ -122,89 +113,58 @@ func NewCmdList(f *cmdutil.Factory) *cobra.Command {
 				}
 			}
 
-			evidences, totalCount, err := api.Paginate(
+			evidences, totalCount, nextCursor, err := api.Paginate(
 				client,
 				listQuery,
 				variables,
 				flagLimit,
-				func(data json.RawMessage) (*api.Connection[evidence], error) {
-					var resp struct {
-						Node *struct {
-							Typename  string                   `json:"__typename"`
-							Evidences api.Connection[evidence] `json:"evidences"`
-						} `json:"node"`
-					}
-					if err := json.Unmarshal(data, &resp); err != nil {
-						return nil, err
-					}
-
-					if resp.Node == nil {
-						return nil, fmt.Errorf("internal control %s not found", flagInternalControl)
-					}
-
-					if resp.Node.Typename != "InternalControl" {
-						return nil, fmt.Errorf("expected InternalControl node, got %s", resp.Node.Typename)
-					}
-
-					return &resp.Node.Evidences, nil
-				},
+				flagAfter,
+				api.NodeConnection[evidence]("evidences", "InternalControl", fmt.Sprintf("internal control %s not found", flagInternalControl)),
 			)
 			if err != nil {
 				return err
 			}
 
-			if *flagOutput == cmdutil.OutputJSON {
-				return cmdutil.PrintJSON(f.IOStreams.Out, evidences)
-			}
+			return cmdutil.PrintList(
+				f.IOStreams,
+				*flagOutput,
+				evidences,
+				totalCount,
+				cmdutil.ListView[evidence]{
+					Empty:      "No evidences found.",
+					Noun:       "evidences",
+					NextCursor: nextCursor,
+					Headers:    []string{"ID", "TYPE", "STATE", "DESCRIPTION", "CREATED"},
+					Row: func(e evidence) ([]string, error) {
+						desc := "-"
 
-			if len(evidences) == 0 {
-				_, _ = fmt.Fprintln(f.IOStreams.Out, "No evidences found.")
-				return nil
-			}
+						if e.Description != nil && *e.Description != "" {
+							d := *e.Description
+							if len(d) > 60 {
+								d = d[:57] + "..."
+							}
 
-			rows := make([][]string, 0, len(evidences))
-			for _, e := range evidences {
-				desc := "-"
+							desc = d
+						}
 
-				if e.Description != nil && *e.Description != "" {
-					d := *e.Description
-					if len(d) > 60 {
-						d = d[:57] + "..."
-					}
-
-					desc = d
-				}
-
-				rows = append(rows, []string{
-					e.ID,
-					e.Type,
-					e.State,
-					desc,
-					cmdutil.FormatTime(e.CreatedAt),
-				})
-			}
-
-			t := cmdutil.NewTable("ID", "TYPE", "STATE", "DESCRIPTION", "CREATED").Rows(rows...)
-
-			_, _ = fmt.Fprintln(f.IOStreams.Out, t)
-
-			if totalCount > len(evidences) {
-				_, _ = fmt.Fprintf(
-					f.IOStreams.ErrOut,
-					"\nShowing %d of %d evidences\n",
-					len(evidences),
-					totalCount,
-				)
-			}
-
-			return nil
+						return []string{
+							e.ID,
+							e.Type,
+							e.State,
+							desc,
+							cmdutil.FormatTime(e.CreatedAt),
+						}, nil
+					},
+				},
+			)
 		},
 	}
 
 	cmd.Flags().StringVar(&flagInternalControl, "internal-control", "", "Internal control ID (required)")
 	cmd.Flags().IntVarP(&flagLimit, "limit", "L", 30, "Maximum number of evidences to list")
+	cmdutil.AddAfterFlag(cmd, &flagAfter)
 	cmd.Flags().StringVar(&flagOrderBy, "order-by", "", "Order by field (CREATED_AT)")
-	cmd.Flags().StringVar(&flagOrderDir, "order-direction", "DESC", "Sort direction (ASC, DESC)")
+	cmdutil.AddOrderDirectionFlag(cmd, &flagOrderDir, "DESC")
 	flagOutput = cmdutil.AddOutputFlag(cmd)
 
 	_ = cmd.MarkFlagRequired("internal-control")

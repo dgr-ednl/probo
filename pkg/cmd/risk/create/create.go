@@ -31,7 +31,7 @@ import (
 )
 
 const createMutation = `
-mutation($input: CreateRiskInput!) {
+mutation RiskCreate($input: CreateRiskInput!) {
   createRisk(input: $input) {
     riskEdge {
       node {
@@ -39,13 +39,6 @@ mutation($input: CreateRiskInput!) {
         referenceId
         name
         category
-        treatment
-        inherentLikelihood
-        inherentImpact
-        inherentRiskScore
-        residualLikelihood
-        residualImpact
-        residualRiskScore
       }
     }
   }
@@ -56,17 +49,10 @@ type createResponse struct {
 	CreateRisk struct {
 		RiskEdge struct {
 			Node struct {
-				ID                 string `json:"id"`
-				ReferenceID        string `json:"referenceId"`
-				Name               string `json:"name"`
-				Category           string `json:"category"`
-				Treatment          string `json:"treatment"`
-				InherentLikelihood int    `json:"inherentLikelihood"`
-				InherentImpact     int    `json:"inherentImpact"`
-				InherentRiskScore  int    `json:"inherentRiskScore"`
-				ResidualLikelihood int    `json:"residualLikelihood"`
-				ResidualImpact     int    `json:"residualImpact"`
-				ResidualRiskScore  int    `json:"residualRiskScore"`
+				ID          string `json:"id"`
+				ReferenceID string `json:"referenceId"`
+				Name        string `json:"name"`
+				Category    string `json:"category"`
 			} `json:"node"`
 		} `json:"riskEdge"`
 	} `json:"createRisk"`
@@ -74,30 +60,24 @@ type createResponse struct {
 
 func NewCmdCreate(f *cmdutil.Factory) *cobra.Command {
 	var (
-		flagOrg                string
-		flagName               string
-		flagCategory           string
-		flagTreatment          string
-		flagInherentLikelihood int
-		flagInherentImpact     int
-		flagResidualLikelihood int
-		flagResidualImpact     int
-		flagDescription        string
-		flagNote               string
-		flagOwner              string
-		flagAvailability       string
-		flagIntegrity          string
-		flagConfidentiality    string
+		flagOrg             string
+		flagName            string
+		flagCategory        string
+		flagDescription     string
+		flagNote            string
+		flagAvailability    string
+		flagIntegrity       string
+		flagConfidentiality string
 	)
 
 	cmd := &cobra.Command{
 		Use:   "create",
 		Short: "Create a new risk",
 		Example: `  # Create a risk interactively
-  prb risk create --inherent-likelihood 3 --inherent-impact 4
+  prb risk create
 
   # Create a risk non-interactively
-  prb risk create --name "Data breach" --category "Security" --treatment MITIGATED --inherent-likelihood 3 --inherent-impact 4`,
+  prb risk create --name "Data breach" --category "Security"`,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			cfg, err := f.Config()
 			if err != nil {
@@ -117,12 +97,9 @@ func NewCmdCreate(f *cmdutil.Factory) *cobra.Command {
 				cmdutil.TokenRefreshOption(cfg, host, hc),
 			)
 
-			if flagOrg == "" {
-				flagOrg = hc.Organization
-			}
-
-			if flagOrg == "" {
-				return fmt.Errorf("organization is required; pass --org or set a default with 'prb auth login'")
+			flagOrg, err = cmdutil.ResolveOrganization(flagOrg, hc.Organization)
+			if err != nil {
+				return err
 			}
 
 			if f.IOStreams.IsInteractive() {
@@ -145,22 +122,6 @@ func NewCmdCreate(f *cmdutil.Factory) *cobra.Command {
 						return err
 					}
 				}
-
-				if flagTreatment == "" {
-					err := huh.NewSelect[string]().
-						Title("Risk treatment").
-						Options(
-							huh.NewOption("Mitigated", "MITIGATED"),
-							huh.NewOption("Accepted", "ACCEPTED"),
-							huh.NewOption("Avoided", "AVOIDED"),
-							huh.NewOption("Transferred", "TRANSFERRED"),
-						).
-						Value(&flagTreatment).
-						Run()
-					if err != nil {
-						return err
-					}
-				}
 			}
 
 			if flagName == "" {
@@ -171,17 +132,10 @@ func NewCmdCreate(f *cmdutil.Factory) *cobra.Command {
 				return fmt.Errorf("category is required; pass --category or run interactively")
 			}
 
-			if flagTreatment == "" {
-				return fmt.Errorf("treatment is required; pass --treatment or run interactively")
-			}
-
 			input := map[string]any{
-				"organizationId":     flagOrg,
-				"name":               flagName,
-				"category":           flagCategory,
-				"treatment":          flagTreatment,
-				"inherentLikelihood": flagInherentLikelihood,
-				"inherentImpact":     flagInherentImpact,
+				"organizationId": flagOrg,
+				"name":           flagName,
+				"category":       flagCategory,
 			}
 
 			if flagDescription != "" {
@@ -190,10 +144,6 @@ func NewCmdCreate(f *cmdutil.Factory) *cobra.Command {
 
 			if flagNote != "" {
 				input["note"] = flagNote
-			}
-
-			if flagOwner != "" {
-				input["ownerId"] = flagOwner
 			}
 
 			if flagAvailability != "" {
@@ -206,14 +156,6 @@ func NewCmdCreate(f *cmdutil.Factory) *cobra.Command {
 
 			if flagConfidentiality != "" {
 				input["confidentiality"] = flagConfidentiality
-			}
-
-			if cmd.Flags().Changed("residual-likelihood") {
-				input["residualLikelihood"] = flagResidualLikelihood
-			}
-
-			if cmd.Flags().Changed("residual-impact") {
-				input["residualImpact"] = flagResidualImpact
 			}
 
 			data, err := client.Do(
@@ -242,23 +184,14 @@ func NewCmdCreate(f *cmdutil.Factory) *cobra.Command {
 		},
 	}
 
-	cmd.Flags().StringVar(&flagOrg, "org", "", "Organization ID")
+	cmdutil.AddOrganizationFlag(cmd, &flagOrg, "Organization ID")
 	cmd.Flags().StringVar(&flagName, "name", "", "Risk name (required)")
 	cmd.Flags().StringVar(&flagCategory, "category", "", "Risk category (required)")
-	cmd.Flags().StringVar(&flagTreatment, "treatment", "", "Risk treatment: MITIGATED, ACCEPTED, AVOIDED, TRANSFERRED (required)")
+	cmd.Flags().StringVar(&flagDescription, "description", "", "Risk description")
+	cmd.Flags().StringVar(&flagNote, "note", "", "Risk note")
 	cmd.Flags().StringVar(&flagAvailability, "availability", "", "Availability classification: PRIMARY, SECONDARY, NOT_APPLICABLE")
 	cmd.Flags().StringVar(&flagIntegrity, "integrity", "", "Integrity classification: PRIMARY, SECONDARY, NOT_APPLICABLE")
 	cmd.Flags().StringVar(&flagConfidentiality, "confidentiality", "", "Confidentiality classification: PRIMARY, SECONDARY, NOT_APPLICABLE")
-	cmd.Flags().IntVar(&flagInherentLikelihood, "inherent-likelihood", 0, "Initial likelihood 1-5 (required)")
-	cmd.Flags().IntVar(&flagInherentImpact, "inherent-impact", 0, "Initial impact 1-5 (required)")
-	cmd.Flags().IntVar(&flagResidualLikelihood, "residual-likelihood", 0, "Residual likelihood 1-5")
-	cmd.Flags().IntVar(&flagResidualImpact, "residual-impact", 0, "Residual impact 1-5")
-	cmd.Flags().StringVar(&flagDescription, "description", "", "Risk description")
-	cmd.Flags().StringVar(&flagNote, "note", "", "Risk note")
-	cmd.Flags().StringVar(&flagOwner, "owner", "", "Owner profile ID")
-
-	_ = cmd.MarkFlagRequired("inherent-likelihood")
-	_ = cmd.MarkFlagRequired("inherent-impact")
 
 	return cmd
 }

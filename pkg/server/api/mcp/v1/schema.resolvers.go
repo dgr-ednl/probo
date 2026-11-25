@@ -9,18 +9,23 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"go.gearno.de/kit/log"
+	"go.gearno.de/x/ref"
 	"go.probo.inc/probo/pkg/accessreview"
 	cloudaws "go.probo.inc/probo/pkg/cloud/aws"
 	cloudazure "go.probo.inc/probo/pkg/cloud/azure"
 	cloudgcp "go.probo.inc/probo/pkg/cloud/gcp"
+	"go.probo.inc/probo/pkg/collaboration"
 	"go.probo.inc/probo/pkg/complianceportal/management"
 	"go.probo.inc/probo/pkg/connector"
+	"go.probo.inc/probo/pkg/connectorprotocol/provider"
 	"go.probo.inc/probo/pkg/cookiebanner"
 	"go.probo.inc/probo/pkg/coredata"
+	employeeportalmgmt "go.probo.inc/probo/pkg/employeeportal/management"
 	"go.probo.inc/probo/pkg/gid"
 	"go.probo.inc/probo/pkg/iam"
 	"go.probo.inc/probo/pkg/itam"
@@ -28,13 +33,18 @@ import (
 	"go.probo.inc/probo/pkg/mailman"
 	"go.probo.inc/probo/pkg/page"
 	"go.probo.inc/probo/pkg/probo"
+	"go.probo.inc/probo/pkg/prosemirror"
 	"go.probo.inc/probo/pkg/resourcealias"
+	"go.probo.inc/probo/pkg/richtext"
 	"go.probo.inc/probo/pkg/riskmanagement"
 	"go.probo.inc/probo/pkg/server/api/authn"
 	"go.probo.inc/probo/pkg/server/api/authz"
+	"go.probo.inc/probo/pkg/server/api/mcp/mcpx"
 	"go.probo.inc/probo/pkg/server/api/mcp/v1/types"
 	"go.probo.inc/probo/pkg/task"
-	tasksync "go.probo.inc/probo/pkg/task/sync"
+	asanasvc "go.probo.inc/probo/pkg/task/sync/asana"
+	syncerrors "go.probo.inc/probo/pkg/task/sync/errors"
+	linearsvc "go.probo.inc/probo/pkg/task/sync/linear"
 	"go.probo.inc/probo/pkg/thirdparty"
 	"go.probo.inc/probo/pkg/validator"
 )
@@ -117,6 +127,12 @@ func (r *Resolver) AddThirdPartyTool(ctx context.Context, req *mcp.CallToolReque
 		return nil, types.AddThirdPartyOutput{}, err
 	}
 
+	if input.ParentThirdPartyID != nil {
+		if _, err := r.Authorize(ctx, *input.ParentThirdPartyID, probo.ActionThirdPartyRelationCreate); err != nil {
+			return nil, types.AddThirdPartyOutput{}, err
+		}
+	}
+
 	svc := r.proboSvc
 
 	var category *coredata.ThirdPartyCategory
@@ -156,6 +172,7 @@ func (r *Resolver) AddThirdPartyTool(ctx context.Context, req *mcp.CallToolReque
 			TermsOfServiceURL:             input.TermsOfServiceURL,
 			SecurityPageURL:               input.SecurityPageURL,
 			TrustPageURL:                  input.TrustPageURL,
+			ParentThirdPartyID:            input.ParentThirdPartyID,
 		},
 	)
 	if err != nil {
@@ -376,18 +393,14 @@ func (r *Resolver) AddRiskTool(ctx context.Context, req *mcp.CallToolRequest, in
 	risk, err := svc.Risks.Create(
 		ctx, scope,
 		probo.CreateRiskRequest{
-			OrganizationID:     input.OrganizationID,
-			Name:               input.Name,
-			Description:        input.Description,
-			Category:           input.Category,
-			Treatment:          &input.Treatment,
-			Availability:       input.Availability,
-			Integrity:          input.Integrity,
-			Confidentiality:    input.Confidentiality,
-			InherentLikelihood: &input.InherentLikelihood,
-			InherentImpact:     &input.InherentImpact,
-			ResidualLikelihood: input.ResidualLikelihood,
-			ResidualImpact:     input.ResidualImpact,
+			OrganizationID:  input.OrganizationID,
+			Name:            input.Name,
+			Description:     input.Description,
+			Category:        input.Category,
+			Availability:    input.Availability,
+			Integrity:       input.Integrity,
+			Confidentiality: input.Confidentiality,
+			Note:            input.Note,
 		},
 	)
 	if err != nil {
@@ -410,20 +423,14 @@ func (r *Resolver) UpdateRiskTool(ctx context.Context, req *mcp.CallToolRequest,
 	risk, err := svc.Risks.Update(
 		ctx, scope,
 		probo.UpdateRiskRequest{
-			ID:                 input.ID,
-			Name:               input.Name,
-			Description:        UnwrapOmittable(input.Description),
-			Category:           input.Category,
-			Treatment:          input.Treatment,
-			Availability:       UnwrapOmittable(input.Availability),
-			Integrity:          UnwrapOmittable(input.Integrity),
-			Confidentiality:    UnwrapOmittable(input.Confidentiality),
-			OwnerID:            UnwrapOmittable(input.OwnerID),
-			InherentLikelihood: input.InherentLikelihood,
-			InherentImpact:     input.InherentImpact,
-			ResidualLikelihood: input.ResidualLikelihood,
-			ResidualImpact:     input.ResidualImpact,
-			Note:               input.Note,
+			ID:              input.ID,
+			Name:            input.Name,
+			Description:     UnwrapOmittable(input.Description),
+			Category:        input.Category,
+			Availability:    UnwrapOmittable(input.Availability),
+			Integrity:       UnwrapOmittable(input.Integrity),
+			Confidentiality: UnwrapOmittable(input.Confidentiality),
+			Note:            input.Note,
 		},
 	)
 	if err != nil {
@@ -457,9 +464,17 @@ func (r *Resolver) ListInternalControlsTool(ctx context.Context, req *mcp.CallTo
 
 	cursor := types.NewCursor(input.Size, input.Cursor, pageOrderBy)
 
-	var internalControlFilter = coredata.NewInternalControlFilter(nil, nil, nil)
+	var internalControlFilter = coredata.NewInternalControlFilter(nil, nil, nil, nil, nil, nil, nil)
 	if input.Filter != nil {
-		internalControlFilter = coredata.NewInternalControlFilter(input.Filter.Query, input.Filter.State, input.Filter.Category)
+		internalControlFilter = coredata.NewInternalControlFilter(
+			input.Filter.Query,
+			input.Filter.State,
+			input.Filter.ImplementationStatus,
+			input.Filter.Category,
+			input.Filter.ImplementationStatuses,
+			input.Filter.OwnerID,
+			input.Filter.NeedsAttention,
+		)
 	}
 
 	page, err := prb.InternalControls.ListForOrganizationID(ctx, scope, input.OrganizationID, cursor, internalControlFilter)
@@ -887,7 +902,7 @@ func (r *Resolver) ListFindingsTool(ctx context.Context, req *mcp.CallToolReques
 
 	cursor := types.NewCursor(input.Size, input.Cursor, pageOrderBy)
 
-	findingFilter := coredata.NewFindingFilter(nil, nil, nil, nil, nil)
+	findingFilter := coredata.NewFindingFilter(nil, nil, nil, nil, nil, nil)
 	if input.Filter != nil {
 		findingFilter = coredata.NewFindingFilter(
 			input.Filter.Kind,
@@ -895,6 +910,7 @@ func (r *Resolver) ListFindingsTool(ctx context.Context, req *mcp.CallToolReques
 			input.Filter.Priority,
 			input.Filter.OwnerID,
 			input.Filter.AuditID,
+			input.Filter.Query,
 		)
 	}
 
@@ -937,6 +953,7 @@ func (r *Resolver) AddFindingTool(ctx context.Context, req *mcp.CallToolRequest,
 		&probo.CreateFindingRequest{
 			OrganizationID:     input.OrganizationID,
 			Kind:               input.Kind,
+			Title:              input.Title,
 			Description:        input.Description,
 			Source:             input.Source,
 			IdentifiedOn:       input.IdentifiedOn,
@@ -971,6 +988,7 @@ func (r *Resolver) UpdateFindingTool(ctx context.Context, req *mcp.CallToolReque
 		ctx, scope,
 		&probo.UpdateFindingRequest{
 			ID:                 input.ID,
+			Title:              UnwrapOmittable(input.Title),
 			Description:        UnwrapOmittable(input.Description),
 			Source:             UnwrapOmittable(input.Source),
 			IdentifiedOn:       UnwrapOmittable(input.IdentifiedOn),
@@ -1517,7 +1535,12 @@ func (r *Resolver) ListAuditsTool(ctx context.Context, req *mcp.CallToolRequest,
 		panic(fmt.Errorf("cannot list organization audits: %w", err))
 	}
 
-	return nil, types.NewListAuditsOutput(page), nil
+	frameworkIDs, err := r.auditFrameworkIDs(ctx, scope, auditIDs(page.Data))
+	if err != nil {
+		return nil, types.ListAuditsOutput{}, err
+	}
+
+	return nil, types.NewListAuditsOutput(page, frameworkIDs), nil
 }
 
 func (r *Resolver) GetAuditTool(ctx context.Context, req *mcp.CallToolRequest, input *types.GetAuditInput) (*mcp.CallToolResult, types.GetAuditOutput, error) {
@@ -1541,8 +1564,13 @@ func (r *Resolver) GetAuditTool(ctx context.Context, req *mcp.CallToolRequest, i
 		}
 	}
 
+	result, err := r.newAudit(ctx, scope, audit, file)
+	if err != nil {
+		return nil, types.GetAuditOutput{}, err
+	}
+
 	return nil, types.GetAuditOutput{
-		Audit: types.NewAudit(audit, file),
+		Audit: result,
 	}, nil
 }
 
@@ -1568,15 +1596,20 @@ func (r *Resolver) AddAuditTool(ctx context.Context, req *mcp.CallToolRequest, i
 			AuditStartDate: auditStart,
 			AuditEndDate:   auditEnd,
 			State:          input.State,
-			FrameworkID:    input.FrameworkID,
+			FrameworkIDs:   input.FrameworkIds,
 		},
 	)
 	if err != nil {
 		return nil, types.AddAuditOutput{}, fmt.Errorf("failed to create audit: %w", err)
 	}
 
+	result, err := r.newAudit(ctx, scope, audit, nil)
+	if err != nil {
+		return nil, types.AddAuditOutput{}, err
+	}
+
 	return nil, types.AddAuditOutput{
-		Audit: types.NewAudit(audit, nil),
+		Audit: result,
 	}, nil
 }
 
@@ -1616,8 +1649,13 @@ func (r *Resolver) UpdateAuditTool(ctx context.Context, req *mcp.CallToolRequest
 		}
 	}
 
+	result, err := r.newAudit(ctx, scope, audit, file)
+	if err != nil {
+		return nil, types.UpdateAuditOutput{}, err
+	}
+
 	return nil, types.UpdateAuditOutput{
-		Audit: types.NewAudit(audit, file),
+		Audit: result,
 	}, nil
 }
 
@@ -1894,7 +1932,7 @@ func (r *Resolver) ListControlInternalControlsTool(ctx context.Context, req *mcp
 
 	cursor := types.NewCursor(input.Size, input.Cursor, pageOrderBy)
 
-	internalControlPage, err := prb.InternalControls.ListForControlID(ctx, scope, input.ControlID, cursor, coredata.NewInternalControlFilter(nil, nil, nil))
+	internalControlPage, err := prb.InternalControls.ListForControlID(ctx, scope, input.ControlID, cursor, coredata.NewInternalControlFilter(nil, nil, nil, nil, nil, nil, nil))
 	if err != nil {
 		return nil, types.ListControlInternalControlsOutput{}, fmt.Errorf("failed to list control internal_controls: %w", err)
 	}
@@ -1959,7 +1997,12 @@ func (r *Resolver) ListControlAuditsTool(ctx context.Context, req *mcp.CallToolR
 		return nil, types.ListControlAuditsOutput{}, fmt.Errorf("failed to list control audits: %w", err)
 	}
 
-	return nil, types.NewListControlAuditsOutput(auditPage), nil
+	frameworkIDs, err := r.auditFrameworkIDs(ctx, scope, auditIDs(auditPage.Data))
+	if err != nil {
+		return nil, types.ListControlAuditsOutput{}, err
+	}
+
+	return nil, types.NewListControlAuditsOutput(auditPage, frameworkIDs), nil
 }
 
 func (r *Resolver) ListRiskObligationsTool(ctx context.Context, req *mcp.CallToolRequest, input *types.ListRiskObligationsInput) (*mcp.CallToolResult, types.ListRiskObligationsOutput, error) {
@@ -2014,7 +2057,7 @@ func (r *Resolver) ListRiskInternalControlsTool(ctx context.Context, req *mcp.Ca
 
 	cursor := types.NewCursor(input.Size, input.Cursor, pageOrderBy)
 
-	internalControlPage, err := prb.InternalControls.ListForRiskID(ctx, scope, input.RiskID, cursor, coredata.NewInternalControlFilter(nil, nil, nil))
+	internalControlPage, err := prb.InternalControls.ListForRiskID(ctx, scope, input.RiskID, cursor, coredata.NewInternalControlFilter(nil, nil, nil, nil, nil, nil, nil))
 	if err != nil {
 		return nil, types.ListRiskInternalControlsOutput{}, fmt.Errorf("failed to list risk internal_controls: %w", err)
 	}
@@ -2118,9 +2161,18 @@ func (r *Resolver) ListTasksTool(ctx context.Context, req *mcp.CallToolRequest, 
 
 	cursor := types.NewCursor(input.Size, input.Cursor, pageOrderBy)
 
-	taskFilter := coredata.NewTaskFilter(nil, nil, nil)
+	taskFilter := coredata.NewTaskFilter(nil, nil, nil, nil, nil, nil, nil, nil)
 	if input.Filter != nil {
-		taskFilter = coredata.NewTaskFilter(input.Filter.Query, input.Filter.State, input.Filter.AssignedToID)
+		taskFilter = coredata.NewTaskFilter(
+			input.Filter.Query,
+			input.Filter.State,
+			input.Filter.AssignedToID,
+			nil,
+			nil,
+			nil,
+			nil,
+			nil,
+		)
 	}
 
 	page, err := r.task.ListForOrganizationID(
@@ -2140,7 +2192,13 @@ func (r *Resolver) ListTasksTool(ctx context.Context, req *mcp.CallToolRequest, 
 		return nil, types.ListTasksOutput{}, fmt.Errorf("internal error")
 	}
 
-	return nil, types.NewListTasksOutput(page, links), nil
+	internalControlIDs, err := r.internalControlIDsByTasks(ctx, scope, page.Data)
+	if err != nil {
+		r.logger.ErrorCtx(ctx, "cannot load task internal controls", log.Error(err))
+		return nil, types.ListTasksOutput{}, fmt.Errorf("internal error")
+	}
+
+	return nil, types.NewListTasksOutput(page, links, internalControlIDs), nil
 }
 
 func (r *Resolver) GetTaskTool(ctx context.Context, req *mcp.CallToolRequest, input *types.GetTaskInput) (*mcp.CallToolResult, types.GetTaskOutput, error) {
@@ -2183,11 +2241,42 @@ func (r *Resolver) AddTaskTool(ctx context.Context, req *mcp.CallToolRequest, in
 
 	identity := authn.IdentityFromContext(ctx)
 
-	task, err := r.task.Create(
+	explicitSet := input.LinearTeamID.IsSet()
+
+	var explicitTeamID *string
+	if value, ok := input.LinearTeamID.Value(); ok {
+		explicitTeamID = value
+	}
+
+	teamID, publish, err := r.task.Sync.Linear.TeamForNewTask(
+		ctx,
+		scope,
+		input.OrganizationID,
+		explicitSet,
+		explicitTeamID,
+	)
+	if err != nil {
+		r.logger.ErrorCtx(ctx, "cannot resolve Linear team for new task", log.Error(err))
+
+		return nil, types.AddTaskOutput{}, fmt.Errorf("internal error")
+	}
+
+	publishScope := scope
+
+	if publish {
+		updateScope, err := r.Authorize(ctx, input.OrganizationID, task.ActionTaskUpdate)
+		if err != nil {
+			return nil, types.AddTaskOutput{}, err
+		}
+
+		publishScope = updateScope
+	}
+
+	created, err := r.task.Create(
 		ctx, scope,
 		task.CreateTaskRequest{
 			OrganizationID:     input.OrganizationID,
-			InternalControlID:  input.InternalControlID,
+			InternalControlIDs: input.InternalControlIds,
 			Name:               input.Name,
 			Content:            content,
 			State:              input.State,
@@ -2203,14 +2292,28 @@ func (r *Resolver) AddTaskTool(ctx context.Context, req *mcp.CallToolRequest, in
 		return nil, types.AddTaskOutput{}, fmt.Errorf("failed to create task: %w", err)
 	}
 
-	taskWithLink, err := r.taskWithExternalLink(ctx, scope, task)
+	var linearPublishError *string
+
+	if publish {
+		if _, err := r.task.Sync.Linear.PublishToLinear(ctx, publishScope, created.ID, teamID); err != nil {
+			message, known := linearsvc.LinearPublishClientMessage(err)
+			if !known {
+				r.logger.ErrorCtx(ctx, "cannot publish task to Linear", log.Error(err))
+			}
+
+			linearPublishError = &message
+		}
+	}
+
+	taskWithLink, err := r.taskWithExternalLink(ctx, scope, created)
 	if err != nil {
 		r.logger.ErrorCtx(ctx, "cannot load task external link", log.Error(err))
 		return nil, types.AddTaskOutput{}, fmt.Errorf("internal error")
 	}
 
 	return nil, types.AddTaskOutput{
-		Task: taskWithLink,
+		Task:               taskWithLink,
+		LinearPublishError: linearPublishError,
 	}, nil
 }
 
@@ -2240,7 +2343,7 @@ func (r *Resolver) UpdateTaskTool(ctx context.Context, req *mcp.CallToolRequest,
 			TimeEstimate:       UnwrapOmittable(input.TimeEstimate),
 			Deadline:           UnwrapOmittable(input.Deadline),
 			AssignedToID:       UnwrapOmittable(input.AssignedToID),
-			InternalControlID:  UnwrapOmittable(input.InternalControlID),
+			InternalControlIDs: replaceInternalControlIDs(UnwrapOmittable(input.InternalControlIds)),
 			IdentityID:         &identity.ID,
 			RecurrenceInterval: UnwrapOmittable(input.RecurrenceInterval),
 		},
@@ -2388,8 +2491,13 @@ func (r *Resolver) GetDocumentTool(ctx context.Context, req *mcp.CallToolRequest
 		panic(fmt.Errorf("cannot get document: %w", err))
 	}
 
+	withHeads, err := r.documentWithHeads(ctx, scope, document)
+	if err != nil {
+		return nil, types.GetDocumentOutput{}, err
+	}
+
 	return nil, types.GetDocumentOutput{
-		Document: types.NewDocument(document),
+		Document: withHeads,
 	}, nil
 }
 
@@ -2399,19 +2507,18 @@ func (r *Resolver) AddDocumentTool(ctx context.Context, req *mcp.CallToolRequest
 		return nil, types.AddDocumentOutput{}, err
 	}
 
-	svc := r.proboSvc
-
-	contentJSON, err := markdownToProseMirrorJSON(input.Content)
-	if err != nil {
-		panic(fmt.Errorf("cannot convert markdown to prosemirror: %w", err))
+	if err := validateMCPDocumentContent(input.Content); err != nil {
+		return nil, types.AddDocumentOutput{}, err
 	}
 
-	document, documentVersion, err := svc.Documents.Create(
+	svc := r.proboSvc
+
+	document, err := svc.Documents.Create(
 		ctx, scope,
 		probo.CreateDocumentRequest{
 			OrganizationID:     input.OrganizationID,
 			Title:              input.Title,
-			Content:            contentJSON,
+			Content:            input.Content,
 			Classification:     input.Classification,
 			DocumentType:       input.DocumentType,
 			DefaultApproverIDs: input.DefaultApproverIds,
@@ -2421,7 +2528,7 @@ func (r *Resolver) AddDocumentTool(ctx context.Context, req *mcp.CallToolRequest
 		panic(fmt.Errorf("cannot create document: %w", err))
 	}
 
-	return nil, types.NewAddDocumentOutput(document, documentVersion), nil
+	return nil, types.NewAddDocumentOutput(document), nil
 }
 
 func (r *Resolver) UpdateDocumentTool(ctx context.Context, req *mcp.CallToolRequest, input *types.UpdateDocumentInput) (*mcp.CallToolResult, types.UpdateDocumentOutput, error) {
@@ -2432,28 +2539,96 @@ func (r *Resolver) UpdateDocumentTool(ctx context.Context, req *mcp.CallToolRequ
 
 	svc := r.proboSvc
 
+	document, err := svc.Documents.Get(ctx, scope, input.ID)
+	if err != nil {
+		if errors.Is(err, coredata.ErrResourceNotFound) {
+			return nil, types.UpdateDocumentOutput{}, fmt.Errorf("cannot update document: %w", err)
+		}
+
+		panic(fmt.Errorf("cannot load document: %w", err))
+	}
+
+	if len(input.Edits) > 0 {
+		if input.Title != nil || input.Classification != nil || input.DocumentType != nil || input.DefaultApproverIds != nil {
+			return nil, types.UpdateDocumentOutput{}, fmt.Errorf(
+				"cannot update document: fragment edits cannot be combined with metadata updates",
+			)
+		}
+
+		baseHeads, err := collaboration.ParseAutomergeHashes(input.BaseHeads)
+		if err != nil {
+			return nil, types.UpdateDocumentOutput{}, fmt.Errorf("cannot parse base_heads: %w", err)
+		}
+
+		edits := make([]collaboration.DocumentCollaborationEdit, 0, len(input.Edits))
+		for _, edit := range input.Edits {
+			if edit == nil {
+				continue
+			}
+
+			edits = append(
+				edits,
+				collaboration.DocumentCollaborationEdit{
+					Target:      edit.Target,
+					Replacement: edit.Replacement,
+				},
+			)
+		}
+
+		result, err := svc.Collaboration.ApplyEdits(
+			ctx,
+			scope,
+			collaboration.CollaborationApplyEditsRequest{
+				DocumentID: document.ID,
+				BaseHeads:  baseHeads,
+				Edits:      edits,
+			},
+		)
+		if err != nil {
+			switch {
+			case errors.Is(err, collaboration.ErrDocumentCollaborationBaseHeadsUnknown),
+				errors.Is(err, collaboration.ErrDocumentCollaborationStale),
+				errors.Is(err, collaboration.ErrDocumentCollaborationNotFound),
+				errors.Is(err, collaboration.ErrOpenSuggestions),
+				errors.Is(err, collaboration.ErrSuggestionOverlaps),
+				errors.Is(err, prosemirror.ErrFragmentEditAmbiguous):
+				return nil, types.UpdateDocumentOutput{}, fmt.Errorf("cannot update document: %w", err)
+			}
+
+			if _, ok := errors.AsType[*collaboration.ErrDocumentArchived](err); ok {
+				return nil, types.UpdateDocumentOutput{}, fmt.Errorf("cannot update document: %w", err)
+			}
+
+			if _, ok := errors.AsType[*collaboration.ErrDocumentVersionGenerated](err); ok {
+				return nil, types.UpdateDocumentOutput{}, fmt.Errorf("cannot update document: %w", err)
+			}
+
+			panic(fmt.Errorf("cannot apply document collaboration edits: %w", err))
+		}
+
+		document, err = svc.Documents.Get(ctx, scope, input.ID)
+		if err != nil {
+			panic(fmt.Errorf("cannot load document after edits: %w", err))
+		}
+
+		return nil, types.UpdateDocumentOutput{
+			Document: types.NewDocumentWithHeads(
+				document,
+				collaboration.EncodeAutomergeHashes(result.Heads),
+			),
+		}, nil
+	}
+
 	var defaultApproverIDs *[]gid.GID
 	if input.DefaultApproverIds != nil {
 		defaultApproverIDs = &input.DefaultApproverIds
 	}
 
-	var content *string
-
-	if input.Content != nil {
-		c, err := markdownToProseMirrorJSON(*input.Content)
-		if err != nil {
-			panic(fmt.Errorf("cannot convert markdown to prosemirror: %w", err))
-		}
-
-		content = &c
-	}
-
-	document, documentVersion, _, err := svc.Documents.Update(
+	document, err = svc.Documents.Update(
 		ctx, scope,
 		probo.UpdateDocumentRequest{
 			DocumentID:         input.ID,
 			Title:              input.Title,
-			Content:            content,
 			Classification:     input.Classification,
 			DocumentType:       input.DocumentType,
 			DefaultApproverIDs: defaultApproverIDs,
@@ -2463,15 +2638,14 @@ func (r *Resolver) UpdateDocumentTool(ctx context.Context, req *mcp.CallToolRequ
 		panic(fmt.Errorf("cannot update document: %w", err))
 	}
 
-	output := types.UpdateDocumentOutput{
-		Document: types.NewDocument(document),
+	withHeads, err := r.documentWithHeads(ctx, scope, document)
+	if err != nil {
+		return nil, types.UpdateDocumentOutput{}, err
 	}
 
-	if documentVersion != nil {
-		output.DocumentVersion = types.NewDocumentVersion(documentVersion)
-	}
-
-	return nil, output, nil
+	return nil, types.UpdateDocumentOutput{
+		Document: withHeads,
+	}, nil
 }
 
 func (r *Resolver) ListDocumentVersionsTool(ctx context.Context, req *mcp.CallToolRequest, input *types.ListDocumentVersionsInput) (*mcp.CallToolResult, types.ListDocumentVersionsOutput, error) {
@@ -2780,9 +2954,18 @@ func (r *Resolver) ListInternalControlTasksTool(ctx context.Context, req *mcp.Ca
 
 	cursor := types.NewCursor(input.Size, input.Cursor, pageOrderBy)
 
-	taskFilter := coredata.NewTaskFilter(nil, nil, nil)
+	taskFilter := coredata.NewTaskFilter(nil, nil, nil, nil, nil, nil, nil, nil)
 	if input.Filter != nil {
-		taskFilter = coredata.NewTaskFilter(input.Filter.Query, input.Filter.State, input.Filter.AssignedToID)
+		taskFilter = coredata.NewTaskFilter(
+			input.Filter.Query,
+			input.Filter.State,
+			input.Filter.AssignedToID,
+			nil,
+			nil,
+			nil,
+			nil,
+			nil,
+		)
 	}
 
 	taskPage, err := r.task.ListForInternalControlID(
@@ -2802,7 +2985,13 @@ func (r *Resolver) ListInternalControlTasksTool(ctx context.Context, req *mcp.Ca
 		return nil, types.ListInternalControlTasksOutput{}, fmt.Errorf("internal error")
 	}
 
-	return nil, types.NewListInternalControlTasksOutput(taskPage, links), nil
+	internalControlIDs, err := r.internalControlIDsByTasks(ctx, scope, taskPage.Data)
+	if err != nil {
+		r.logger.ErrorCtx(ctx, "cannot load task internal controls", log.Error(err))
+		return nil, types.ListInternalControlTasksOutput{}, fmt.Errorf("internal error")
+	}
+
+	return nil, types.NewListInternalControlTasksOutput(taskPage, links, internalControlIDs), nil
 }
 
 func (r *Resolver) ListInternalControlEvidencesTool(ctx context.Context, req *mcp.CallToolRequest, input *types.ListInternalControlEvidencesInput) (*mcp.CallToolResult, types.ListInternalControlEvidencesOutput, error) {
@@ -2825,7 +3014,13 @@ func (r *Resolver) ListInternalControlEvidencesTool(ctx context.Context, req *mc
 		return nil, types.ListInternalControlEvidencesOutput{}, fmt.Errorf("failed to list internal control evidences: %w", err)
 	}
 
-	return nil, types.NewListInternalControlEvidencesOutput(evidencePage), nil
+	filesByID, err := r.evidenceFilesByID(ctx, scope, evidencePage.Data)
+	if err != nil {
+		r.logger.ErrorCtx(ctx, "cannot load evidence files", log.Error(err))
+		return nil, types.ListInternalControlEvidencesOutput{}, fmt.Errorf("internal error")
+	}
+
+	return nil, types.NewListInternalControlEvidencesOutput(evidencePage, filesByID), nil
 }
 
 func (r *Resolver) LinkInternalControlTool(ctx context.Context, req *mcp.CallToolRequest, input *types.LinkInternalControlInput) (*mcp.CallToolResult, types.LinkInternalControlOutput, error) {
@@ -3037,17 +3232,20 @@ func (r *Resolver) CreateUserTool(ctx context.Context, req *mcp.CallToolRequest,
 		contractStart, contractEnd = types.PeriodOmittableDates(input.Contract)
 	}
 
-	profile, err := r.iamSvc.OrganizationService.CreateUser(ctx, scope, &iam.CreateUserRequest{
-		OrganizationID:           input.OrganizationID,
-		EmailAddress:             input.EmailAddress,
-		Role:                     input.Role,
-		FullName:                 input.FullName,
-		AdditionalEmailAddresses: input.AdditionalEmailAddresses,
-		Kind:                     input.Kind,
-		Position:                 input.Position,
-		ContractStartDate:        contractStart,
-		ContractEndDate:          contractEnd,
-	})
+	profile, err := r.iamSvc.OrganizationService.CreateUser(
+		ctx, scope,
+		&iam.CreateUserRequest{
+			OrganizationID:           input.OrganizationID,
+			EmailAddress:             input.EmailAddress,
+			Role:                     input.Role,
+			FullName:                 input.FullName,
+			AdditionalEmailAddresses: input.AdditionalEmailAddresses,
+			Kind:                     input.Kind,
+			Position:                 input.Position,
+			ContractStartDate:        contractStart,
+			ContractEndDate:          contractEnd,
+		},
+	)
 	if err != nil {
 		if _, ok := errors.AsType[*iam.ErrUserAlreadyExists](err); ok {
 			return nil, types.CreateUserOutput{}, fmt.Errorf("user with email already exists: %w", err)
@@ -3084,7 +3282,8 @@ func (r *Resolver) InviteUserTool(ctx context.Context, req *mcp.CallToolRequest,
 }
 
 func (r *Resolver) UpdateUserTool(ctx context.Context, req *mcp.CallToolRequest, input *types.UpdateUserInput) (*mcp.CallToolResult, types.UpdateUserOutput, error) {
-	if _, err := r.Authorize(ctx, input.ID, iam.ActionMembershipProfileUpdate); err != nil {
+	scope, err := r.Authorize(ctx, input.ID, iam.ActionMembershipProfileUpdate)
+	if err != nil {
 		return nil, types.UpdateUserOutput{}, err
 	}
 
@@ -3103,15 +3302,19 @@ func (r *Resolver) UpdateUserTool(ctx context.Context, req *mcp.CallToolRequest,
 		contractStart, contractEnd = types.PeriodOmittableDates(input.Contract)
 	}
 
-	profile, err := r.iamSvc.OrganizationService.UpdateUser(ctx, &iam.UpdateUserRequest{
-		ID:                       input.ID,
-		FullName:                 input.FullName,
-		AdditionalEmailAddresses: additionalEmails,
-		Kind:                     input.Kind,
-		Position:                 position,
-		ContractStartDate:        contractStart,
-		ContractEndDate:          contractEnd,
-	})
+	profile, err := r.iamSvc.OrganizationService.UpdateUser(
+		ctx,
+		scope,
+		&iam.UpdateUserRequest{
+			ID:                       input.ID,
+			FullName:                 input.FullName,
+			AdditionalEmailAddresses: additionalEmails,
+			Kind:                     input.Kind,
+			Position:                 position,
+			ContractStartDate:        contractStart,
+			ContractEndDate:          contractEnd,
+		},
+	)
 	if err != nil {
 		return nil, types.UpdateUserOutput{}, fmt.Errorf("update user: %w", err)
 	}
@@ -3120,16 +3323,23 @@ func (r *Resolver) UpdateUserTool(ctx context.Context, req *mcp.CallToolRequest,
 }
 
 func (r *Resolver) UpdateMembershipTool(ctx context.Context, req *mcp.CallToolRequest, input *types.UpdateMembershipInput) (*mcp.CallToolResult, types.UpdateMembershipOutput, error) {
-	if _, err := r.Authorize(
+	scope, err := r.Authorize(
 		ctx,
 		input.MembershipID,
 		iam.ActionMembershipUpdate,
 		authz.WithAttr("target_role", input.Role.String()),
-	); err != nil {
+	)
+	if err != nil {
 		return nil, types.UpdateMembershipOutput{}, err
 	}
 
-	membership, err := r.iamSvc.OrganizationService.UpdateMembership(ctx, input.OrganizationID, input.MembershipID, input.Role)
+	membership, err := r.iamSvc.OrganizationService.UpdateMembership(
+		ctx,
+		scope,
+		input.OrganizationID,
+		input.MembershipID,
+		input.Role,
+	)
 	if err != nil {
 		return nil, types.UpdateMembershipOutput{}, fmt.Errorf("update membership: %w", err)
 	}
@@ -3544,9 +3754,14 @@ func (r *Resolver) LinkFindingAuditTool(ctx context.Context, req *mcp.CallToolRe
 		return nil, types.LinkFindingAuditOutput{}, fmt.Errorf("cannot link finding to audit: %w", err)
 	}
 
+	result, err := r.newAudit(ctx, scope, audit, nil)
+	if err != nil {
+		return nil, types.LinkFindingAuditOutput{}, err
+	}
+
 	return nil, types.LinkFindingAuditOutput{
 		Finding: types.NewFinding(finding),
-		Audit:   types.NewAudit(audit, nil),
+		Audit:   result,
 	}, nil
 }
 
@@ -3596,7 +3811,12 @@ func (r *Resolver) ListFindingAuditsTool(ctx context.Context, req *mcp.CallToolR
 		return nil, types.ListFindingAuditsOutput{}, fmt.Errorf("cannot list finding audits: %w", err)
 	}
 
-	return nil, types.NewListFindingAuditsOutput(auditPage), nil
+	frameworkIDs, err := r.auditFrameworkIDs(ctx, scope, auditIDs(auditPage.Data))
+	if err != nil {
+		return nil, types.ListFindingAuditsOutput{}, err
+	}
+
+	return nil, types.NewListFindingAuditsOutput(auditPage, frameworkIDs), nil
 }
 
 // ListAccessReviewCampaignsTool handles the listAccessReviewCampaigns tool
@@ -3903,38 +4123,6 @@ func (r *Resolver) ListAccessReviewSourcesTool(ctx context.Context, req *mcp.Cal
 	return nil, out, nil
 }
 
-// CreateAccessReviewSourceTool handles the createAccessSource tool
-// Create a new access source for an organization
-func (r *Resolver) CreateAccessReviewSourceTool(ctx context.Context, req *mcp.CallToolRequest, input *types.CreateAccessReviewSourceInput) (*mcp.CallToolResult, types.CreateAccessReviewSourceOutput, error) {
-	scope, err := r.Authorize(ctx, input.OrganizationID, accessreview.ActionSourceCreate)
-	if err != nil {
-		return nil, types.CreateAccessReviewSourceOutput{}, err
-	}
-
-	source, created, err := r.accessReview.EnsureSource(ctx, scope, accessreview.CreateAccessReviewSourceRequest{
-		OrganizationID:     input.OrganizationID,
-		ConnectorID:        input.ConnectorID,
-		ConnectorAccountID: input.ConnectorAccountID,
-		Name:               input.Name,
-		CsvData:            input.CsvData,
-	})
-	if err != nil {
-		return nil, types.CreateAccessReviewSourceOutput{}, fmt.Errorf("cannot create access source: %w", err)
-	}
-
-	r.accessReview.AutoSelectDefaultOrganization(ctx, scope, source)
-
-	mapped := types.NewAccessReviewSource(source)
-	if err := r.fillSourceConnectorIDs(ctx, scope, []*coredata.AccessReviewSource{source}, []*types.AccessReviewSource{mapped}); err != nil {
-		return nil, types.CreateAccessReviewSourceOutput{}, err
-	}
-
-	return nil, types.CreateAccessReviewSourceOutput{
-		AccessReviewSource: mapped,
-		Created:            created,
-	}, nil
-}
-
 // UpdateAccessReviewSourceTool handles the updateAccessSource tool
 // Update an existing access source
 func (r *Resolver) UpdateAccessReviewSourceTool(ctx context.Context, req *mcp.CallToolRequest, input *types.UpdateAccessReviewSourceInput) (*mcp.CallToolResult, types.UpdateAccessReviewSourceOutput, error) {
@@ -4163,6 +4351,42 @@ func (r *Resolver) RemoveAccessReviewCampaignSourceTool(ctx context.Context, req
 	}
 
 	return nil, types.RemoveAccessReviewCampaignSourceOutput{
+		Campaign: types.NewAccessReviewCampaign(campaign),
+	}, nil
+}
+
+// RetryAccessReviewCampaignSourceFetchTool handles the retryAccessReviewCampaignSourceFetch tool
+// Queue a new fetch for a campaign source whose last fetch failed
+func (r *Resolver) RetryAccessReviewCampaignSourceFetchTool(ctx context.Context, req *mcp.CallToolRequest, input *types.RetryAccessReviewCampaignSourceFetchInput) (*mcp.CallToolResult, types.RetryAccessReviewCampaignSourceFetchOutput, error) {
+	scope, err := r.Authorize(ctx, input.CampaignID, accessreview.ActionCampaignRetrySourceFetch)
+	if err != nil {
+		return nil, types.RetryAccessReviewCampaignSourceFetchOutput{}, err
+	}
+
+	campaign, err := r.accessReview.RetryCampaignSourceFetch(
+		ctx,
+		scope,
+		accessreview.RetryCampaignSourceFetchRequest{
+			CampaignID:           input.CampaignID,
+			AccessReviewSourceID: input.AccessReviewSourceID,
+		},
+	)
+	if err != nil {
+		switch {
+		case errors.Is(err, coredata.ErrResourceNotFound):
+			return nil, types.RetryAccessReviewCampaignSourceFetchOutput{}, fmt.Errorf("resource not found")
+		case errors.Is(err, accessreview.ErrCampaignCompleted),
+			errors.Is(err, accessreview.ErrCampaignCancelled),
+			errors.Is(err, accessreview.ErrCampaignSourceFetchNotFailed):
+			return nil, types.RetryAccessReviewCampaignSourceFetchOutput{}, err
+		default:
+			r.logger.ErrorCtx(ctx, "cannot retry access review campaign source fetch", log.Error(err))
+
+			return nil, types.RetryAccessReviewCampaignSourceFetchOutput{}, fmt.Errorf("internal server error")
+		}
+	}
+
+	return nil, types.RetryAccessReviewCampaignSourceFetchOutput{
 		Campaign: types.NewAccessReviewCampaign(campaign),
 	}, nil
 }
@@ -4397,24 +4621,6 @@ func (r *Resolver) VoidDocumentVersionApprovalTool(ctx context.Context, req *mcp
 	}, nil
 }
 
-func (r *Resolver) DeleteDocumentDraftTool(ctx context.Context, req *mcp.CallToolRequest, input *types.DeleteDocumentDraftInput) (*mcp.CallToolResult, types.DeleteDocumentDraftOutput, error) {
-	scope, err := r.Authorize(ctx, input.ID, probo.ActionDocumentDeleteDraft)
-	if err != nil {
-		return nil, types.DeleteDocumentDraftOutput{}, err
-	}
-
-	svc := r.proboSvc
-
-	document, err := svc.Documents.DeleteDraft(ctx, scope, input.ID)
-	if err != nil {
-		return nil, types.DeleteDocumentDraftOutput{}, fmt.Errorf("cannot delete document draft: %w", err)
-	}
-
-	return nil, types.DeleteDocumentDraftOutput{
-		Document: types.NewDocument(document),
-	}, nil
-}
-
 func (r *Resolver) PublishStatementOfApplicabilityTool(ctx context.Context, req *mcp.CallToolRequest, input *types.PublishStatementOfApplicabilityInput) (*mcp.CallToolResult, types.PublishStatementOfApplicabilityOutput, error) {
 	scope, err := r.Authorize(ctx, input.ID, probo.ActionStatementOfApplicabilityPublish)
 	if err != nil {
@@ -4423,7 +4629,13 @@ func (r *Resolver) PublishStatementOfApplicabilityTool(ctx context.Context, req 
 
 	svc := r.proboSvc
 
-	document, documentVersion, err := svc.GeneratedDocuments.PublishStatementOfApplicability(ctx, scope, input.ID, input.ApproverIds, input.Minor)
+	document, documentVersion, err := svc.GeneratedDocuments.PublishStatementOfApplicability(
+		ctx,
+		scope,
+		input.ID,
+		input.ApproverIds,
+		input.Minor,
+	)
 	if err != nil {
 		return nil, types.PublishStatementOfApplicabilityOutput{}, fmt.Errorf("cannot publish statement of applicability: %w", err)
 	}
@@ -4703,7 +4915,13 @@ func (r *Resolver) PublishDataListTool(ctx context.Context, req *mcp.CallToolReq
 
 	svc := r.proboSvc
 
-	document, documentVersion, err := svc.GeneratedDocuments.PublishDataList(ctx, scope, input.OrganizationID, input.ApproverIds, input.Minor)
+	document, documentVersion, err := svc.GeneratedDocuments.PublishDataList(
+		ctx,
+		scope,
+		input.OrganizationID,
+		input.ApproverIds,
+		input.Minor,
+	)
 	if err != nil {
 		return nil, types.PublishDataListOutput{}, fmt.Errorf("cannot publish data list: %w", err)
 	}
@@ -4722,7 +4940,13 @@ func (r *Resolver) PublishAssetListTool(ctx context.Context, req *mcp.CallToolRe
 
 	svc := r.proboSvc
 
-	document, documentVersion, err := svc.GeneratedDocuments.PublishAssetList(ctx, scope, input.OrganizationID, input.ApproverIds, input.Minor)
+	document, documentVersion, err := svc.GeneratedDocuments.PublishAssetList(
+		ctx,
+		scope,
+		input.OrganizationID,
+		input.ApproverIds,
+		input.Minor,
+	)
 	if err != nil {
 		return nil, types.PublishAssetListOutput{}, fmt.Errorf("cannot publish asset list: %w", err)
 	}
@@ -5208,6 +5432,10 @@ func (r *Resolver) GetCompliancePortalTool(ctx context.Context, req *mcp.CallToo
 		tc.Nda = nda
 	}
 
+	if err := r.loadCompliancePortalDetails(ctx, scope, compliancePortal, tc); err != nil {
+		return nil, types.GetCompliancePortalOutput{}, err
+	}
+
 	return nil, types.GetCompliancePortalOutput{CompliancePortal: tc}, nil
 }
 
@@ -5586,7 +5814,7 @@ func (r *Resolver) CreateCustomDomainTool(ctx context.Context, req *mcp.CallTool
 		}
 	}
 
-	return nil, types.CreateCustomDomainOutput{CustomDomain: types.NewCustomDomain(domain, cert)}, nil
+	return nil, types.CreateCustomDomainOutput{CustomDomain: types.NewCustomDomain(domain, cert, r.customDomainCname)}, nil
 }
 
 // DeleteCustomDomainTool handles the deleteCustomDomain tool
@@ -5619,7 +5847,7 @@ func (r *Resolver) DeleteCustomDomainTool(ctx context.Context, req *mcp.CallTool
 		}
 	}
 
-	deletedDomain := types.NewCustomDomain(domain, cert)
+	deletedDomain := types.NewCustomDomain(domain, cert, r.customDomainCname)
 
 	if err := r.management.RemoveCustomDomain(ctx, scope, domain.ID); err != nil {
 		return nil, types.DeleteCustomDomainOutput{}, fmt.Errorf("cannot delete custom domain: %w", err)
@@ -5684,7 +5912,13 @@ func (r *Resolver) PublishFindingListTool(ctx context.Context, req *mcp.CallTool
 
 	svc := r.proboSvc
 
-	document, documentVersion, err := svc.GeneratedDocuments.PublishFindingList(ctx, scope, input.OrganizationID, input.ApproverIds, input.Minor)
+	document, documentVersion, err := svc.GeneratedDocuments.PublishFindingList(
+		ctx,
+		scope,
+		input.OrganizationID,
+		input.ApproverIds,
+		input.Minor,
+	)
 	if err != nil {
 		return nil, types.PublishFindingListOutput{}, fmt.Errorf("cannot publish finding list: %w", err)
 	}
@@ -5703,7 +5937,13 @@ func (r *Resolver) PublishObligationListTool(ctx context.Context, req *mcp.CallT
 
 	svc := r.proboSvc
 
-	document, documentVersion, err := svc.GeneratedDocuments.PublishObligationList(ctx, scope, input.OrganizationID, input.ApproverIds, input.Minor)
+	document, documentVersion, err := svc.GeneratedDocuments.PublishObligationList(
+		ctx,
+		scope,
+		input.OrganizationID,
+		input.ApproverIds,
+		input.Minor,
+	)
 	if err != nil {
 		return nil, types.PublishObligationListOutput{}, fmt.Errorf("cannot publish obligation list: %w", err)
 	}
@@ -5722,7 +5962,13 @@ func (r *Resolver) PublishProcessingActivityListTool(ctx context.Context, req *m
 
 	svc := r.proboSvc
 
-	document, documentVersion, err := svc.GeneratedDocuments.PublishProcessingActivityList(ctx, scope, input.OrganizationID, input.ApproverIds, input.Minor)
+	document, documentVersion, err := svc.GeneratedDocuments.PublishProcessingActivityList(
+		ctx,
+		scope,
+		input.OrganizationID,
+		input.ApproverIds,
+		input.Minor,
+	)
 	if err != nil {
 		return nil, types.PublishProcessingActivityListOutput{}, fmt.Errorf("cannot publish processing activity list: %w", err)
 	}
@@ -5741,7 +5987,13 @@ func (r *Resolver) PublishDataProtectionImpactAssessmentListTool(ctx context.Con
 
 	svc := r.proboSvc
 
-	document, documentVersion, err := svc.GeneratedDocuments.PublishDataProtectionImpactAssessmentList(ctx, scope, input.OrganizationID, input.ApproverIds, input.Minor)
+	document, documentVersion, err := svc.GeneratedDocuments.PublishDataProtectionImpactAssessmentList(
+		ctx,
+		scope,
+		input.OrganizationID,
+		input.ApproverIds,
+		input.Minor,
+	)
 	if err != nil {
 		return nil, types.PublishDataProtectionImpactAssessmentListOutput{}, fmt.Errorf("cannot publish DPIA list: %w", err)
 	}
@@ -5760,7 +6012,13 @@ func (r *Resolver) PublishTransferImpactAssessmentListTool(ctx context.Context, 
 
 	svc := r.proboSvc
 
-	document, documentVersion, err := svc.GeneratedDocuments.PublishTransferImpactAssessmentList(ctx, scope, input.OrganizationID, input.ApproverIds, input.Minor)
+	document, documentVersion, err := svc.GeneratedDocuments.PublishTransferImpactAssessmentList(
+		ctx,
+		scope,
+		input.OrganizationID,
+		input.ApproverIds,
+		input.Minor,
+	)
 	if err != nil {
 		return nil, types.PublishTransferImpactAssessmentListOutput{}, fmt.Errorf("cannot publish TIA list: %w", err)
 	}
@@ -5779,7 +6037,13 @@ func (r *Resolver) PublishThirdPartyListTool(ctx context.Context, req *mcp.CallT
 
 	svc := r.proboSvc
 
-	document, documentVersion, err := svc.GeneratedDocuments.PublishThirdPartyList(ctx, scope, input.OrganizationID, input.ApproverIds, input.Minor)
+	document, documentVersion, err := svc.GeneratedDocuments.PublishThirdPartyList(
+		ctx,
+		scope,
+		input.OrganizationID,
+		input.ApproverIds,
+		input.Minor,
+	)
 	if err != nil {
 		return nil, types.PublishThirdPartyListOutput{}, fmt.Errorf("cannot publish thirdParty list: %w", err)
 	}
@@ -5820,6 +6084,13 @@ func (r *Resolver) GetCookieBannerTool(ctx context.Context, req *mcp.CallToolReq
 	}
 
 	out := types.NewCookieBanner(banner, r.cookieBanner.TCFCmpID())
+
+	dailyPageLoads, err := r.cookieBanner.GetDailyPageLoads(ctx, scope, []gid.GID{input.ID}, analyticsDays(input.Days))
+	if err != nil {
+		return nil, types.GetCookieBannerOutput{}, mcpx.MapError(ctx, r.logger, "cannot get cookie banner daily page loads", err)
+	}
+
+	out.DailyPageLoads = types.NewDailyPageLoads(dailyPageLoads[input.ID])
 
 	if _, err := r.Authorize(ctx, input.ID, probo.ActionCookieBannerVersionList); err == nil {
 		published, err := r.cookieBanner.GetLatestPublishedCookieBannerVersion(ctx, scope, input.ID)
@@ -5898,6 +6169,10 @@ func (r *Resolver) UpdateCookieBannerTool(ctx context.Context, req *mcp.CallTool
 		updateReq.Capabilities = &coredata.CookieBannerCapabilitiesPatch{
 			ResourceReporting: (*v).ResourceReporting,
 		}
+	}
+
+	if v := UnwrapOmittable(input.ForceOptIn); v != nil && *v != nil {
+		updateReq.ForceOptIn = *v
 	}
 
 	banner, err := r.cookieBanner.UpdateCookieBanner(ctx, scope, updateReq)
@@ -6116,6 +6391,13 @@ func (r *Resolver) GetTrackerPatternTool(ctx context.Context, req *mcp.CallToolR
 		return nil, types.GetTrackerPatternOutput{}, fmt.Errorf("cannot load tracker pattern attribution: %w", err)
 	}
 
+	dailyHits, err := r.cookieBanner.GetDailyHits(ctx, scope, []gid.GID{input.ID}, analyticsDays(input.Days))
+	if err != nil {
+		return nil, types.GetTrackerPatternOutput{}, mcpx.MapError(ctx, r.logger, "cannot get tracker pattern daily hits", err)
+	}
+
+	mapped.DailyHits = types.NewDailyHits(dailyHits[input.ID])
+
 	return nil, types.GetTrackerPatternOutput{TrackerPattern: mapped}, nil
 }
 
@@ -6132,7 +6414,6 @@ func (r *Resolver) AddTrackerPatternTool(ctx context.Context, req *mcp.CallToolR
 		TrackerType:      coredata.TrackerType(input.TrackerType),
 		Pattern:          input.Pattern,
 		MatchType:        coredata.TrackerPatternMatchType(input.MatchType),
-		DisplayName:      input.DisplayName,
 		MaxAgeSeconds:    input.MaxAgeSeconds,
 		Description:      input.Description,
 		Source:           &source,
@@ -6344,7 +6625,13 @@ func (r *Resolver) PublishRiskListTool(ctx context.Context, req *mcp.CallToolReq
 
 	svc := r.proboSvc
 
-	document, documentVersion, err := svc.GeneratedDocuments.PublishRiskList(ctx, scope, input.OrganizationID, input.ApproverIds, input.Minor)
+	document, documentVersion, err := svc.GeneratedDocuments.PublishRiskList(
+		ctx,
+		scope,
+		input.OrganizationID,
+		input.ApproverIds,
+		input.Minor,
+	)
 	if err != nil {
 		return nil, types.PublishRiskListOutput{}, fmt.Errorf("cannot publish risk list: %w", err)
 	}
@@ -6505,12 +6792,19 @@ func (r *Resolver) PublishDocumentTool(ctx context.Context, req *mcp.CallToolReq
 
 	svc := r.proboSvc
 
-	result, err := svc.Documents.PublishVersionWithDefaultApprovers(ctx, scope, probo.PublishDocumentRequest{
-		DocumentID: input.DocumentID,
-		Minor:      input.Minor,
-		Changelog:  input.Changelog,
-	})
+	result, err := svc.Documents.PublishVersionWithDefaultApprovers(
+		ctx, scope,
+		probo.PublishDocumentRequest{
+			DocumentID: input.DocumentID,
+			Minor:      input.Minor,
+			Changelog:  input.Changelog,
+		},
+	)
 	if err != nil {
+		if errors.Is(err, collaboration.ErrOpenSuggestions) {
+			return nil, types.PublishDocumentOutput{}, err
+		}
+
 		panic(fmt.Errorf("cannot publish document: %w", err))
 	}
 
@@ -6773,12 +7067,19 @@ func (r *Resolver) AddRiskAnalysisTool(ctx context.Context, req *mcp.CallToolReq
 		return nil, types.AddRiskAnalysisOutput{}, fmt.Errorf("cannot convert description: %w", err)
 	}
 
+	var scoreLevels *coredata.ScoreLevels
+
+	if converted := types.ScoreLevelsFromInput(input.ScoreLevels); converted != nil {
+		scoreLevels = &converted
+	}
+
 	ra, err := r.riskManagement.Create(ctx, scope, riskmanagement.CreateRiskAnalysisRequest{
 		OrganizationID: input.OrganizationID,
 		Name:           input.Name,
 		Description:    description,
 		Period:         period,
 		MatrixSize:     matrixSize,
+		ScoreLevels:    scoreLevels,
 	})
 	if err != nil {
 		return nil, types.AddRiskAnalysisOutput{}, fmt.Errorf("failed to create risk analysis: %w", err)
@@ -6808,11 +7109,19 @@ func (r *Resolver) UpdateRiskAnalysisTool(ctx context.Context, req *mcp.CallTool
 		return nil, types.UpdateRiskAnalysisOutput{}, fmt.Errorf("cannot convert description: %w", err)
 	}
 
+	var scoreLevels *coredata.ScoreLevels
+
+	if input.ScoreLevels != nil {
+		converted := types.ScoreLevelsFromInput(input.ScoreLevels)
+		scoreLevels = &converted
+	}
+
 	ra, err := r.riskManagement.Update(ctx, scope, riskmanagement.UpdateRiskAnalysisRequest{
 		ID:          input.ID,
 		Name:        input.Name,
 		Description: description,
 		Period:      period,
+		ScoreLevels: scoreLevels,
 	})
 	if err != nil {
 		return nil, types.UpdateRiskAnalysisOutput{}, fmt.Errorf("failed to update risk analysis: %w", err)
@@ -7938,7 +8247,19 @@ func (r *Resolver) ListDevicesTool(ctx context.Context, req *mcp.CallToolRequest
 
 	cursor := types.NewCursor(size, input.Cursor, pageOrderBy)
 
-	devicePage, err := r.itamSvc.ListForOrganizationID(ctx, scope, input.OrganizationID, cursor)
+	devicePage, err := r.itamSvc.ListForOrganizationID(
+		ctx,
+		scope,
+		input.OrganizationID,
+		cursor,
+		coredata.NewDeviceFilter(
+			input.Query,
+			input.States,
+			input.Platforms,
+			input.AgentVersions,
+			input.HasPostureWarning,
+		),
+	)
 	if err != nil {
 		r.logger.ErrorCtx(ctx, "cannot list devices", log.Error(err))
 
@@ -7977,7 +8298,7 @@ func (r *Resolver) ListDevicesTool(ctx context.Context, req *mcp.CallToolRequest
 		posturesByDeviceID[d.ID] = postures
 	}
 
-	return nil, types.NewListDevicesOutput(devicePage, posturesByDeviceID), nil
+	return nil, types.NewListDevicesOutput(devicePage, posturesByDeviceID, includePostures), nil
 }
 
 func (r *Resolver) GetDeviceTool(ctx context.Context, req *mcp.CallToolRequest, input *types.GetDeviceInput) (*mcp.CallToolResult, types.GetDeviceOutput, error) {
@@ -7999,7 +8320,9 @@ func (r *Resolver) GetDeviceTool(ctx context.Context, req *mcp.CallToolRequest, 
 
 	var postures coredata.DevicePostures
 
-	if input.IncludePostures != nil && *input.IncludePostures {
+	includePostures := input.IncludePostures != nil && *input.IncludePostures
+
+	if includePostures {
 		postureScope, err := r.Authorize(ctx, input.ID, itam.ActionDevicePostureList)
 		if err != nil {
 			return nil, types.GetDeviceOutput{}, err
@@ -8014,56 +8337,70 @@ func (r *Resolver) GetDeviceTool(ctx context.Context, req *mcp.CallToolRequest, 
 	}
 
 	return nil, types.GetDeviceOutput{
-		Device: types.NewDevice(device, postures),
+		Device: types.NewDevice(device, postures, includePostures),
 	}, nil
 }
 
-func (r *Resolver) RevokeDeviceTool(ctx context.Context, req *mcp.CallToolRequest, input *types.RevokeDeviceInput) (*mcp.CallToolResult, types.RevokeDeviceOutput, error) {
-	scope, err := r.Authorize(ctx, input.ID, itam.ActionDeviceRevoke)
+func (r *Resolver) RevokeDevicesTool(ctx context.Context, req *mcp.CallToolRequest, input *types.RevokeDevicesInput) (*mcp.CallToolResult, types.RevokeDevicesOutput, error) {
+	scope, err := r.AuthorizeBatch(ctx, input.DeviceIds, itam.ActionDeviceRevoke)
 	if err != nil {
-		return nil, types.RevokeDeviceOutput{}, err
+		return nil, types.RevokeDevicesOutput{}, err
 	}
 
-	device, err := r.itamSvc.RevokeDevice(ctx, scope, input.ID)
+	devices, err := r.itamSvc.RevokeDevices(ctx, scope, input.DeviceIds)
 	if err != nil {
-		if errors.Is(err, coredata.ErrResourceNotFound) {
-			return nil, types.RevokeDeviceOutput{}, fmt.Errorf("resource not found")
+		if validationErrors, ok := errors.AsType[validator.ValidationErrors](err); ok {
+			return nil, types.RevokeDevicesOutput{}, validationErrors
 		}
 
-		r.logger.ErrorCtx(ctx, "cannot revoke device", log.Error(err))
+		if errors.Is(err, coredata.ErrResourceNotFound) {
+			return nil, types.RevokeDevicesOutput{}, fmt.Errorf("resource not found")
+		}
 
-		return nil, types.RevokeDeviceOutput{}, fmt.Errorf("internal server error")
+		r.logger.ErrorCtx(ctx, "cannot revoke devices", log.Error(err))
+
+		return nil, types.RevokeDevicesOutput{}, fmt.Errorf("internal server error")
 	}
 
-	return nil, types.RevokeDeviceOutput{
-		Device: types.NewDevice(device, nil),
-	}, nil
+	out := make([]*types.Device, len(devices))
+	for i, device := range devices {
+		out[i] = types.NewDevice(device, nil, false)
+	}
+
+	return nil, types.RevokeDevicesOutput{Devices: out}, nil
 }
 
-func (r *Resolver) DeleteDeviceTool(ctx context.Context, req *mcp.CallToolRequest, input *types.DeleteDeviceInput) (*mcp.CallToolResult, types.DeleteDeviceOutput, error) {
-	scope, err := r.Authorize(ctx, input.ID, itam.ActionDeviceDelete)
+func (r *Resolver) DeleteDevicesTool(ctx context.Context, req *mcp.CallToolRequest, input *types.DeleteDevicesInput) (*mcp.CallToolResult, types.DeleteDevicesOutput, error) {
+	scope, err := r.AuthorizeBatch(ctx, input.DeviceIds, itam.ActionDeviceDelete)
 	if err != nil {
-		return nil, types.DeleteDeviceOutput{}, err
+		return nil, types.DeleteDevicesOutput{}, err
 	}
 
-	device, err := r.itamSvc.DeleteDevice(ctx, scope, input.ID)
+	devices, err := r.itamSvc.DeleteDevices(ctx, scope, input.DeviceIds)
 	if err != nil {
+		if validationErrors, ok := errors.AsType[validator.ValidationErrors](err); ok {
+			return nil, types.DeleteDevicesOutput{}, validationErrors
+		}
+
 		if errors.Is(err, coredata.ErrResourceNotFound) {
-			return nil, types.DeleteDeviceOutput{}, fmt.Errorf("resource not found")
+			return nil, types.DeleteDevicesOutput{}, fmt.Errorf("resource not found")
 		}
 
 		if errors.Is(err, itam.ErrDeviceNotDeletable) {
-			return nil, types.DeleteDeviceOutput{}, fmt.Errorf("device cannot be deleted")
+			return nil, types.DeleteDevicesOutput{}, fmt.Errorf("device cannot be deleted")
 		}
 
-		r.logger.ErrorCtx(ctx, "cannot delete device", log.Error(err))
+		r.logger.ErrorCtx(ctx, "cannot delete devices", log.Error(err))
 
-		return nil, types.DeleteDeviceOutput{}, fmt.Errorf("internal server error")
+		return nil, types.DeleteDevicesOutput{}, fmt.Errorf("internal server error")
 	}
 
-	return nil, types.DeleteDeviceOutput{
-		DeletedDeviceID: device.ID,
-	}, nil
+	deletedDeviceIDs := make([]gid.GID, len(devices))
+	for i, device := range devices {
+		deletedDeviceIDs[i] = device.ID
+	}
+
+	return nil, types.DeleteDevicesOutput{DeletedDeviceIds: deletedDeviceIDs}, nil
 }
 
 func (r *Resolver) SetDeviceOwnerTool(ctx context.Context, req *mcp.CallToolRequest, input *types.SetDeviceOwnerInput) (*mcp.CallToolResult, types.SetDeviceOwnerOutput, error) {
@@ -8088,7 +8425,7 @@ func (r *Resolver) SetDeviceOwnerTool(ctx context.Context, req *mcp.CallToolRequ
 	}
 
 	return nil, types.SetDeviceOwnerOutput{
-		Device: types.NewDevice(device, nil),
+		Device: types.NewDevice(device, nil, false),
 	}, nil
 }
 
@@ -8128,7 +8465,7 @@ func (r *Resolver) CreateDeviceTool(ctx context.Context, req *mcp.CallToolReques
 	}
 
 	return nil, types.CreateDeviceOutput{
-		Device:          types.NewDevice(result.Device, nil),
+		Device:          types.NewDevice(result.Device, nil, false),
 		EnrollmentToken: result.EnrollmentToken,
 		ServerURL:       urls.ServerURL,
 		EnrollmentURL:   urls.EnrollmentURL,
@@ -8199,8 +8536,13 @@ func (r *Resolver) DeleteAuditReportTool(ctx context.Context, req *mcp.CallToolR
 		return nil, types.DeleteAuditReportOutput{}, fmt.Errorf("cannot delete audit report: %w", err)
 	}
 
+	result, err := r.newAudit(ctx, scope, audit, nil)
+	if err != nil {
+		return nil, types.DeleteAuditReportOutput{}, err
+	}
+
 	return nil, types.DeleteAuditReportOutput{
-		Audit: types.NewAudit(audit, nil),
+		Audit: result,
 	}, nil
 }
 
@@ -8503,7 +8845,7 @@ func (r *Resolver) ListDetectedTrackersTool(ctx context.Context, req *mcp.CallTo
 	}
 
 	pageOrderBy := page.OrderBy[coredata.DetectedTrackerOrderField]{
-		Field:     coredata.DetectedTrackerOrderFieldLastDetectedAt,
+		Field:     coredata.DetectedTrackerOrderFieldCreatedAt,
 		Direction: page.OrderDirectionDesc,
 	}
 	if input.OrderBy != nil {
@@ -8764,8 +9106,13 @@ func (r *Resolver) UpdateCompliancePortalAuditVisibilityTool(ctx context.Context
 		return nil, types.UpdateCompliancePortalAuditVisibilityOutput{}, fmt.Errorf("cannot get compliance portal audit: %w", err)
 	}
 
+	frameworkIDs, err := r.auditFrameworkIDs(ctx, scope, []gid.GID{entry.Audit.ID})
+	if err != nil {
+		return nil, types.UpdateCompliancePortalAuditVisibilityOutput{}, err
+	}
+
 	return nil, types.UpdateCompliancePortalAuditVisibilityOutput{
-		CatalogAudit: types.NewCompliancePortalCatalogAudit(entry, nil),
+		CatalogAudit: types.NewCompliancePortalCatalogAudit(entry, nil, types.FrameworkIDsFor(frameworkIDs, entry.Audit.ID)),
 	}, nil
 }
 func (r *Resolver) DeleteCompliancePortalAuditTool(ctx context.Context, req *mcp.CallToolRequest, input *types.DeleteCompliancePortalAuditInput) (*mcp.CallToolResult, types.DeleteCompliancePortalAuditOutput, error) {
@@ -8914,9 +9261,19 @@ func (r *Resolver) ListCompliancePortalAuditsTool(ctx context.Context, req *mcp.
 		return nil, types.ListCompliancePortalAuditsOutput{}, fmt.Errorf("cannot list compliance portal audits: %w", err)
 	}
 
+	ids := make([]gid.GID, 0, len(entryPage.Data))
+	for _, entry := range entryPage.Data {
+		ids = append(ids, entry.Audit.ID)
+	}
+
+	frameworkIDs, err := r.auditFrameworkIDs(ctx, scope, ids)
+	if err != nil {
+		return nil, types.ListCompliancePortalAuditsOutput{}, err
+	}
+
 	entries := make([]*types.CompliancePortalCatalogAudit, 0, len(entryPage.Data))
 	for _, entry := range entryPage.Data {
-		entries = append(entries, types.NewCompliancePortalCatalogAudit(entry, nil))
+		entries = append(entries, types.NewCompliancePortalCatalogAudit(entry, nil, types.FrameworkIDsFor(frameworkIDs, entry.Audit.ID)))
 	}
 
 	return nil, types.NewListCompliancePortalAuditsOutput(entries, entryPage), nil
@@ -9565,42 +9922,6 @@ func (r *Resolver) AwsConnectorSetupTool(ctx context.Context, req *mcp.CallToolR
 	}, nil
 }
 
-func (r *Resolver) CreateWorkloadIdentityConnectorTool(ctx context.Context, req *mcp.CallToolRequest, input *types.CreateWorkloadIdentityConnectorInput) (*mcp.CallToolResult, types.CreateWorkloadIdentityConnectorOutput, error) {
-	scope, err := r.Authorize(ctx, input.OrganizationID, probo.ActionConnectorCreate)
-	if err != nil {
-		return nil, types.CreateWorkloadIdentityConnectorOutput{}, err
-	}
-
-	if r.identityFederation == nil {
-		return nil, types.CreateWorkloadIdentityConnectorOutput{}, fmt.Errorf("identity federation is not configured in this deployment")
-	}
-
-	raw, err := r.workloadIdentitySettings(ctx, input)
-	if err != nil {
-		return nil, types.CreateWorkloadIdentityConnectorOutput{}, err
-	}
-
-	cnnctr, err := r.proboSvc.Connectors.Create(ctx, scope, probo.CreateConnectorRequest{
-		OrganizationID: input.OrganizationID,
-		Provider:       input.Provider,
-		Protocol:       coredata.ConnectorProtocolWorkloadIdentity,
-		Connection:     &connector.WorkloadIdentityConnection{},
-		RawSettings:    raw,
-	})
-	if err != nil {
-		r.logger.ErrorCtx(ctx, "cannot create workload identity connector", log.Error(err))
-
-		return nil, types.CreateWorkloadIdentityConnectorOutput{}, fmt.Errorf("internal server error")
-	}
-
-	return nil, types.CreateWorkloadIdentityConnectorOutput{
-		Connector: types.NewConnector(
-			cnnctr,
-			r.connectorConnectionStatus(ctx, scope, cnnctr.ID),
-		),
-	}, nil
-}
-
 func (r *Resolver) GcpConnectorSetupTool(ctx context.Context, req *mcp.CallToolRequest, input *types.GcpConnectorSetupInput) (*mcp.CallToolResult, types.GcpConnectorSetupOutput, error) {
 	if _, err := r.Authorize(ctx, input.OrganizationID, probo.ActionConnectorCreate); err != nil {
 		return nil, types.GcpConnectorSetupOutput{}, err
@@ -9720,16 +10041,21 @@ func (r *Resolver) AddTaskCommentTool(ctx context.Context, req *mcp.CallToolRequ
 
 	identity := authn.IdentityFromContext(ctx)
 
+	ownerID := input.OwnerID
+	if _, err := r.Authorize(ctx, input.TaskID, task.ActionTaskAssign); err != nil {
+		ownerID = nil
+	}
+
 	content, err := markdownToProseMirrorJSON(input.Content)
 	if err != nil {
 		panic(fmt.Errorf("cannot convert markdown to prosemirror: %w", err))
 	}
 
-	taskComment, err := r.task.CreateComment(
+	taskComment, _, err := r.task.CreateComment(
 		ctx, scope,
 		task.CreateTaskCommentRequest{
 			TaskID:     input.TaskID,
-			OwnerID:    input.OwnerID,
+			OwnerID:    ownerID,
 			IdentityID: identity.ID,
 			Content:    content,
 		},
@@ -9807,7 +10133,7 @@ func (r *Resolver) DeleteTaskCommentTool(ctx context.Context, req *mcp.CallToolR
 		return nil, types.DeleteTaskCommentOutput{}, err
 	}
 
-	if err := r.task.DeleteComment(ctx, scope, input.ID); err != nil {
+	if _, err := r.task.DeleteComment(ctx, scope, input.ID); err != nil {
 		if errors.Is(err, coredata.ErrResourceNotFound) {
 			return nil, types.DeleteTaskCommentOutput{}, fmt.Errorf("resource not found")
 		}
@@ -10159,7 +10485,13 @@ func (r *Resolver) PublishRiskAnalysisTool(ctx context.Context, req *mcp.CallToo
 
 	svc := r.proboSvc
 
-	document, documentVersion, err := svc.GeneratedDocuments.PublishRiskAnalysis(ctx, scope, input.ID, input.ApproverIds, input.Minor)
+	document, documentVersion, err := svc.GeneratedDocuments.PublishRiskAnalysis(
+		ctx,
+		scope,
+		input.ID,
+		input.ApproverIds,
+		input.Minor,
+	)
 	if err != nil {
 		return nil, types.PublishRiskAnalysisOutput{}, fmt.Errorf("cannot publish risk analysis: %w", err)
 	}
@@ -10176,7 +10508,7 @@ func (r *Resolver) ListLinearTeamsTool(ctx context.Context, req *mcp.CallToolReq
 		return nil, types.ListLinearTeamsOutput{}, err
 	}
 
-	page, err := r.task.Sync.SearchLinearTeams(
+	page, err := r.task.Sync.Linear.SearchLinearTeams(
 		ctx,
 		scope,
 		input.OrganizationID,
@@ -10185,8 +10517,8 @@ func (r *Resolver) ListLinearTeamsTool(ctx context.Context, req *mcp.CallToolReq
 		input.Cursor,
 	)
 	if err != nil {
-		if errors.Is(err, tasksync.ErrLinearNotConnected) ||
-			errors.Is(err, tasksync.ErrLinearReconnectRequired) {
+		if errors.Is(err, linearsvc.ErrLinearNotConnected) ||
+			errors.Is(err, linearsvc.ErrLinearReconnectRequired) {
 			return nil, types.ListLinearTeamsOutput{Teams: []*types.LinearTeam{}}, nil
 		}
 
@@ -10217,30 +10549,12 @@ func (r *Resolver) PublishTaskToLinearTool(ctx context.Context, req *mcp.CallToo
 	}
 
 	if input.TeamID == "" {
-		return nil, types.PublishTaskToLinearOutput{}, tasksync.ErrLinearTeamIDRequired
+		return nil, types.PublishTaskToLinearOutput{}, linearsvc.ErrLinearTeamIDRequired
 	}
 
-	link, err := r.task.Sync.PublishToLinear(ctx, scope, input.TaskID, input.TeamID)
+	link, err := r.task.Sync.Linear.PublishToLinear(ctx, scope, input.TaskID, input.TeamID)
 	if err != nil {
-		switch {
-		case errors.Is(err, coredata.ErrResourceNotFound):
-			return nil, types.PublishTaskToLinearOutput{}, fmt.Errorf("task not found")
-		case errors.Is(err, tasksync.ErrLinearNotConnected):
-			return nil, types.PublishTaskToLinearOutput{}, fmt.Errorf("linear connector is not connected")
-		case errors.Is(err, tasksync.ErrLinearReconnectRequired):
-			return nil, types.PublishTaskToLinearOutput{}, fmt.Errorf("linear connector must be reconnected with write scopes")
-		case errors.Is(err, tasksync.ErrTaskAlreadyLinked),
-			errors.Is(err, coredata.ErrResourceAlreadyExists):
-			return nil, types.PublishTaskToLinearOutput{}, fmt.Errorf("task is already linked to an external issue")
-		case errors.Is(err, tasksync.ErrLinearTeamIDRequired):
-			return nil, types.PublishTaskToLinearOutput{}, fmt.Errorf("linear team id is required")
-		case errors.Is(err, tasksync.ErrLinearTeamNotFound):
-			return nil, types.PublishTaskToLinearOutput{}, fmt.Errorf("linear team was not found")
-		default:
-			r.logger.ErrorCtx(ctx, "cannot publish task to Linear", log.Error(err))
-
-			return nil, types.PublishTaskToLinearOutput{}, fmt.Errorf("internal error")
-		}
+		return nil, types.PublishTaskToLinearOutput{}, linearPublishToolError(r, ctx, err)
 	}
 
 	task, err := r.task.Get(ctx, scope, link.TaskID)
@@ -10268,7 +10582,7 @@ func (r *Resolver) UnlinkTaskExternalTool(ctx context.Context, req *mcp.CallTool
 
 	if err := r.task.Sync.Unlink(ctx, scope, input.TaskID); err != nil {
 		switch {
-		case errors.Is(err, coredata.ErrResourceNotFound), errors.Is(err, tasksync.ErrTaskNotLinked):
+		case errors.Is(err, coredata.ErrResourceNotFound), errors.Is(err, syncerrors.ErrTaskNotLinked):
 			return nil, types.UnlinkTaskExternalOutput{}, fmt.Errorf("task is not linked to an external issue")
 		default:
 			r.logger.ErrorCtx(ctx, "cannot unlink task external link", log.Error(err))
@@ -10299,7 +10613,12 @@ func (r *Resolver) ListConnectorsTool(ctx context.Context, req *mcp.CallToolRequ
 		return nil, types.ListConnectorsOutput{}, err
 	}
 
-	connectors, err := r.proboSvc.Connectors.ListAllForOrganizationID(ctx, scope, input.OrganizationID)
+	connectors, err := r.proboSvc.Connectors.ListAllForOrganizationID(
+		ctx,
+		scope,
+		input.OrganizationID,
+		nil,
+	)
 	if err != nil {
 		r.logger.ErrorCtx(ctx, "cannot list connectors", log.Error(err))
 
@@ -10336,53 +10655,6 @@ func (r *Resolver) GetConnectorTool(ctx context.Context, req *mcp.CallToolReques
 	}, nil
 }
 
-func (r *Resolver) CreateOrganizationConnectorTool(ctx context.Context, req *mcp.CallToolRequest, input *types.CreateOrganizationConnectorInput) (*mcp.CallToolResult, types.CreateOrganizationConnectorOutput, error) {
-	scope, err := r.Authorize(ctx, input.OrganizationID, probo.ActionConnectorCreate)
-	if err != nil {
-		return nil, types.CreateOrganizationConnectorOutput{}, err
-	}
-
-	if r.identityFederation == nil {
-		return nil, types.CreateOrganizationConnectorOutput{}, fmt.Errorf("identity federation is not configured in this deployment")
-	}
-
-	raw, err := r.organizationConnectorSettings(ctx, input)
-	if err != nil {
-		return nil, types.CreateOrganizationConnectorOutput{}, err
-	}
-
-	cnnctr, err := r.proboSvc.Connectors.Create(ctx, scope, probo.CreateConnectorRequest{
-		OrganizationID: input.OrganizationID,
-		Provider:       input.Provider,
-		Protocol:       coredata.ConnectorProtocolWorkloadIdentity,
-		Connection:     &connector.WorkloadIdentityConnection{},
-		RawSettings:    raw,
-	})
-	if err != nil {
-		r.logger.ErrorCtx(ctx, "cannot create organization connector", log.Error(err))
-
-		return nil, types.CreateOrganizationConnectorOutput{}, fmt.Errorf("internal server error")
-	}
-
-	discovered := []*types.DiscoveredConnectorAccount{}
-
-	if err := r.accessReview.ProbeConnector(ctx, scope, cnnctr.ID); err != nil {
-		r.logger.WarnCtx(ctx, "organization connector probe failed", log.String("connector_id", cnnctr.ID.String()))
-	} else {
-		accounts, err := r.accessReview.DiscoverAccounts(ctx, scope, cnnctr.ID)
-		if err != nil {
-			r.logger.WarnCtx(ctx, "cannot discover organization connector accounts", log.String("connector_id", cnnctr.ID.String()))
-		} else {
-			discovered = types.NewDiscoveredConnectorAccounts(accounts)
-		}
-	}
-
-	return nil, types.CreateOrganizationConnectorOutput{
-		Connector:          types.NewConnector(cnnctr, r.connectorConnectionStatus(ctx, scope, cnnctr.ID)),
-		DiscoveredAccounts: discovered,
-	}, nil
-}
-
 func (r *Resolver) DiscoverConnectorAccountsTool(ctx context.Context, req *mcp.CallToolRequest, input *types.DiscoverConnectorAccountsInput) (*mcp.CallToolResult, types.DiscoverConnectorAccountsOutput, error) {
 	scope, err := r.Authorize(ctx, input.ConnectorID, probo.ActionConnectorDiscover)
 	if err != nil {
@@ -10400,9 +10672,35 @@ func (r *Resolver) DiscoverConnectorAccountsTool(ctx context.Context, req *mcp.C
 		return nil, types.DiscoverConnectorAccountsOutput{}, fmt.Errorf("internal server error")
 	}
 
+	labeled, err := labelDiscoveredAccounts(ctx, r.proboSvc.Connectors, scope, input.ConnectorID, accounts)
+	if err != nil {
+		r.logger.ErrorCtx(ctx, "cannot list connector account ids", log.Error(err))
+
+		return nil, types.DiscoverConnectorAccountsOutput{}, fmt.Errorf("internal server error")
+	}
+
 	return nil, types.DiscoverConnectorAccountsOutput{
-		Accounts: types.NewDiscoveredConnectorAccounts(accounts),
+		Accounts: labeled,
 	}, nil
+}
+
+func labelDiscoveredAccounts(
+	ctx context.Context,
+	connectors *connector.Service,
+	scope coredata.Scoper,
+	connectorID gid.GID,
+	accounts []provider.DiscoveredAccount,
+) ([]*types.DiscoveredConnectorAccount, error) {
+	if len(accounts) == 0 {
+		return []*types.DiscoveredConnectorAccount{}, nil
+	}
+
+	stored, err := connectors.ExternalAccountIDs(ctx, scope, connectorID)
+	if err != nil {
+		return nil, err
+	}
+
+	return types.NewDiscoveredConnectorAccounts(accounts, stored), nil
 }
 
 func (r *Resolver) EnableConnectorAccountsTool(ctx context.Context, req *mcp.CallToolRequest, input *types.EnableConnectorAccountsInput) (*mcp.CallToolResult, types.EnableConnectorAccountsOutput, error) {
@@ -10411,13 +10709,13 @@ func (r *Resolver) EnableConnectorAccountsTool(ctx context.Context, req *mcp.Cal
 		return nil, types.EnableConnectorAccountsOutput{}, err
 	}
 
-	reqAccounts := make([]probo.EnableConnectorAccount, 0, len(input.Accounts))
+	reqAccounts := make([]connector.EnableConnectorAccount, 0, len(input.Accounts))
 	for _, account := range input.Accounts {
 		if account == nil {
 			continue
 		}
 
-		reqAccounts = append(reqAccounts, probo.EnableConnectorAccount{
+		reqAccounts = append(reqAccounts, connector.EnableConnectorAccount{
 			ExternalAccountID: account.ExternalAccountID,
 			Name:              account.Name,
 		})
@@ -10453,34 +10751,34 @@ func (r *Resolver) LinkTaskToLinearTool(ctx context.Context, req *mcp.CallToolRe
 	}
 
 	if input.TeamID == "" {
-		return nil, types.LinkTaskToLinearOutput{}, tasksync.ErrLinearTeamIDRequired
+		return nil, types.LinkTaskToLinearOutput{}, linearsvc.ErrLinearTeamIDRequired
 	}
 
 	if input.IssueID == "" {
-		return nil, types.LinkTaskToLinearOutput{}, tasksync.ErrLinearIssueIDRequired
+		return nil, types.LinkTaskToLinearOutput{}, linearsvc.ErrLinearIssueIDRequired
 	}
 
 	identity := authn.IdentityFromContext(ctx)
 
-	link, err := r.task.Sync.LinkToLinear(ctx, scope, input.TaskID, input.TeamID, input.IssueID, &identity.ID)
+	link, err := r.task.Sync.Linear.LinkToLinear(ctx, scope, input.TaskID, input.TeamID, input.IssueID, &identity.ID)
 	if err != nil {
 		switch {
 		case errors.Is(err, coredata.ErrResourceNotFound):
 			return nil, types.LinkTaskToLinearOutput{}, fmt.Errorf("task not found")
-		case errors.Is(err, tasksync.ErrLinearNotConnected):
+		case errors.Is(err, linearsvc.ErrLinearNotConnected):
 			return nil, types.LinkTaskToLinearOutput{}, fmt.Errorf("linear connector is not connected")
-		case errors.Is(err, tasksync.ErrLinearReconnectRequired):
+		case errors.Is(err, linearsvc.ErrLinearReconnectRequired):
 			return nil, types.LinkTaskToLinearOutput{}, fmt.Errorf("linear connector must be reconnected with write scopes")
-		case errors.Is(err, tasksync.ErrTaskAlreadyLinked),
+		case errors.Is(err, syncerrors.ErrTaskAlreadyLinked),
 			errors.Is(err, coredata.ErrResourceAlreadyExists):
 			return nil, types.LinkTaskToLinearOutput{}, fmt.Errorf("task is already linked to an external issue")
-		case errors.Is(err, tasksync.ErrLinearTeamIDRequired):
+		case errors.Is(err, linearsvc.ErrLinearTeamIDRequired):
 			return nil, types.LinkTaskToLinearOutput{}, fmt.Errorf("linear team id is required")
-		case errors.Is(err, tasksync.ErrLinearTeamNotFound):
+		case errors.Is(err, linearsvc.ErrLinearTeamNotFound):
 			return nil, types.LinkTaskToLinearOutput{}, fmt.Errorf("linear team was not found")
-		case errors.Is(err, tasksync.ErrLinearIssueIDRequired):
+		case errors.Is(err, linearsvc.ErrLinearIssueIDRequired):
 			return nil, types.LinkTaskToLinearOutput{}, fmt.Errorf("linear issue id is required")
-		case errors.Is(err, tasksync.ErrLinearIssueNotFound):
+		case errors.Is(err, linearsvc.ErrLinearIssueNotFound):
 			return nil, types.LinkTaskToLinearOutput{}, fmt.Errorf("linear issue was not found")
 		default:
 			r.logger.ErrorCtx(ctx, "cannot link task to Linear", log.Error(err))
@@ -10513,10 +10811,10 @@ func (r *Resolver) ListLinearIssuesTool(ctx context.Context, req *mcp.CallToolRe
 	}
 
 	if input.TeamID == "" {
-		return nil, types.ListLinearIssuesOutput{}, tasksync.ErrLinearTeamIDRequired
+		return nil, types.ListLinearIssuesOutput{}, linearsvc.ErrLinearTeamIDRequired
 	}
 
-	page, err := r.task.Sync.SearchLinearIssues(
+	page, err := r.task.Sync.Linear.SearchLinearIssues(
 		ctx,
 		scope,
 		input.OrganizationID,
@@ -10527,9 +10825,9 @@ func (r *Resolver) ListLinearIssuesTool(ctx context.Context, req *mcp.CallToolRe
 	)
 	if err != nil {
 		switch {
-		case errors.Is(err, tasksync.ErrLinearNotConnected),
-			errors.Is(err, tasksync.ErrLinearReconnectRequired),
-			errors.Is(err, tasksync.ErrLinearTeamNotFound):
+		case errors.Is(err, linearsvc.ErrLinearNotConnected),
+			errors.Is(err, linearsvc.ErrLinearReconnectRequired),
+			errors.Is(err, linearsvc.ErrLinearTeamNotFound):
 			return nil, types.ListLinearIssuesOutput{Issues: []*types.LinearIssue{}}, nil
 		default:
 			r.logger.ErrorCtx(ctx, "cannot search Linear issues", log.Error(err))
@@ -10580,14 +10878,14 @@ func linearNextCursor(endCursor string, hasNextPage bool) *string {
 	return &endCursor
 }
 
-func linearMCPIssue(issue tasksync.LinearIssue) (*types.LinearIssue, error) {
+func linearMCPIssue(issue linearsvc.LinearIssue) (*types.LinearIssue, error) {
 	node := &types.LinearIssue{
 		ID:         issue.ID,
 		Identifier: issue.Identifier,
 		Title:      issue.Title,
 	}
 
-	content, err := tasksync.MarkdownToContent(issue.Description)
+	content, err := linearsvc.MarkdownToContent(issue.Description)
 	if err != nil {
 		return nil, err
 	}
@@ -10595,15 +10893,1503 @@ func linearMCPIssue(issue tasksync.LinearIssue) (*types.LinearIssue, error) {
 	node.Content = &content
 
 	if issue.StateType != "" {
-		state := tasksync.LinearTypeToTaskState(issue.StateType)
+		state := linearsvc.LinearTypeToTaskState(issue.StateType)
 		node.State = &state
 	}
 
-	if priority, ok := tasksync.LinearPriorityToTask(issue.Priority); ok {
+	if priority, ok := linearsvc.LinearPriorityToTask(issue.Priority); ok {
 		node.Priority = &priority
 	}
 
 	return node, nil
+}
+
+func (r *Resolver) ListEmployeePortalsTool(ctx context.Context, req *mcp.CallToolRequest, input *types.ListEmployeePortalsInput) (*mcp.CallToolResult, types.ListEmployeePortalsOutput, error) {
+	scope, err := r.Authorize(ctx, input.OrganizationID, employeeportalmgmt.ActionEmployeePortalList)
+	if err != nil {
+		return nil, types.ListEmployeePortalsOutput{}, err
+	}
+
+	pageOrderBy := page.OrderBy[coredata.EmployeePortalOrderField]{
+		Field:     coredata.EmployeePortalOrderFieldCreatedAt,
+		Direction: page.OrderDirectionDesc,
+	}
+	if input.OrderBy != nil {
+		pageOrderBy = page.OrderBy[coredata.EmployeePortalOrderField]{
+			Field:     input.OrderBy.Field,
+			Direction: input.OrderBy.Direction,
+		}
+	}
+
+	cursor := types.NewCursor(input.Size, input.Cursor, pageOrderBy)
+
+	portalPage, err := r.employeePortal.ListForOrganizationID(ctx, scope, input.OrganizationID, cursor)
+	if err != nil {
+		return nil, types.ListEmployeePortalsOutput{}, fmt.Errorf("cannot list employee portals: %w", err)
+	}
+
+	portals := make([]*types.EmployeePortal, 0, len(portalPage.Data))
+	for _, portal := range portalPage.Data {
+		portals = append(portals, types.NewEmployeePortal(portal))
+	}
+
+	return nil, types.NewListEmployeePortalsOutput(portals, portalPage), nil
+}
+
+func (r *Resolver) GetEmployeePortalTool(ctx context.Context, req *mcp.CallToolRequest, input *types.GetEmployeePortalInput) (*mcp.CallToolResult, types.GetEmployeePortalOutput, error) {
+	scope, err := r.Authorize(ctx, input.EmployeePortalID, employeeportalmgmt.ActionEmployeePortalGet)
+	if err != nil {
+		return nil, types.GetEmployeePortalOutput{}, err
+	}
+
+	portal, err := r.employeePortal.Get(ctx, scope, input.EmployeePortalID)
+	if err != nil {
+		return nil, types.GetEmployeePortalOutput{}, fmt.Errorf("cannot get employee portal: %w", err)
+	}
+
+	return nil, types.GetEmployeePortalOutput{
+		EmployeePortal: types.NewEmployeePortal(portal),
+	}, nil
+}
+
+func (r *Resolver) UpdateEmployeePortalTool(ctx context.Context, req *mcp.CallToolRequest, input *types.UpdateEmployeePortalInput) (*mcp.CallToolResult, types.UpdateEmployeePortalOutput, error) {
+	scope, err := r.Authorize(ctx, input.EmployeePortalID, employeeportalmgmt.ActionEmployeePortalUpdate)
+	if err != nil {
+		return nil, types.UpdateEmployeePortalOutput{}, err
+	}
+
+	updateReq := &employeeportalmgmt.UpdateRequest{
+		ID: input.EmployeePortalID,
+	}
+
+	if v := UnwrapOmittable(input.Name); v != nil && *v != nil {
+		updateReq.Name = *v
+	}
+
+	if v := UnwrapOmittable(input.Active); v != nil && *v != nil {
+		updateReq.Active = *v
+	}
+
+	if v := UnwrapOmittable(input.Capabilities); v != nil && *v != nil {
+		updateReq.Capabilities = &coredata.EmployeePortalCapabilitiesPatch{
+			DeviceAgent: (*v).DeviceAgent,
+		}
+	}
+
+	portal, err := r.employeePortal.Update(ctx, scope, updateReq)
+	if err != nil {
+		return nil, types.UpdateEmployeePortalOutput{}, fmt.Errorf("cannot update employee portal: %w", err)
+	}
+
+	return nil, types.UpdateEmployeePortalOutput{
+		EmployeePortal: types.NewEmployeePortal(portal),
+	}, nil
+}
+
+func (r *Resolver) UpdateConnectorTool(ctx context.Context, req *mcp.CallToolRequest, input *types.UpdateConnectorInput) (*mcp.CallToolResult, types.UpdateConnectorOutput, error) {
+	scope, err := r.Authorize(ctx, input.ConnectorID, probo.ActionConnectorUpdate)
+	if err != nil {
+		return nil, types.UpdateConnectorOutput{}, err
+	}
+
+	cnnctr, err := r.proboSvc.Connectors.Update(ctx, scope, connector.UpdateConnectorRequest{
+		ConnectorID: input.ConnectorID,
+		Name:        input.Name,
+	})
+	if err != nil {
+		return nil, types.UpdateConnectorOutput{}, connectorMCPWriteError(ctx, r.logger, "cannot update connector", err)
+	}
+
+	return nil, types.UpdateConnectorOutput{
+		Connector: types.NewConnector(
+			cnnctr,
+			r.connectorConnectionStatus(ctx, scope, cnnctr.ID),
+		),
+	}, nil
+}
+
+func connectorMCPWriteError(ctx context.Context, logger *log.Logger, message string, err error) error {
+	if errors.Is(err, coredata.ErrResourceNotFound) {
+		return fmt.Errorf("connector not found")
+	}
+
+	if validationErrors, ok := errors.AsType[validator.ValidationErrors](err); ok {
+		return validationErrors
+	}
+
+	logger.ErrorCtx(ctx, message, log.Error(err))
+
+	return fmt.Errorf("internal server error")
+}
+
+func (r *Resolver) CreateAccessReviewSourcesTool(ctx context.Context, req *mcp.CallToolRequest, input *types.CreateAccessReviewSourcesInput) (*mcp.CallToolResult, types.CreateAccessReviewSourcesOutput, error) {
+	scope, err := r.Authorize(ctx, input.OrganizationID, accessreview.ActionSourceCreate)
+	if err != nil {
+		return nil, types.CreateAccessReviewSourcesOutput{}, err
+	}
+
+	reqs := make([]accessreview.CreateAccessReviewSourceRequest, len(input.Sources))
+	for i, source := range input.Sources {
+		reqs[i] = accessreview.CreateAccessReviewSourceRequest{
+			ConnectorID:        source.ConnectorID,
+			ConnectorAccountID: source.ConnectorAccountID,
+			Name:               source.Name,
+			CsvData:            source.CsvData,
+		}
+	}
+
+	ensured, err := r.accessReview.EnsureSources(ctx, scope, input.OrganizationID, reqs)
+	if err != nil {
+		return nil, types.CreateAccessReviewSourcesOutput{}, mcpx.MapError(ctx, r.logger, "cannot create access source", err)
+	}
+
+	rows := make([]*coredata.AccessReviewSource, len(ensured))
+	mapped := make([]*types.AccessReviewSource, len(ensured))
+
+	results := make([]*types.CreateAccessReviewSourceResultMCPOutput, len(ensured))
+	for i, item := range ensured {
+		// An existing source retries defaulting: a failed listing leaves it
+		// unconfigured, and a later add returns Created=false.
+		r.accessReview.AutoSelectDefaultOrganization(ctx, scope, item.Source)
+
+		rows[i] = item.Source
+		mapped[i] = types.NewAccessReviewSource(item.Source)
+		results[i] = &types.CreateAccessReviewSourceResultMCPOutput{
+			AccessReviewSource: mapped[i],
+			Created:            item.Created,
+		}
+	}
+
+	if err := r.fillSourceConnectorIDs(ctx, scope, rows, mapped); err != nil {
+		return nil, types.CreateAccessReviewSourcesOutput{}, mcpx.MapError(ctx, r.logger, "cannot load source connectors", err)
+	}
+
+	return nil, types.CreateAccessReviewSourcesOutput{Results: results}, nil
+}
+
+func (r *Resolver) ListConnectorProvidersTool(ctx context.Context, req *mcp.CallToolRequest, input *types.ListConnectorProvidersInput) (*mcp.CallToolResult, types.ListConnectorProvidersOutput, error) {
+	return r.listConnectorProviders(ctx)
+}
+
+func (r *Resolver) UploadFileTool(ctx context.Context, _ *mcp.CallToolRequest, input *types.UploadFileInput) (*mcp.CallToolResult, types.UploadFileOutput, error) {
+	return r.uploadFile(ctx, input)
+}
+
+func (r *Resolver) DownloadDeviceEvidenceTool(ctx context.Context, req *mcp.CallToolRequest, input *types.DownloadDeviceEvidenceInput) (*mcp.CallToolResult, types.DownloadDeviceEvidenceOutput, error) {
+	scope, err := r.AuthorizeBatch(ctx, input.DeviceIds, itam.ActionDeviceDownload)
+	if err != nil {
+		return nil, types.DownloadDeviceEvidenceOutput{}, err
+	}
+
+	identity := authn.IdentityFromContext(ctx)
+
+	downloadURL, err := r.itamSvc.ExportDeviceEvidence(
+		ctx,
+		scope,
+		input.DeviceIds,
+		identity.FullName,
+		identity.EmailAddress.String(),
+	)
+	if err != nil {
+		if validationErrors, ok := errors.AsType[validator.ValidationErrors](err); ok {
+			return nil, types.DownloadDeviceEvidenceOutput{}, validationErrors
+		}
+
+		if errors.Is(err, coredata.ErrResourceNotFound) {
+			return nil, types.DownloadDeviceEvidenceOutput{}, fmt.Errorf("resource not found")
+		}
+
+		r.logger.ErrorCtx(ctx, "cannot export device evidence", log.Error(err))
+
+		return nil, types.DownloadDeviceEvidenceOutput{}, fmt.Errorf("internal server error")
+	}
+
+	return nil, types.DownloadDeviceEvidenceOutput{DownloadURL: downloadURL}, nil
+}
+
+func (r *Resolver) UpdateLinearSettingsTool(ctx context.Context, req *mcp.CallToolRequest, input *types.UpdateLinearSettingsInput) (*mcp.CallToolResult, types.UpdateLinearSettingsOutput, error) {
+	var raw json.RawMessage
+	if req != nil && req.Params != nil {
+		raw = req.Params.Arguments
+	}
+
+	update, err := linearSyncSettingsUpdate(raw, input.IssueImport)
+	if err != nil {
+		return nil, types.UpdateLinearSettingsOutput{}, err
+	}
+
+	scope, err := r.Authorize(ctx, input.OrganizationID, probo.ActionConnectorInitiate)
+	if err != nil {
+		return nil, types.UpdateLinearSettingsOutput{}, err
+	}
+
+	if err := r.task.Sync.Linear.UpdateLinearSettings(ctx, scope, input.OrganizationID, update); err != nil {
+		return nil, types.UpdateLinearSettingsOutput{}, linearSettingsToolError(r, ctx, err)
+	}
+
+	settings, err := r.task.Sync.Linear.LinearSettings(ctx, scope, input.OrganizationID)
+	if err != nil {
+		r.logger.ErrorCtx(ctx, "cannot load Linear settings", log.Error(err))
+
+		return nil, types.UpdateLinearSettingsOutput{}, fmt.Errorf("internal error")
+	}
+
+	return nil, types.UpdateLinearSettingsOutput{Settings: mcpLinearSettings(settings)}, nil
+}
+
+func (r *Resolver) LinkAuditFrameworkTool(ctx context.Context, req *mcp.CallToolRequest, input *types.LinkAuditFrameworkInput) (*mcp.CallToolResult, types.LinkAuditFrameworkOutput, error) {
+	scope, err := r.Authorize(ctx, input.AuditID, probo.ActionAuditFrameworkMappingCreate)
+	if err != nil {
+		return nil, types.LinkAuditFrameworkOutput{}, err
+	}
+
+	audit, framework, err := r.proboSvc.Audits.LinkFramework(
+		ctx,
+		scope,
+		&probo.LinkAuditFrameworkRequest{
+			AuditID:     input.AuditID,
+			FrameworkID: input.FrameworkID,
+		},
+	)
+	if err != nil {
+		return nil, types.LinkAuditFrameworkOutput{}, fmt.Errorf("cannot link framework to audit: %w", err)
+	}
+
+	result, err := r.newAudit(ctx, scope, audit, nil)
+	if err != nil {
+		return nil, types.LinkAuditFrameworkOutput{}, err
+	}
+
+	return nil, types.LinkAuditFrameworkOutput{
+		Audit:     result,
+		Framework: types.NewFramework(framework),
+	}, nil
+}
+
+func (r *Resolver) UnlinkAuditFrameworkTool(ctx context.Context, req *mcp.CallToolRequest, input *types.UnlinkAuditFrameworkInput) (*mcp.CallToolResult, types.UnlinkAuditFrameworkOutput, error) {
+	scope, err := r.Authorize(ctx, input.AuditID, probo.ActionAuditFrameworkMappingDelete)
+	if err != nil {
+		return nil, types.UnlinkAuditFrameworkOutput{}, err
+	}
+
+	audit, err := r.proboSvc.Audits.UnlinkFramework(
+		ctx,
+		scope,
+		&probo.LinkAuditFrameworkRequest{
+			AuditID:     input.AuditID,
+			FrameworkID: input.FrameworkID,
+		},
+	)
+	if err != nil {
+		return nil, types.UnlinkAuditFrameworkOutput{}, fmt.Errorf("cannot unlink framework from audit: %w", err)
+	}
+
+	return nil, types.UnlinkAuditFrameworkOutput{
+		DeletedAuditID:     audit.ID,
+		DeletedFrameworkID: input.FrameworkID,
+	}, nil
+}
+
+func (r *Resolver) ListDocumentRevisionsTool(ctx context.Context, req *mcp.CallToolRequest, input *types.ListDocumentRevisionsInput) (*mcp.CallToolResult, types.ListDocumentRevisionsOutput, error) {
+	scope, err := r.Authorize(ctx, input.DocumentID, probo.ActionDocumentRevisionList)
+	if err != nil {
+		return nil, types.ListDocumentRevisionsOutput{}, err
+	}
+
+	pageOrderBy := page.OrderBy[collaboration.DocumentRevisionOrderField]{
+		Field:     collaboration.DocumentRevisionOrderFieldEndedAt,
+		Direction: page.OrderDirectionDesc,
+	}
+	if input.OrderBy != nil {
+		pageOrderBy = page.OrderBy[collaboration.DocumentRevisionOrderField]{
+			Field:     input.OrderBy.Field,
+			Direction: input.OrderBy.Direction,
+		}
+	}
+
+	cursor := types.NewCursor(input.Size, input.Cursor, pageOrderBy)
+
+	sessions, totalCount, err := r.proboSvc.Collaboration.ListRevisions(
+		ctx,
+		scope,
+		input.DocumentID,
+		cursor,
+	)
+	if err != nil {
+		panic(fmt.Errorf("cannot list document revisions: %w", err))
+	}
+
+	return nil, types.NewListDocumentRevisionsOutput(sessions, totalCount), nil
+}
+
+func (r *Resolver) GetDocumentHistorySnapshotTool(ctx context.Context, req *mcp.CallToolRequest, input *types.GetDocumentHistorySnapshotInput) (*mcp.CallToolResult, types.GetDocumentHistorySnapshotOutput, error) {
+	scope, err := r.Authorize(ctx, input.DocumentID, probo.ActionDocumentRevisionGet)
+	if err != nil {
+		return nil, types.GetDocumentHistorySnapshotOutput{}, err
+	}
+
+	parsedHeads, err := collaboration.ParseAutomergeHashes(input.Heads)
+	if err != nil {
+		return nil, types.GetDocumentHistorySnapshotOutput{}, fmt.Errorf("cannot parse heads: %w", err)
+	}
+
+	previousHeads := input.PreviousHeads
+	if previousHeads == nil {
+		previousHeads = []string{}
+	}
+
+	parsedPrevious, err := collaboration.ParseAutomergeHashes(previousHeads)
+	if err != nil {
+		return nil, types.GetDocumentHistorySnapshotOutput{}, fmt.Errorf("cannot parse previous_heads: %w", err)
+	}
+
+	snapshot, err := r.proboSvc.Collaboration.GetHistorySnapshot(
+		ctx,
+		scope,
+		input.DocumentID,
+		parsedHeads,
+		parsedPrevious,
+	)
+	if err != nil {
+		if errors.Is(err, collaboration.ErrDocumentCollaborationNotFound) {
+			return nil, types.GetDocumentHistorySnapshotOutput{}, fmt.Errorf("cannot get history snapshot: %w", err)
+		}
+
+		panic(fmt.Errorf("cannot get document history snapshot: %w", err))
+	}
+
+	return nil, types.NewGetDocumentHistorySnapshotOutput(snapshot), nil
+}
+
+func (r *Resolver) RestoreDocumentHistoryTool(ctx context.Context, req *mcp.CallToolRequest, input *types.RestoreDocumentHistoryInput) (*mcp.CallToolResult, types.RestoreDocumentHistoryOutput, error) {
+	scope, err := r.Authorize(ctx, input.DocumentID, probo.ActionDocumentUpdate)
+	if err != nil {
+		return nil, types.RestoreDocumentHistoryOutput{}, err
+	}
+
+	heads, err := collaboration.ParseAutomergeHashes(input.Heads)
+	if err != nil {
+		return nil, types.RestoreDocumentHistoryOutput{}, fmt.Errorf("cannot parse heads: %w", err)
+	}
+
+	if _, err := r.proboSvc.Collaboration.RestoreHistory(
+		ctx,
+		scope,
+		input.DocumentID,
+		heads,
+	); err != nil {
+		switch {
+		case errors.Is(err, coredata.ErrResourceNotFound):
+			return nil, types.RestoreDocumentHistoryOutput{}, fmt.Errorf("cannot restore history: %w", err)
+		case errors.Is(err, collaboration.ErrDocumentCollaborationNotFound),
+			errors.Is(err, collaboration.ErrOpenSuggestions):
+			return nil, types.RestoreDocumentHistoryOutput{}, fmt.Errorf("cannot restore history: %w", err)
+		}
+
+		if _, ok := errors.AsType[*collaboration.ErrDocumentArchived](err); ok {
+			return nil, types.RestoreDocumentHistoryOutput{}, fmt.Errorf("cannot restore history: %w", err)
+		}
+
+		if _, ok := errors.AsType[*collaboration.ErrDocumentVersionGenerated](err); ok {
+			return nil, types.RestoreDocumentHistoryOutput{}, fmt.Errorf("cannot restore history: %w", err)
+		}
+
+		panic(fmt.Errorf("cannot restore document history: %w", err))
+	}
+
+	document, err := r.proboSvc.Documents.Get(ctx, scope, input.DocumentID)
+	if err != nil {
+		panic(fmt.Errorf("cannot load restored document: %w", err))
+	}
+
+	withHeads, err := r.documentWithHeads(ctx, scope, document)
+	if err != nil {
+		return nil, types.RestoreDocumentHistoryOutput{}, err
+	}
+
+	return nil, types.RestoreDocumentHistoryOutput{
+		Document: withHeads,
+	}, nil
+}
+
+func (r *Resolver) ListEmployeePortalDocumentsTool(ctx context.Context, req *mcp.CallToolRequest, input *types.ListEmployeePortalDocumentsInput) (*mcp.CallToolResult, types.ListEmployeePortalDocumentsOutput, error) {
+	scope, err := r.Authorize(ctx, input.EmployeePortalID, employeeportalmgmt.ActionEmployeePortalGet)
+	if err != nil {
+		return nil, types.ListEmployeePortalDocumentsOutput{}, err
+	}
+
+	pageOrderBy := page.OrderBy[coredata.EmployeePortalDocumentOrderField]{
+		Field:     coredata.EmployeePortalDocumentOrderFieldCreatedAt,
+		Direction: page.OrderDirectionDesc,
+	}
+	if input.OrderBy != nil {
+		pageOrderBy = page.OrderBy[coredata.EmployeePortalDocumentOrderField]{
+			Field:     input.OrderBy.Field,
+			Direction: input.OrderBy.Direction,
+		}
+	}
+
+	cursor := types.NewCursor(input.Size, input.Cursor, pageOrderBy)
+
+	documentPage, err := r.employeePortal.ListDocuments(ctx, scope, input.EmployeePortalID, cursor)
+	if err != nil {
+		return nil, types.ListEmployeePortalDocumentsOutput{}, fmt.Errorf("cannot list employee portal documents: %w", err)
+	}
+
+	documentIDs := make([]gid.GID, len(documentPage.Data))
+	for i, link := range documentPage.Data {
+		documentIDs[i] = link.DocumentID
+	}
+
+	versions, err := r.employeePortal.CurrentPublishedVersions(ctx, scope, documentIDs)
+	if err != nil {
+		return nil, types.ListEmployeePortalDocumentsOutput{}, fmt.Errorf("cannot load published document versions: %w", err)
+	}
+
+	versionByDocumentID := make(map[gid.GID]*coredata.DocumentVersion, len(versions))
+	for _, version := range versions {
+		versionByDocumentID[version.DocumentID] = version
+	}
+
+	documents := make([]*types.EmployeePortalDocument, 0, len(documentPage.Data))
+	for _, link := range documentPage.Data {
+		version, ok := versionByDocumentID[link.DocumentID]
+		if !ok {
+			return nil, types.ListEmployeePortalDocumentsOutput{}, fmt.Errorf("published version missing for document %s", link.DocumentID)
+		}
+
+		documents = append(documents, types.NewEmployeePortalDocument(link, version))
+	}
+
+	return nil, types.NewListEmployeePortalDocumentsOutput(documents, documentPage), nil
+}
+
+func (r *Resolver) AddEmployeePortalDocumentTool(ctx context.Context, req *mcp.CallToolRequest, input *types.AddEmployeePortalDocumentInput) (*mcp.CallToolResult, types.AddEmployeePortalDocumentOutput, error) {
+	scope, err := r.Authorize(ctx, input.EmployeePortalID, employeeportalmgmt.ActionEmployeePortalUpdate)
+	if err != nil {
+		return nil, types.AddEmployeePortalDocumentOutput{}, err
+	}
+
+	if _, err := r.Authorize(ctx, input.DocumentID, probo.ActionDocumentGet); err != nil {
+		return nil, types.AddEmployeePortalDocumentOutput{}, err
+	}
+
+	link, err := r.employeePortal.AddDocument(
+		ctx,
+		scope,
+		&employeeportalmgmt.AddEmployeePortalDocumentRequest{
+			EmployeePortalID: input.EmployeePortalID,
+			DocumentID:       input.DocumentID,
+		},
+	)
+	if err != nil {
+		return nil, types.AddEmployeePortalDocumentOutput{}, fmt.Errorf("cannot add employee portal document: %w", err)
+	}
+
+	versions, err := r.employeePortal.CurrentPublishedVersions(ctx, scope, []gid.GID{link.DocumentID})
+	if err != nil {
+		return nil, types.AddEmployeePortalDocumentOutput{}, fmt.Errorf("cannot load published document version: %w", err)
+	}
+
+	if len(versions) == 0 {
+		return nil, types.AddEmployeePortalDocumentOutput{}, fmt.Errorf("published version missing for document %s", link.DocumentID)
+	}
+
+	return nil, types.AddEmployeePortalDocumentOutput{
+		EmployeePortalDocument: types.NewEmployeePortalDocument(link, versions[0]),
+	}, nil
+}
+
+func (r *Resolver) DeleteEmployeePortalDocumentTool(ctx context.Context, req *mcp.CallToolRequest, input *types.DeleteEmployeePortalDocumentInput) (*mcp.CallToolResult, types.DeleteEmployeePortalDocumentOutput, error) {
+	if err := (&employeeportalmgmt.DeleteEmployeePortalDocumentRequest{ID: input.ID}).Validate(); err != nil {
+		return nil, types.DeleteEmployeePortalDocumentOutput{}, err
+	}
+
+	scope, err := r.Authorize(ctx, input.ID, employeeportalmgmt.ActionEmployeePortalUpdate)
+	if err != nil {
+		// Authorize turns a missing row into this string and drops the sentinel.
+		if err.Error() == "resource not found" {
+			return nil, types.DeleteEmployeePortalDocumentOutput{
+				DeletedEmployeePortalDocumentID: input.ID,
+			}, nil
+		}
+
+		return nil, types.DeleteEmployeePortalDocumentOutput{}, err
+	}
+
+	if _, err := r.employeePortal.GetDocument(ctx, scope, input.ID); err != nil && !errors.Is(err, coredata.ErrResourceNotFound) {
+		return nil, types.DeleteEmployeePortalDocumentOutput{}, fmt.Errorf("cannot load employee portal document: %w", err)
+	}
+
+	if err := r.employeePortal.DeleteDocument(
+		ctx,
+		scope,
+		&employeeportalmgmt.DeleteEmployeePortalDocumentRequest{ID: input.ID},
+	); err != nil {
+		return nil, types.DeleteEmployeePortalDocumentOutput{}, fmt.Errorf("cannot delete employee portal document: %w", err)
+	}
+
+	return nil, types.DeleteEmployeePortalDocumentOutput{
+		DeletedEmployeePortalDocumentID: input.ID,
+	}, nil
+}
+
+func (r *Resolver) ListCookieBannerScansTool(ctx context.Context, req *mcp.CallToolRequest, input *types.ListCookieBannerScansInput) (*mcp.CallToolResult, types.ListCookieBannerScansOutput, error) {
+	scope, err := r.Authorize(ctx, input.CookieBannerID, probo.ActionCookieBannerGet)
+	if err != nil {
+		return nil, types.ListCookieBannerScansOutput{}, err
+	}
+
+	direction := page.OrderDirectionDesc
+	if input.Direction != nil {
+		direction = *input.Direction
+	}
+
+	cursor := types.NewCursor(input.Size, input.Cursor, page.OrderBy[coredata.CookieBannerScanOrderField]{
+		Field:     coredata.CookieBannerScanOrderFieldCreatedAt,
+		Direction: direction,
+	})
+
+	scans, err := r.cookieBanner.ListScans(ctx, scope, input.CookieBannerID, cursor, coredata.NewCookieBannerScanFilter(input.State))
+	if err != nil {
+		return nil, types.ListCookieBannerScansOutput{}, mcpx.MapError(ctx, r.logger, "cannot list cookie banner scans", err)
+	}
+
+	return nil, types.NewListCookieBannerScansOutput(page.NewPage(scans, cursor)), nil
+}
+
+func (r *Resolver) GetCookieBannerScanTool(ctx context.Context, req *mcp.CallToolRequest, input *types.GetCookieBannerScanInput) (*mcp.CallToolResult, types.GetCookieBannerScanOutput, error) {
+	scope, err := r.Authorize(ctx, input.ID, probo.ActionCookieBannerGet)
+	if err != nil {
+		return nil, types.GetCookieBannerScanOutput{}, err
+	}
+
+	scan, err := r.cookieBanner.GetScan(ctx, scope, input.ID)
+	if err != nil {
+		if errors.Is(err, cookiebanner.ErrScanNotFound) {
+			return nil, types.GetCookieBannerScanOutput{}, mcpx.ErrResourceNotFound
+		}
+
+		return nil, types.GetCookieBannerScanOutput{}, mcpx.MapError(ctx, r.logger, "cannot get cookie banner scan", err)
+	}
+
+	return nil, types.GetCookieBannerScanOutput{CookieBannerScan: types.NewCookieBannerScan(scan)}, nil
+}
+
+func (r *Resolver) RequestCookieBannerScanTool(ctx context.Context, req *mcp.CallToolRequest, input *types.RequestCookieBannerScanInput) (*mcp.CallToolResult, types.RequestCookieBannerScanOutput, error) {
+	scope, err := r.Authorize(ctx, input.CookieBannerID, probo.ActionCookieBannerUpdate)
+	if err != nil {
+		return nil, types.RequestCookieBannerScanOutput{}, err
+	}
+
+	scan, err := r.cookieBanner.RequestScan(ctx, scope, input.CookieBannerID)
+	if err != nil {
+		switch {
+		case errors.Is(err, cookiebanner.ErrBannerNotFound):
+			return nil, types.RequestCookieBannerScanOutput{}, mcpx.ErrResourceNotFound
+		case errors.Is(err, cookiebanner.ErrScanAlreadyInProgress):
+			return nil, types.RequestCookieBannerScanOutput{}, cookiebanner.ErrScanAlreadyInProgress
+		default:
+			return nil, types.RequestCookieBannerScanOutput{}, mcpx.MapError(ctx, r.logger, "cannot request cookie banner scan", err)
+		}
+	}
+
+	return nil, types.RequestCookieBannerScanOutput{CookieBannerScan: types.NewCookieBannerScan(scan)}, nil
+}
+
+func (r *Resolver) ListScanDetectedTrackersTool(ctx context.Context, req *mcp.CallToolRequest, input *types.ListScanDetectedTrackersInput) (*mcp.CallToolResult, types.ListScanDetectedTrackersOutput, error) {
+	scope, err := r.Authorize(ctx, input.CookieBannerScanID, probo.ActionCookieBannerGet)
+	if err != nil {
+		return nil, types.ListScanDetectedTrackersOutput{}, err
+	}
+
+	direction := page.OrderDirectionDesc
+	if input.Direction != nil {
+		direction = *input.Direction
+	}
+
+	var trackerTypes []coredata.TrackerType
+	if input.TrackerTypes != nil {
+		trackerTypes = *input.TrackerTypes
+	}
+
+	cursor := types.NewCursor(input.Size, input.Cursor, page.OrderBy[coredata.DetectedTrackerOrderField]{
+		Field:     coredata.DetectedTrackerOrderFieldCreatedAt,
+		Direction: direction,
+	})
+
+	trackers, err := r.cookieBanner.ListDetectedTrackersForScan(
+		ctx,
+		scope,
+		input.CookieBannerScanID,
+		coredata.NewDetectedTrackerFilter(trackerTypes),
+		cursor,
+	)
+	if err != nil {
+		return nil, types.ListScanDetectedTrackersOutput{}, mcpx.MapError(ctx, r.logger, "cannot list scan detected trackers", err)
+	}
+
+	return nil, types.NewListScanDetectedTrackersOutput(page.NewPage(trackers, cursor)), nil
+}
+
+func (r *Resolver) ListScanTrackerResourcesTool(ctx context.Context, req *mcp.CallToolRequest, input *types.ListScanTrackerResourcesInput) (*mcp.CallToolResult, types.ListScanTrackerResourcesOutput, error) {
+	scope, err := r.Authorize(ctx, input.CookieBannerScanID, probo.ActionCookieBannerGet)
+	if err != nil {
+		return nil, types.ListScanTrackerResourcesOutput{}, err
+	}
+
+	direction := page.OrderDirectionDesc
+	if input.Direction != nil {
+		direction = *input.Direction
+	}
+
+	cursor := types.NewCursor(input.Size, input.Cursor, page.OrderBy[coredata.TrackerResourceOrderField]{
+		Field:     coredata.TrackerResourceOrderFieldCreatedAt,
+		Direction: direction,
+	})
+
+	resources, err := r.cookieBanner.ListTrackerResourcesForScan(ctx, scope, input.CookieBannerScanID, cursor)
+	if err != nil {
+		return nil, types.ListScanTrackerResourcesOutput{}, mcpx.MapError(ctx, r.logger, "cannot list scan tracker resources", err)
+	}
+
+	return nil, types.NewListScanTrackerResourcesOutput(page.NewPage(resources, cursor)), nil
+}
+
+func (r *Resolver) LinkFindingTaskTool(ctx context.Context, req *mcp.CallToolRequest, input *types.LinkFindingTaskInput) (*mcp.CallToolResult, types.LinkFindingTaskOutput, error) {
+	scope, err := r.Authorize(ctx, input.FindingID, probo.ActionFindingTaskMappingCreate)
+	if err != nil {
+		return nil, types.LinkFindingTaskOutput{}, err
+	}
+
+	finding, linkedTask, err := r.proboSvc.Findings.CreateTaskMapping(ctx, scope, input.FindingID, input.TaskID)
+	if err != nil {
+		return nil, types.LinkFindingTaskOutput{}, fmt.Errorf("cannot link finding to task: %w", err)
+	}
+
+	result, err := r.taskWithExternalLink(ctx, scope, linkedTask)
+	if err != nil {
+		return nil, types.LinkFindingTaskOutput{}, err
+	}
+
+	return nil, types.LinkFindingTaskOutput{
+		Finding: types.NewFinding(finding),
+		Task:    result,
+	}, nil
+}
+
+func (r *Resolver) UnlinkFindingTaskTool(ctx context.Context, req *mcp.CallToolRequest, input *types.UnlinkFindingTaskInput) (*mcp.CallToolResult, types.UnlinkFindingTaskOutput, error) {
+	scope, err := r.Authorize(ctx, input.FindingID, probo.ActionFindingTaskMappingDelete)
+	if err != nil {
+		return nil, types.UnlinkFindingTaskOutput{}, err
+	}
+
+	finding, linkedTask, err := r.proboSvc.Findings.DeleteTaskMapping(ctx, scope, input.FindingID, input.TaskID)
+	if err != nil {
+		return nil, types.UnlinkFindingTaskOutput{}, fmt.Errorf("cannot unlink finding from task: %w", err)
+	}
+
+	return nil, types.UnlinkFindingTaskOutput{
+		DeletedFindingID: finding.ID,
+		DeletedTaskID:    linkedTask.ID,
+	}, nil
+}
+
+func (r *Resolver) ListFindingTasksTool(ctx context.Context, req *mcp.CallToolRequest, input *types.ListFindingTasksInput) (*mcp.CallToolResult, types.ListFindingTasksOutput, error) {
+	scope, err := r.Authorize(ctx, input.FindingID, task.ActionTaskList)
+	if err != nil {
+		return nil, types.ListFindingTasksOutput{}, err
+	}
+
+	pageOrderBy := page.OrderBy[coredata.TaskOrderField]{
+		Field:     coredata.TaskOrderFieldCreatedAt,
+		Direction: page.OrderDirectionDesc,
+	}
+
+	if input.OrderBy != nil {
+		pageOrderBy = page.OrderBy[coredata.TaskOrderField]{
+			Field:     input.OrderBy.Field,
+			Direction: input.OrderBy.Direction,
+		}
+	}
+
+	cursor := types.NewCursor(input.Size, input.Cursor, pageOrderBy)
+	taskFilter := coredata.NewTaskFilter(nil, nil, nil, nil, nil, nil, nil, nil)
+
+	taskPage, err := r.task.ListForFindingID(ctx, scope, input.FindingID, cursor, taskFilter)
+	if err != nil {
+		return nil, types.ListFindingTasksOutput{}, fmt.Errorf("cannot list finding tasks: %w", err)
+	}
+
+	links, err := r.taskExternalLinksByTasks(ctx, scope, taskPage.Data)
+	if err != nil {
+		r.logger.ErrorCtx(ctx, "cannot load task external links", log.Error(err))
+		return nil, types.ListFindingTasksOutput{}, fmt.Errorf("internal error")
+	}
+
+	internalControlIDs, err := r.internalControlIDsByTasks(ctx, scope, taskPage.Data)
+	if err != nil {
+		r.logger.ErrorCtx(ctx, "cannot load task internal controls", log.Error(err))
+		return nil, types.ListFindingTasksOutput{}, fmt.Errorf("internal error")
+	}
+
+	return nil, types.NewListFindingTasksOutput(taskPage, links, internalControlIDs), nil
+}
+
+func (r *Resolver) ListDocumentCommentThreadsTool(ctx context.Context, req *mcp.CallToolRequest, input *types.ListDocumentCommentThreadsInput) (*mcp.CallToolResult, types.ListDocumentCommentThreadsOutput, error) {
+	scope, err := r.Authorize(ctx, input.DocumentID, probo.ActionDocumentGet)
+	if err != nil {
+		return nil, types.ListDocumentCommentThreadsOutput{}, err
+	}
+
+	pageOrderBy := page.OrderBy[coredata.DocumentCommentThreadOrderField]{
+		Field:     coredata.DocumentCommentThreadOrderFieldCreatedAt,
+		Direction: page.OrderDirectionAsc,
+	}
+	if input.OrderBy != nil {
+		pageOrderBy.Field = input.OrderBy.Field
+		pageOrderBy.Direction = input.OrderBy.Direction
+	}
+
+	var filter *coredata.DocumentCommentThreadFilter
+	if input.Resolved != nil {
+		filter = coredata.NewDocumentCommentThreadFilter(input.Resolved)
+	}
+
+	threads, err := r.proboSvc.Documents.ListCommentThreads(
+		ctx,
+		scope,
+		input.DocumentID,
+		types.NewCursor(input.Size, input.Cursor, pageOrderBy),
+		filter,
+	)
+	if err != nil {
+		return nil, types.ListDocumentCommentThreadsOutput{}, r.documentReviewError(ctx, "cannot list document comment threads", err)
+	}
+
+	return nil, types.NewListDocumentCommentThreadsOutput(threads), nil
+}
+
+func (r *Resolver) GetDocumentCommentThreadTool(ctx context.Context, req *mcp.CallToolRequest, input *types.GetDocumentCommentThreadInput) (*mcp.CallToolResult, types.GetDocumentCommentThreadOutput, error) {
+	scope, err := r.Authorize(ctx, input.ID, probo.ActionDocumentGet)
+	if err != nil {
+		return nil, types.GetDocumentCommentThreadOutput{}, err
+	}
+
+	thread, err := r.proboSvc.Documents.GetCommentThread(ctx, scope, input.ID)
+	if err != nil {
+		return nil, types.GetDocumentCommentThreadOutput{}, r.documentReviewError(ctx, "cannot get document comment thread", err)
+	}
+
+	return nil, types.GetDocumentCommentThreadOutput{Thread: types.NewDocumentCommentThread(thread)}, nil
+}
+
+func (r *Resolver) ListDocumentCommentsTool(ctx context.Context, req *mcp.CallToolRequest, input *types.ListDocumentCommentsInput) (*mcp.CallToolResult, types.ListDocumentCommentsOutput, error) {
+	scope, err := r.Authorize(ctx, input.ThreadID, probo.ActionDocumentGet)
+	if err != nil {
+		return nil, types.ListDocumentCommentsOutput{}, err
+	}
+
+	pageOrderBy := page.OrderBy[coredata.DocumentCommentOrderField]{
+		Field:     coredata.DocumentCommentOrderFieldCreatedAt,
+		Direction: page.OrderDirectionAsc,
+	}
+	if input.OrderBy != nil {
+		pageOrderBy.Field = input.OrderBy.Field
+		pageOrderBy.Direction = input.OrderBy.Direction
+	}
+
+	comments, err := r.proboSvc.Documents.ListComments(
+		ctx,
+		scope,
+		input.ThreadID,
+		types.NewCursor(input.Size, input.Cursor, pageOrderBy),
+	)
+	if err != nil {
+		return nil, types.ListDocumentCommentsOutput{}, r.documentReviewError(ctx, "cannot list document comments", err)
+	}
+
+	return nil, types.NewListDocumentCommentsOutput(comments), nil
+}
+
+func (r *Resolver) GetDocumentCommentTool(ctx context.Context, req *mcp.CallToolRequest, input *types.GetDocumentCommentInput) (*mcp.CallToolResult, types.GetDocumentCommentOutput, error) {
+	scope, err := r.Authorize(ctx, input.ID, probo.ActionDocumentGet)
+	if err != nil {
+		return nil, types.GetDocumentCommentOutput{}, err
+	}
+
+	comment, err := r.proboSvc.Documents.GetComment(ctx, scope, input.ID)
+	if err != nil {
+		return nil, types.GetDocumentCommentOutput{}, r.documentReviewError(ctx, "cannot get document comment", err)
+	}
+
+	return nil, types.GetDocumentCommentOutput{Comment: types.NewDocumentComment(comment)}, nil
+}
+
+func (r *Resolver) CreateDocumentCommentThreadTool(ctx context.Context, req *mcp.CallToolRequest, input *types.CreateDocumentCommentThreadInput) (*mcp.CallToolResult, types.CreateDocumentCommentThreadOutput, error) {
+	scope, err := r.Authorize(ctx, input.DocumentID, probo.ActionDocumentComment)
+	if err != nil {
+		return nil, types.CreateDocumentCommentThreadOutput{}, err
+	}
+
+	identity := authn.IdentityFromContext(ctx)
+
+	content, err := richtext.FromPlainText(input.Content)
+	if err != nil {
+		return nil, types.CreateDocumentCommentThreadOutput{}, err
+	}
+
+	thread, comment, err := r.proboSvc.Documents.CreateCommentThread(
+		ctx,
+		scope,
+		probo.CreateDocumentCommentThreadRequest{
+			DocumentID:      input.DocumentID,
+			IdentityID:      identity.ID,
+			Content:         content,
+			Quote:           optionalString(input.Quote),
+			SuggestionID:    input.SuggestionID,
+			QuoteOccurrence: optionalInt(input.QuoteOccurrence),
+		},
+	)
+	if err != nil {
+		return nil, types.CreateDocumentCommentThreadOutput{}, r.documentReviewError(ctx, "cannot create document comment thread", err)
+	}
+
+	return nil, types.CreateDocumentCommentThreadOutput{
+		Thread:  types.NewDocumentCommentThread(thread),
+		Comment: types.NewDocumentComment(comment),
+	}, nil
+}
+
+func (r *Resolver) CreateDocumentCommentTool(ctx context.Context, req *mcp.CallToolRequest, input *types.CreateDocumentCommentInput) (*mcp.CallToolResult, types.CreateDocumentCommentOutput, error) {
+	scope, err := r.Authorize(ctx, input.ThreadID, probo.ActionDocumentComment)
+	if err != nil {
+		return nil, types.CreateDocumentCommentOutput{}, err
+	}
+
+	identity := authn.IdentityFromContext(ctx)
+
+	content, err := richtext.FromPlainText(input.Content)
+	if err != nil {
+		return nil, types.CreateDocumentCommentOutput{}, err
+	}
+
+	comment, err := r.proboSvc.Documents.CreateComment(
+		ctx,
+		scope,
+		probo.CreateDocumentCommentRequest{
+			ThreadID:   input.ThreadID,
+			IdentityID: identity.ID,
+			Content:    content,
+		},
+	)
+	if err != nil {
+		return nil, types.CreateDocumentCommentOutput{}, r.documentReviewError(ctx, "cannot create document comment", err)
+	}
+
+	return nil, types.CreateDocumentCommentOutput{Comment: types.NewDocumentComment(comment)}, nil
+}
+
+func (r *Resolver) UpdateDocumentCommentTool(ctx context.Context, req *mcp.CallToolRequest, input *types.UpdateDocumentCommentInput) (*mcp.CallToolResult, types.UpdateDocumentCommentOutput, error) {
+	scope, err := r.Authorize(ctx, input.ID, probo.ActionDocumentCommentUpdate)
+	if err != nil {
+		return nil, types.UpdateDocumentCommentOutput{}, err
+	}
+
+	identity := authn.IdentityFromContext(ctx)
+
+	content, err := richtext.FromPlainText(input.Content)
+	if err != nil {
+		return nil, types.UpdateDocumentCommentOutput{}, err
+	}
+
+	comment, err := r.proboSvc.Documents.UpdateComment(
+		ctx,
+		scope,
+		probo.UpdateDocumentCommentRequest{
+			CommentID:  input.ID,
+			IdentityID: identity.ID,
+			Content:    content,
+		},
+	)
+	if err != nil {
+		return nil, types.UpdateDocumentCommentOutput{}, r.documentReviewError(ctx, "cannot update document comment", err)
+	}
+
+	return nil, types.UpdateDocumentCommentOutput{Comment: types.NewDocumentComment(comment)}, nil
+}
+
+func (r *Resolver) DeleteDocumentCommentTool(ctx context.Context, req *mcp.CallToolRequest, input *types.DeleteDocumentCommentInput) (*mcp.CallToolResult, types.DeleteDocumentCommentOutput, error) {
+	scope, err := r.Authorize(ctx, input.ID, probo.ActionDocumentCommentDelete)
+	if err != nil {
+		return nil, types.DeleteDocumentCommentOutput{}, err
+	}
+
+	identity := authn.IdentityFromContext(ctx)
+
+	deletedThreadID, err := r.proboSvc.Documents.DeleteComment(ctx, scope, input.ID, identity.ID)
+	if err != nil {
+		return nil, types.DeleteDocumentCommentOutput{}, r.documentReviewError(ctx, "cannot delete document comment", err)
+	}
+
+	var deletedThread *string
+
+	if deletedThreadID != nil {
+		value := deletedThreadID.String()
+		deletedThread = &value
+	}
+
+	return nil, types.DeleteDocumentCommentOutput{
+		DeletedCommentID: input.ID,
+		DeletedThreadID:  deletedThread,
+	}, nil
+}
+
+func (r *Resolver) ResolveDocumentCommentThreadTool(ctx context.Context, req *mcp.CallToolRequest, input *types.ResolveDocumentCommentThreadInput) (*mcp.CallToolResult, types.ResolveDocumentCommentThreadOutput, error) {
+	thread, err := r.setDocumentCommentThreadResolved(ctx, input.ID, true)
+	if err != nil {
+		return nil, types.ResolveDocumentCommentThreadOutput{}, err
+	}
+
+	return nil, types.ResolveDocumentCommentThreadOutput{Thread: thread}, nil
+}
+
+func (r *Resolver) ReopenDocumentCommentThreadTool(ctx context.Context, req *mcp.CallToolRequest, input *types.ReopenDocumentCommentThreadInput) (*mcp.CallToolResult, types.ReopenDocumentCommentThreadOutput, error) {
+	thread, err := r.setDocumentCommentThreadResolved(ctx, input.ID, false)
+	if err != nil {
+		return nil, types.ReopenDocumentCommentThreadOutput{}, err
+	}
+
+	return nil, types.ReopenDocumentCommentThreadOutput{Thread: thread}, nil
+}
+
+func (r *Resolver) ListDocumentSuggestionsTool(ctx context.Context, req *mcp.CallToolRequest, input *types.ListDocumentSuggestionsInput) (*mcp.CallToolResult, types.ListDocumentSuggestionsOutput, error) {
+	scope, err := r.Authorize(ctx, input.DocumentID, probo.ActionDocumentGet)
+	if err != nil {
+		return nil, types.ListDocumentSuggestionsOutput{}, err
+	}
+
+	pageOrderBy := page.OrderBy[coredata.DocumentSuggestionOrderField]{
+		Field:     coredata.DocumentSuggestionOrderFieldCreatedAt,
+		Direction: page.OrderDirectionAsc,
+	}
+	if input.OrderBy != nil {
+		pageOrderBy.Field = input.OrderBy.Field
+		pageOrderBy.Direction = input.OrderBy.Direction
+	}
+
+	var filter *coredata.DocumentSuggestionFilter
+	if input.Status != nil {
+		filter = coredata.NewDocumentSuggestionFilter(input.Status)
+	}
+
+	suggestions, err := r.proboSvc.Documents.ListSuggestions(
+		ctx,
+		scope,
+		input.DocumentID,
+		types.NewCursor(input.Size, input.Cursor, pageOrderBy),
+		filter,
+	)
+	if err != nil {
+		return nil, types.ListDocumentSuggestionsOutput{}, r.documentReviewError(ctx, "cannot list document suggestions", err)
+	}
+
+	return nil, types.NewListDocumentSuggestionsOutput(suggestions), nil
+}
+
+func (r *Resolver) GetDocumentSuggestionTool(ctx context.Context, req *mcp.CallToolRequest, input *types.GetDocumentSuggestionInput) (*mcp.CallToolResult, types.GetDocumentSuggestionOutput, error) {
+	scope, err := r.Authorize(ctx, input.ID, probo.ActionDocumentGet)
+	if err != nil {
+		return nil, types.GetDocumentSuggestionOutput{}, err
+	}
+
+	suggestion, err := r.proboSvc.Documents.GetSuggestion(ctx, scope, input.ID)
+	if err != nil {
+		return nil, types.GetDocumentSuggestionOutput{}, r.documentReviewError(ctx, "cannot get document suggestion", err)
+	}
+
+	return nil, types.GetDocumentSuggestionOutput{Suggestion: types.NewDocumentSuggestion(suggestion)}, nil
+}
+
+func (r *Resolver) StartDocumentSuggestionTool(ctx context.Context, req *mcp.CallToolRequest, input *types.StartDocumentSuggestionInput) (*mcp.CallToolResult, types.StartDocumentSuggestionOutput, error) {
+	scope, err := r.Authorize(ctx, input.DocumentID, probo.ActionDocumentSuggest)
+	if err != nil {
+		return nil, types.StartDocumentSuggestionOutput{}, err
+	}
+
+	identity := authn.IdentityFromContext(ctx)
+
+	quote := ""
+	if input.Quote != nil {
+		quote = *input.Quote
+	}
+
+	comment := ""
+	if input.Comment != nil {
+		comment = *input.Comment
+	}
+
+	occurrence := 0
+	if input.QuoteOccurrence != nil {
+		occurrence = *input.QuoteOccurrence
+	}
+
+	if strings.TrimSpace(comment) != "" {
+		if _, err := r.Authorize(ctx, input.DocumentID, probo.ActionDocumentComment); err != nil {
+			return nil, types.StartDocumentSuggestionOutput{}, err
+		}
+	}
+
+	suggestion, err := r.proboSvc.Documents.SuggestChange(
+		ctx,
+		scope,
+		probo.SuggestDocumentChangeRequest{
+			DocumentID:  input.DocumentID,
+			IdentityID:  identity.ID,
+			Quote:       quote,
+			Replacement: input.Replacement,
+			Comment:     comment,
+			Occurrence:  occurrence,
+		},
+	)
+	if err != nil {
+		return nil, types.StartDocumentSuggestionOutput{}, r.documentReviewError(ctx, "cannot start document suggestion", err)
+	}
+
+	return nil, types.StartDocumentSuggestionOutput{Suggestion: types.NewDocumentSuggestion(suggestion)}, nil
+}
+
+func (r *Resolver) AcceptDocumentSuggestionTool(ctx context.Context, req *mcp.CallToolRequest, input *types.AcceptDocumentSuggestionInput) (*mcp.CallToolResult, types.AcceptDocumentSuggestionOutput, error) {
+	scope, err := r.Authorize(ctx, input.ID, probo.ActionDocumentSuggestAccept)
+	if err != nil {
+		return nil, types.AcceptDocumentSuggestionOutput{}, err
+	}
+
+	identity := authn.IdentityFromContext(ctx)
+
+	suggestion, err := r.proboSvc.Documents.DecideSuggestion(
+		ctx,
+		scope,
+		probo.DecideDocumentSuggestionRequest{
+			SuggestionID: input.ID,
+			IdentityID:   identity.ID,
+			Accept:       true,
+		},
+	)
+	if err != nil {
+		return nil, types.AcceptDocumentSuggestionOutput{}, r.documentReviewError(ctx, "cannot accept document suggestion", err)
+	}
+
+	return nil, types.AcceptDocumentSuggestionOutput{Suggestion: types.NewDocumentSuggestion(suggestion)}, nil
+}
+
+func (r *Resolver) RejectDocumentSuggestionTool(ctx context.Context, req *mcp.CallToolRequest, input *types.RejectDocumentSuggestionInput) (*mcp.CallToolResult, types.RejectDocumentSuggestionOutput, error) {
+	scope, err := r.Authorize(ctx, input.ID, probo.ActionDocumentSuggestReject)
+	if err != nil {
+		return nil, types.RejectDocumentSuggestionOutput{}, err
+	}
+
+	identity := authn.IdentityFromContext(ctx)
+
+	suggestion, err := r.proboSvc.Documents.DecideSuggestion(
+		ctx,
+		scope,
+		probo.DecideDocumentSuggestionRequest{
+			SuggestionID: input.ID,
+			IdentityID:   identity.ID,
+			Accept:       false,
+		},
+	)
+	if err != nil {
+		return nil, types.RejectDocumentSuggestionOutput{}, r.documentReviewError(ctx, "cannot reject document suggestion", err)
+	}
+
+	return nil, types.RejectDocumentSuggestionOutput{Suggestion: types.NewDocumentSuggestion(suggestion)}, nil
+}
+
+func (r *Resolver) ListAsanaTeamsTool(ctx context.Context, req *mcp.CallToolRequest, input *types.ListAsanaTeamsInput) (*mcp.CallToolResult, types.ListAsanaTeamsOutput, error) {
+	scope, err := r.Authorize(ctx, input.OrganizationID, task.ActionTaskUpdate)
+	if err != nil {
+		return nil, types.ListAsanaTeamsOutput{}, err
+	}
+
+	page, err := r.task.Sync.Asana.ListAsanaTeams(
+		ctx,
+		scope,
+		input.OrganizationID,
+		optionalString(input.Query),
+		optionalInt(input.Size),
+		optionalString(input.Cursor),
+	)
+	if err != nil {
+		if errors.Is(err, asanasvc.ErrAsanaNotConnected) {
+			return nil, types.ListAsanaTeamsOutput{Teams: []*types.AsanaNamed{}}, nil
+		}
+
+		r.logger.ErrorCtx(ctx, "cannot list Asana teams", log.Error(err))
+
+		return nil, types.ListAsanaTeamsOutput{}, fmt.Errorf("internal error")
+	}
+
+	teams := make([]*types.AsanaNamed, 0, len(page.Items))
+	for _, team := range page.Items {
+		teams = append(teams, &types.AsanaNamed{ID: team.GID, Name: team.Name})
+	}
+
+	return nil, types.ListAsanaTeamsOutput{
+		Teams:      teams,
+		NextCursor: linearNextCursor(page.EndCursor, page.HasNextPage),
+	}, nil
+}
+
+func (r *Resolver) ListAsanaProjectsTool(ctx context.Context, req *mcp.CallToolRequest, input *types.ListAsanaProjectsInput) (*mcp.CallToolResult, types.ListAsanaProjectsOutput, error) {
+	scope, err := r.Authorize(ctx, input.OrganizationID, task.ActionTaskUpdate)
+	if err != nil {
+		return nil, types.ListAsanaProjectsOutput{}, err
+	}
+
+	page, err := r.task.Sync.Asana.ListAsanaProjects(
+		ctx,
+		scope,
+		input.OrganizationID,
+		optionalString(input.TeamID),
+		optionalString(input.Query),
+		optionalInt(input.Size),
+		optionalString(input.Cursor),
+	)
+	if err != nil {
+		if errors.Is(err, asanasvc.ErrAsanaNotConnected) {
+			return nil, types.ListAsanaProjectsOutput{Projects: []*types.AsanaNamed{}}, nil
+		}
+
+		r.logger.ErrorCtx(ctx, "cannot list Asana projects", log.Error(err))
+
+		return nil, types.ListAsanaProjectsOutput{}, fmt.Errorf("internal error")
+	}
+
+	projects := make([]*types.AsanaNamed, 0, len(page.Items))
+	for _, project := range page.Items {
+		projects = append(projects, &types.AsanaNamed{ID: project.GID, Name: project.Name})
+	}
+
+	return nil, types.ListAsanaProjectsOutput{
+		Projects:   projects,
+		NextCursor: linearNextCursor(page.EndCursor, page.HasNextPage),
+	}, nil
+}
+
+func (r *Resolver) ListAsanaTasksTool(ctx context.Context, req *mcp.CallToolRequest, input *types.ListAsanaTasksInput) (*mcp.CallToolResult, types.ListAsanaTasksOutput, error) {
+	scope, err := r.Authorize(ctx, input.OrganizationID, task.ActionTaskUpdate)
+	if err != nil {
+		return nil, types.ListAsanaTasksOutput{}, err
+	}
+
+	page, err := r.task.Sync.Asana.ListAsanaTasks(
+		ctx,
+		scope,
+		input.OrganizationID,
+		input.ProjectID,
+		optionalString(input.Query),
+		optionalInt(input.Size),
+		optionalString(input.Cursor),
+	)
+	if err != nil {
+		if errors.Is(err, asanasvc.ErrAsanaNotConnected) || errors.Is(err, asanasvc.ErrAsanaProjectNotFound) {
+			return nil, types.ListAsanaTasksOutput{Tasks: []*types.AsanaTaskSummary{}}, nil
+		}
+
+		if errors.Is(err, asanasvc.ErrAsanaProjectIDRequired) {
+			return nil, types.ListAsanaTasksOutput{}, fmt.Errorf("asana project id is required")
+		}
+
+		r.logger.ErrorCtx(ctx, "cannot list Asana tasks", log.Error(err))
+
+		return nil, types.ListAsanaTasksOutput{}, fmt.Errorf("internal error")
+	}
+
+	tasks := make([]*types.AsanaTaskSummary, 0, len(page.Tasks))
+	for _, item := range page.Tasks {
+		tasks = append(tasks, &types.AsanaTaskSummary{
+			ID:        item.GID,
+			Name:      item.Name,
+			Completed: item.Completed,
+		})
+	}
+
+	return nil, types.ListAsanaTasksOutput{
+		Tasks:      tasks,
+		NextCursor: linearNextCursor(page.EndCursor, page.HasNextPage),
+	}, nil
+}
+
+func (r *Resolver) PublishTaskToAsanaTool(ctx context.Context, req *mcp.CallToolRequest, input *types.PublishTaskToAsanaInput) (*mcp.CallToolResult, types.PublishTaskToAsanaOutput, error) {
+	scope, err := r.Authorize(ctx, input.TaskID, task.ActionTaskUpdate)
+	if err != nil {
+		return nil, types.PublishTaskToAsanaOutput{}, err
+	}
+
+	if input.ProjectID == "" {
+		return nil, types.PublishTaskToAsanaOutput{}, asanasvc.ErrAsanaProjectIDRequired
+	}
+
+	link, err := r.task.Sync.Asana.PublishToAsana(ctx, scope, input.TaskID, input.ProjectID)
+	if err != nil {
+		return nil, types.PublishTaskToAsanaOutput{}, asanaPublishToolError(r, ctx, err)
+	}
+
+	loaded, err := r.task.Get(ctx, scope, link.TaskID)
+	if err != nil {
+		r.logger.ErrorCtx(ctx, "cannot load published task", log.Error(err))
+
+		return nil, types.PublishTaskToAsanaOutput{}, fmt.Errorf("internal error")
+	}
+
+	taskWithLink, err := r.taskWithExternalLink(ctx, scope, loaded)
+	if err != nil {
+		r.logger.ErrorCtx(ctx, "cannot load published task external link", log.Error(err))
+
+		return nil, types.PublishTaskToAsanaOutput{}, fmt.Errorf("internal error")
+	}
+
+	return nil, types.PublishTaskToAsanaOutput{Task: taskWithLink}, nil
+}
+
+func (r *Resolver) LinkTaskToAsanaTool(ctx context.Context, req *mcp.CallToolRequest, input *types.LinkTaskToAsanaInput) (*mcp.CallToolResult, types.LinkTaskToAsanaOutput, error) {
+	scope, err := r.Authorize(ctx, input.TaskID, task.ActionTaskUpdate)
+	if err != nil {
+		return nil, types.LinkTaskToAsanaOutput{}, err
+	}
+
+	if input.ProjectID == "" {
+		return nil, types.LinkTaskToAsanaOutput{}, asanasvc.ErrAsanaProjectIDRequired
+	}
+
+	if input.TaskGid == "" {
+		return nil, types.LinkTaskToAsanaOutput{}, asanasvc.ErrAsanaTaskIDRequired
+	}
+
+	link, err := r.task.Sync.Asana.LinkToAsana(ctx, scope, input.TaskID, input.ProjectID, input.TaskGid)
+	if err != nil {
+		return nil, types.LinkTaskToAsanaOutput{}, asanaPublishToolError(r, ctx, err)
+	}
+
+	loaded, err := r.task.Get(ctx, scope, link.TaskID)
+	if err != nil {
+		r.logger.ErrorCtx(ctx, "cannot load linked task", log.Error(err))
+
+		return nil, types.LinkTaskToAsanaOutput{}, fmt.Errorf("internal error")
+	}
+
+	taskWithLink, err := r.taskWithExternalLink(ctx, scope, loaded)
+	if err != nil {
+		r.logger.ErrorCtx(ctx, "cannot load linked task external link", log.Error(err))
+
+		return nil, types.LinkTaskToAsanaOutput{}, fmt.Errorf("internal error")
+	}
+
+	return nil, types.LinkTaskToAsanaOutput{Task: taskWithLink}, nil
+}
+
+func (r *Resolver) UpdateAsanaSettingsTool(ctx context.Context, req *mcp.CallToolRequest, input *types.UpdateAsanaSettingsInput) (*mcp.CallToolResult, types.UpdateAsanaSettingsOutput, error) {
+	var raw json.RawMessage
+	if req != nil && req.Params != nil {
+		raw = req.Params.Arguments
+	}
+
+	update, err := asanaSettingsUpdate(raw, input.TaskImport)
+	if err != nil {
+		return nil, types.UpdateAsanaSettingsOutput{}, err
+	}
+
+	scope, err := r.Authorize(ctx, input.OrganizationID, probo.ActionConnectorInitiate)
+	if err != nil {
+		return nil, types.UpdateAsanaSettingsOutput{}, err
+	}
+
+	if err := r.task.Sync.Asana.UpdateAsanaSettings(ctx, scope, input.OrganizationID, update); err != nil {
+		return nil, types.UpdateAsanaSettingsOutput{}, asanaSettingsToolError(r, ctx, err)
+	}
+
+	settings, err := r.task.Sync.Asana.AsanaSettings(ctx, scope, input.OrganizationID)
+	if err != nil {
+		r.logger.ErrorCtx(ctx, "cannot load Asana settings", log.Error(err))
+
+		return nil, types.UpdateAsanaSettingsOutput{}, fmt.Errorf("internal error")
+	}
+
+	return nil, types.UpdateAsanaSettingsOutput{Settings: mcpAsanaSettings(settings)}, nil
+}
+
+func (r *Resolver) GetAsanaProjectSetupTool(ctx context.Context, req *mcp.CallToolRequest, input *types.GetAsanaProjectSetupInput) (*mcp.CallToolResult, types.GetAsanaProjectSetupOutput, error) {
+	scope, err := r.Authorize(ctx, input.OrganizationID, probo.ActionConnectorList)
+	if err != nil {
+		return nil, types.GetAsanaProjectSetupOutput{}, err
+	}
+
+	setup, mapping, err := r.task.Sync.Asana.AsanaProjectSetup(ctx, scope, input.OrganizationID, input.ProjectID)
+	if err != nil {
+		return nil, types.GetAsanaProjectSetupOutput{}, asanaSettingsToolError(r, ctx, err)
+	}
+
+	return nil, types.GetAsanaProjectSetupOutput{Setup: mcpAsanaSetup(setup, mapping)}, nil
+}
+
+func (r *Resolver) UpdateAsanaProjectMappingTool(ctx context.Context, req *mcp.CallToolRequest, input *types.UpdateAsanaProjectMappingInput) (*mcp.CallToolResult, types.UpdateAsanaProjectMappingOutput, error) {
+	var raw json.RawMessage
+	if req != nil && req.Params != nil {
+		raw = req.Params.Arguments
+	}
+
+	update, err := asanaMappingUpdate(raw, input)
+	if err != nil {
+		return nil, types.UpdateAsanaProjectMappingOutput{}, err
+	}
+
+	scope, err := r.Authorize(ctx, input.OrganizationID, probo.ActionConnectorInitiate)
+	if err != nil {
+		return nil, types.UpdateAsanaProjectMappingOutput{}, err
+	}
+
+	if err := r.task.Sync.Asana.UpdateAsanaProjectMapping(ctx, scope, input.OrganizationID, update); err != nil {
+		return nil, types.UpdateAsanaProjectMappingOutput{}, asanaSettingsToolError(r, ctx, err)
+	}
+
+	setup, mapping, err := r.task.Sync.Asana.AsanaProjectSetup(ctx, scope, input.OrganizationID, input.ProjectID)
+	if err != nil {
+		return nil, types.UpdateAsanaProjectMappingOutput{}, asanaSettingsToolError(r, ctx, err)
+	}
+
+	return nil, types.UpdateAsanaProjectMappingOutput{Setup: mcpAsanaSetup(setup, mapping)}, nil
+}
+
+func (r *Resolver) ChangeDocumentTextTool(ctx context.Context, req *mcp.CallToolRequest, input *types.ChangeDocumentTextInput) (*mcp.CallToolResult, types.ChangeDocumentTextOutput, error) {
+	scope, err := r.authorizeDocumentChange(ctx, input.Mode, input.DocumentID, input.SuggestionID)
+	if err != nil {
+		return nil, types.ChangeDocumentTextOutput{}, err
+	}
+
+	result, err := r.proboSvc.Documents.ChangeText(
+		ctx,
+		scope,
+		probo.ChangeDocumentTextRequest{
+			Mode:         input.Mode,
+			DocumentID:   ref.UnrefOrZero(input.DocumentID),
+			SuggestionID: ref.UnrefOrZero(input.SuggestionID),
+			IdentityID:   authn.IdentityFromContext(ctx).ID,
+			Quote:        input.Quote,
+			Replacement:  input.Replacement,
+			Occurrence:   ref.UnrefOrZero(input.QuoteOccurrence),
+		},
+	)
+	if err != nil {
+		return nil, types.ChangeDocumentTextOutput{}, r.documentReviewError(ctx, "cannot change document text", err)
+	}
+
+	document, suggestion := changeDocumentParts(result)
+
+	return nil, types.ChangeDocumentTextOutput{Document: document, Suggestion: suggestion}, nil
+}
+
+func (r *Resolver) ChangeDocumentFormatTool(ctx context.Context, req *mcp.CallToolRequest, input *types.ChangeDocumentFormatInput) (*mcp.CallToolResult, types.ChangeDocumentFormatOutput, error) {
+	scope, err := r.authorizeDocumentChange(ctx, input.Mode, input.DocumentID, input.SuggestionID)
+	if err != nil {
+		return nil, types.ChangeDocumentFormatOutput{}, err
+	}
+
+	result, err := r.proboSvc.Documents.ChangeFormat(
+		ctx,
+		scope,
+		probo.ChangeDocumentFormatRequest{
+			Mode:         input.Mode,
+			DocumentID:   ref.UnrefOrZero(input.DocumentID),
+			SuggestionID: ref.UnrefOrZero(input.SuggestionID),
+			IdentityID:   authn.IdentityFromContext(ctx).ID,
+			Mark:         input.Mark,
+			Action:       input.Action,
+			Quote:        input.Quote,
+			Occurrence:   ref.UnrefOrZero(input.QuoteOccurrence),
+			Href:         ref.UnrefOrZero(input.Href),
+		},
+	)
+	if err != nil {
+		return nil, types.ChangeDocumentFormatOutput{}, r.documentReviewError(ctx, "cannot change document format", err)
+	}
+
+	document, suggestion := changeDocumentParts(result)
+
+	return nil, types.ChangeDocumentFormatOutput{Document: document, Suggestion: suggestion}, nil
+}
+
+func (r *Resolver) ChangeDocumentTableTool(ctx context.Context, req *mcp.CallToolRequest, input *types.ChangeDocumentTableInput) (*mcp.CallToolResult, types.ChangeDocumentTableOutput, error) {
+	scope, err := r.authorizeDocumentChange(ctx, input.Mode, input.DocumentID, input.SuggestionID)
+	if err != nil {
+		return nil, types.ChangeDocumentTableOutput{}, err
+	}
+
+	result, err := r.proboSvc.Documents.ChangeTable(
+		ctx,
+		scope,
+		probo.ChangeDocumentTableRequest{
+			Mode:         input.Mode,
+			DocumentID:   ref.UnrefOrZero(input.DocumentID),
+			SuggestionID: ref.UnrefOrZero(input.SuggestionID),
+			IdentityID:   authn.IdentityFromContext(ctx).ID,
+			Operation:    input.Operation,
+			Quote:        input.Quote,
+			Occurrence:   ref.UnrefOrZero(input.QuoteOccurrence),
+			Before:       ref.UnrefOrZero(input.Before),
+			Cells:        input.Cells,
+			Rows:         input.Rows,
+			HeaderRow:    ref.UnrefOrZero(input.HeaderRow),
+		},
+	)
+	if err != nil {
+		return nil, types.ChangeDocumentTableOutput{}, r.documentReviewError(ctx, "cannot change document table", err)
+	}
+
+	document, suggestion := changeDocumentParts(result)
+
+	return nil, types.ChangeDocumentTableOutput{Document: document, Suggestion: suggestion}, nil
+}
+
+func (r *Resolver) ChangeDocumentBlockTool(ctx context.Context, req *mcp.CallToolRequest, input *types.ChangeDocumentBlockInput) (*mcp.CallToolResult, types.ChangeDocumentBlockOutput, error) {
+	scope, err := r.authorizeDocumentChange(ctx, input.Mode, input.DocumentID, input.SuggestionID)
+	if err != nil {
+		return nil, types.ChangeDocumentBlockOutput{}, err
+	}
+
+	result, err := r.proboSvc.Documents.ChangeBlock(
+		ctx,
+		scope,
+		probo.ChangeDocumentBlockRequest{
+			Mode:         input.Mode,
+			DocumentID:   ref.UnrefOrZero(input.DocumentID),
+			SuggestionID: ref.UnrefOrZero(input.SuggestionID),
+			IdentityID:   authn.IdentityFromContext(ctx).ID,
+			Operation:    input.Operation,
+			Quote:        ref.UnrefOrZero(input.Quote),
+			Occurrence:   ref.UnrefOrZero(input.QuoteOccurrence),
+			Before:       input.Before,
+			Block:        ref.UnrefOrZero(input.Block),
+			Level:        ref.UnrefOrZero(input.Level),
+			Language:     ref.UnrefOrZero(input.Language),
+			Text:         ref.UnrefOrZero(input.Text),
+			Items:        input.Items,
+			Checked:      input.Checked,
+			FileID:       ref.UnrefOrZero(input.FileID),
+			Src:          ref.UnrefOrZero(input.Src),
+			Alt:          ref.UnrefOrZero(input.Alt),
+			Width:        input.Width,
+			ProfileID:    ref.UnrefOrZero(input.ProfileID),
+		},
+	)
+	if err != nil {
+		return nil, types.ChangeDocumentBlockOutput{}, r.documentReviewError(ctx, "cannot change document block", err)
+	}
+
+	document, suggestion := changeDocumentParts(result)
+
+	return nil, types.ChangeDocumentBlockOutput{Document: document, Suggestion: suggestion}, nil
 }
 
 func (r *Resolver) ListGoogleDriveFilesTool(ctx context.Context, req *mcp.CallToolRequest, input *types.ListGoogleDriveFilesInput) (*mcp.CallToolResult, types.ListGoogleDriveFilesOutput, error) {
@@ -10637,7 +12423,7 @@ func (r *Resolver) ListGoogleDriveFilesTool(ctx context.Context, req *mcp.CallTo
 
 	var nextToken *string
 	if result.NextPageToken != "" {
-		nextToken = &result.NextPageToken
+		nextToken = new(result.NextPageToken)
 	}
 
 	return nil, types.ListGoogleDriveFilesOutput{
@@ -10660,6 +12446,8 @@ func (r *Resolver) LinkGoogleDriveDocumentTool(ctx context.Context, req *mcp.Cal
 			ConnectorID:    input.ConnectorID,
 			FileID:         input.FileID,
 			Title:          input.Title,
+			DocumentType:   input.DocumentType,
+			Classification: input.Classification,
 		},
 	)
 	if err != nil {

@@ -25,10 +25,12 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.probo.inc/probo/pkg/docgen"
 	"go.probo.inc/probo/pkg/probo"
 	"go.probo.inc/probo/pkg/prosemirror"
+	"go.probo.inc/probo/pkg/richtext"
 )
 
 // hostileText exercises the template escaping every generated document relies
@@ -157,6 +159,7 @@ func TestBuildDocuments_ProduceParseableProseMirror(t *testing.T) {
 						Rows: []docgen.FindingListRow{
 							{
 								ReferenceID:        hostileText,
+								Title:              hostileText,
 								Kind:               hostileText,
 								Description:        hostileText,
 								Source:             hostileText,
@@ -362,21 +365,13 @@ func TestBuildDocuments_ProduceParseableProseMirror(t *testing.T) {
 						TotalRisks:       1,
 						Rows: []docgen.RiskListRow{
 							{
-								Name:               hostileText,
-								Description:        hostileText,
-								Category:           hostileText,
-								Treatment:          hostileText,
-								Availability:       hostileText,
-								Integrity:          hostileText,
-								Confidentiality:    hostileText,
-								Owner:              hostileText,
-								InherentLikelihood: hostileText,
-								InherentImpact:     hostileText,
-								InherentRiskScore:  hostileText,
-								ResidualLikelihood: hostileText,
-								ResidualImpact:     hostileText,
-								ResidualRiskScore:  hostileText,
-								Note:               hostileText,
+								Name:            hostileText,
+								Description:     hostileText,
+								Category:        hostileText,
+								Availability:    hostileText,
+								Integrity:       hostileText,
+								Confidentiality: hostileText,
+								Note:            hostileText,
 							},
 						},
 					},
@@ -472,7 +467,7 @@ func TestBuildDocuments_ProduceParseableProseMirror(t *testing.T) {
 				require.NoError(t, err)
 				require.Equal(t, prosemirror.NodeDoc, node.Type)
 
-				require.NoError(t, prosemirror.ValidateDocumentContentJSON(content))
+				require.NoError(t, richtext.DocumentSchema.ValidateJSON(content))
 			},
 		)
 	}
@@ -542,8 +537,25 @@ func TestBuildDocuments_EmptyDataProducesParseableProseMirror(t *testing.T) {
 				require.NoError(t, err)
 				require.Equal(t, prosemirror.NodeDoc, node.Type)
 
-				require.NoError(t, prosemirror.ValidateDocumentContentJSON(content))
+				require.NoError(t, richtext.DocumentSchema.ValidateJSON(content))
 			},
 		)
 	}
+}
+
+func TestBuildRiskAnalysisDocument_UsesConfiguredBands(t *testing.T) {
+	t.Parallel()
+
+	content, err := probo.BuildRiskAnalysisDocument(
+		docgen.RiskAnalysisData{
+			Title:      "Policy bands",
+			MaxScore:   25,
+			ScoreBands: "Low (1-4), Medium (5-12), High (13-25)",
+			Matrix:     riskAnalysisMatrixFixture(5),
+		},
+	)
+	require.NoError(t, err)
+	assert.Contains(t, content, "Severity bands: Low (1-4), Medium (5-12), High (13-25)")
+	assert.Contains(t, content, "range 1–25")
+	assert.NotContains(t, content, "Critical")
 }

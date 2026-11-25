@@ -22,9 +22,9 @@ import {
   internalControlImplementationStatuses,
   internalControlNatures,
   internalControlOperatingModes,
-  internalControlStates,
   internalControlTypes,
 } from "@probo/helpers";
+import { TaskDurationField } from "@probo/tasks";
 import {
   Button,
   Dialog,
@@ -55,7 +55,8 @@ import { useFormWithSchema } from "#/hooks/useFormWithSchema";
 import { useMutationWithToasts } from "#/hooks/useMutationWithToasts";
 import { useOrganizationId } from "#/hooks/useOrganizationId";
 import { z } from "#/lib/zod";
-import { TaskDurationField } from "#/pages/organizations/tasks/_components/TaskDurationField";
+
+import { InternalControlCategoryCombobox } from "../_components/InternalControlCategoryCombobox";
 
 const controlDurationUnits = ["D", "W", "MO", "Y"] as const;
 
@@ -68,7 +69,6 @@ const internalControlFragment = graphql`
     description
     name
     category
-    state
     code
     controlType
     nature
@@ -111,10 +111,11 @@ type Props = {
   connection?: string;
   ref?: DialogRef;
   onCreated?: (internalControlId: string) => void | Promise<void>;
+  onSaved?: () => void;
 };
 
 export default function InternalControlFormDialog(props: Props) {
-  const { children, internalControl: internalControlKey, connection, onCreated, ...rest } = props;
+  const { children, internalControl: internalControlKey, connection, onCreated, onSaved, ...rest } = props;
   const { t } = useTranslation();
   const ref = useDialogRef();
   const dialogRef = rest.ref ?? ref;
@@ -131,8 +132,7 @@ export default function InternalControlFormDialog(props: Props) {
   const internalControlSchema = z.object({
     name: z.string().min(1, t("internalControlFormDialog.validation.nameRequired")),
     description: z.string().optional().nullable(),
-    category: z.string().min(1, t("internalControlFormDialog.validation.categoryRequired")),
-    state: z.enum(internalControlStates),
+    category: z.string().trim().min(1, t("internalControlFormDialog.validation.categoryRequired")),
     code: z.string().optional().nullable(),
     controlType: blankableEnum(internalControlTypes),
     nature: blankableEnum(internalControlNatures),
@@ -167,7 +167,6 @@ export default function InternalControlFormDialog(props: Props) {
         name: internalControl?.name ?? "",
         description: internalControl?.description ?? "",
         category: internalControl?.category ?? "",
-        state: internalControl?.state ?? "NOT_STARTED",
         code: internalControl?.code ?? "",
         controlType: internalControl?.controlType ?? "",
         nature: internalControl?.nature ?? "",
@@ -203,13 +202,8 @@ export default function InternalControlFormDialog(props: Props) {
         category: data.category,
         ...fields,
       };
-      // Send only the status that changed. Repeating both would collapse an
-      // operating control back to implemented, or a not-started control into
-      // not implemented.
       if (data.implementationStatus !== internalControl.implementationStatus) {
         input.implementationStatus = data.implementationStatus;
-      } else if (data.state !== internalControl.state) {
-        input.state = data.state;
       }
       await updateInternalControl({
         variables: {
@@ -245,6 +239,7 @@ export default function InternalControlFormDialog(props: Props) {
       }
       reset();
     }
+    onSaved?.();
     dialogRef.current?.close();
   };
 
@@ -283,14 +278,11 @@ export default function InternalControlFormDialog(props: Props) {
           <div className="py-5 px-6 bg-subtle">
             <Label>{t("internalControlFormDialog.properties")}</Label>
             <PropertyRow
+              id="category"
               label={t("internalControlFormDialog.fields.category")}
               error={formState.errors.category?.message}
             >
-              <Input
-                {...register("category")}
-                required
-                placeholder={t("internalControlFormDialog.fields.categoryPlaceholder")}
-              />
+              <InternalControlCategoryCombobox control={control} name="category" />
             </PropertyRow>
             <PropertyRow
               label={t("internalControlFormDialog.fields.code")}
@@ -450,24 +442,6 @@ export default function InternalControlFormDialog(props: Props) {
                 optional
               />
             </PropertyRow>
-            {internalControl && (
-              <PropertyRow
-                label={t("internalControlFormDialog.fields.state")}
-                error={formState.errors.state?.message}
-              >
-                <ControlledSelect
-                  control={control}
-                  name="state"
-                  placeholder={t("internalControlFormDialog.fields.statePlaceholder")}
-                >
-                  {internalControlStates.map(state => (
-                    <Option key={state} value={state}>
-                      {t(`internalControlFormDialog.states.${state.toLowerCase()}`)}
-                    </Option>
-                  ))}
-                </ControlledSelect>
-              </PropertyRow>
-            )}
           </div>
         </DialogContent>
         <DialogFooter>

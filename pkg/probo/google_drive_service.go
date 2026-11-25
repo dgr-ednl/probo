@@ -37,15 +37,15 @@ import (
 	"go.gearno.de/crypto/uuid"
 	"go.gearno.de/kit/log"
 	"go.gearno.de/kit/pg"
-	"go.gearno.de/x/ref"
 	"google.golang.org/api/drive/v3"
 	"google.golang.org/api/option"
 
-	"go.probo.inc/probo/pkg/connector"
+	"go.probo.inc/probo/pkg/connectorprotocol"
 	"go.probo.inc/probo/pkg/coredata"
 	"go.probo.inc/probo/pkg/gid"
 	"go.probo.inc/probo/pkg/page"
-	"go.probo.inc/probo/pkg/prosemirror"
+	"go.probo.inc/probo/pkg/prosemirror/markdown"
+	"go.probo.inc/probo/pkg/richtext"
 	"go.probo.inc/probo/pkg/validator"
 )
 
@@ -109,10 +109,13 @@ type (
 	}
 
 	LinkGoogleDriveDocumentRequest struct {
-		OrganizationID gid.GID `json:"organization_id"`
-		ConnectorID    gid.GID `json:"connector_id"`
-		FileID         string  `json:"file_id"`
-		Title          *string `json:"title,omitempty"`
+		OrganizationID     gid.GID                          `json:"organization_id"`
+		ConnectorID        gid.GID                          `json:"connector_id"`
+		FileID             string                           `json:"file_id"`
+		Title              *string                          `json:"title,omitempty"`
+		DocumentType       *coredata.DocumentType           `json:"document_type,omitempty"`
+		Classification     *coredata.DocumentClassification `json:"classification,omitempty"`
+		DefaultApproverIDs []gid.GID                        `json:"default_approver_ids,omitempty"`
 	}
 
 	SyncGoogleDriveDocumentRequest struct {
@@ -128,6 +131,19 @@ func (req *LinkGoogleDriveDocumentRequest) Validate() error {
 	v.Check(req.FileID, "file_id", validator.Required(), validator.SafeTextNoNewLine(255))
 	if req.Title != nil {
 		v.Check(*req.Title, "title", validator.SafeTextNoNewLine(TitleMaxLength))
+	}
+	if req.DocumentType != nil {
+		v.Check(*req.DocumentType, "document_type", validator.OneOfSlice(coredata.DocumentTypes()))
+	}
+	if req.Classification != nil {
+		v.Check(*req.Classification, "classification", validator.OneOfSlice(coredata.DocumentClassifications()))
+	}
+	if len(req.DefaultApproverIDs) > 0 {
+		v.Check(len(req.DefaultApproverIDs), "default_approver_ids", validator.Max(100))
+		v.Check(req.DefaultApproverIDs, "default_approver_ids", validator.NoDuplicates())
+		v.CheckEach(req.DefaultApproverIDs, "default_approver_ids", func(_ int, item any) {
+			v.Check(item, "default_approver_ids", validator.GID(coredata.MembershipProfileEntityType))
+		})
 	}
 
 	return v.Error()
@@ -164,7 +180,7 @@ func (s *GoogleDriveService) getDriveClient(
 	var driveSvc *drive.Service
 
 	switch conn := connRecord.Connection.(type) {
-	case *connector.OAuth2Connection:
+	case *connectorprotocol.OAuth2Connection:
 		if err := s.svc.connectorRegistry.ConfigureConnection(string(connRecord.Provider), conn); err != nil {
 			return nil, nil, fmt.Errorf("cannot configure Google Drive connector: %w", err)
 		}
@@ -188,7 +204,7 @@ func (s *GoogleDriveService) getDriveClient(
 			err := s.svc.pg.WithTx(
 				ctx,
 				func(ctx context.Context, tx pg.Tx) error {
-					if err := connRecord.Update(ctx, tx, scope, s.svc.encryptionKey); err != nil {
+					if err := connRecord.UpdateConnection(ctx, tx, scope, s.svc.encryptionKey); err != nil {
 						return fmt.Errorf("cannot persist refreshed token: %w", err)
 					}
 					return nil
@@ -204,7 +220,7 @@ func (s *GoogleDriveService) getDriveClient(
 			return nil, nil, fmt.Errorf("cannot create Google Drive service client: %w", err)
 		}
 
-	case *connector.ServiceAccountConnection:
+	case *connectorprotocol.ServiceAccountConnection:
 		if err := s.svc.connectorRegistry.ConfigureConnection(string(connRecord.Provider), conn); err != nil {
 			return nil, nil, fmt.Errorf("cannot configure Google Drive connector: %w", err)
 		}
@@ -299,6 +315,16 @@ func (s *GoogleDriveService) SearchFiles(
 	return result, nil
 }
 
+func sanitizeOrFallbackGoogleDriveDoc(raw string, fallbackText string) (string, error) {
+	if raw != "" {
+		if sanitized, err := richtext.DocumentSchema.Sanitize(raw); err == nil {
+			return sanitized, nil
+		}
+	}
+
+	return richtext.FromPlainText(fallbackText)
+}
+
 func (s *GoogleDriveService) fetchFileContentAndPDF(
 	ctx context.Context,
 	driveSvc *drive.Service,
@@ -310,49 +336,31 @@ func (s *GoogleDriveService) fetchFileContentAndPDF(
 
 	switch mimeType {
 	case googleDocMimeType:
-		// Export HTML for in-app viewing
 		htmlResp, err := driveSvc.Files.Export(fileID, "text/html").Context(ctx).Download()
 		if err != nil {
 			return "", nil, fmt.Errorf("cannot export Google Doc HTML: %w", err)
 		}
-		defer htmlResp.Body.Close()
+		defer func() { _ = htmlResp.Body.Close() }()
 
 		htmlBody, err := io.ReadAll(htmlResp.Body)
 		if err != nil {
 			return "", nil, fmt.Errorf("cannot read Google Doc HTML: %w", err)
 		}
 
-		pmDoc, err := prosemirror.ParseHTML(string(htmlBody))
+		parsedJSON, _ := markdown.ParseHTML(string(htmlBody))
+		contentJSON, err = sanitizeOrFallbackGoogleDriveDoc(
+			parsedJSON,
+			"Google Document content synced from Google Drive.",
+		)
 		if err != nil {
-			// Fallback: simple document with link if HTML conversion encounters unexpected structure
-			pmDoc = prosemirror.Node{
-				Type: prosemirror.NodeDoc,
-				Content: []prosemirror.Node{
-					{
-						Type: prosemirror.NodeParagraph,
-						Content: []prosemirror.Node{
-							{
-								Type: prosemirror.NodeText,
-								Text: ref.Ref("Google Document content synced from Google Drive."),
-							},
-						},
-					},
-				},
-			}
+			return "", nil, fmt.Errorf("cannot build ProseMirror doc: %w", err)
 		}
 
-		encoded, err := json.Marshal(pmDoc)
-		if err != nil {
-			return "", nil, fmt.Errorf("cannot marshal ProseMirror doc: %w", err)
-		}
-		contentJSON = string(encoded)
-
-		// Export PDF for Trust Portal watermarking & publication
 		pdfResp, err := driveSvc.Files.Export(fileID, pdfMimeType).Context(ctx).Download()
 		if err != nil {
 			return "", nil, fmt.Errorf("cannot export Google Doc PDF: %w", err)
 		}
-		defer pdfResp.Body.Close()
+		defer func() { _ = pdfResp.Body.Close() }()
 
 		pdfBytes, err = io.ReadAll(pdfResp.Body)
 		if err != nil {
@@ -360,35 +368,21 @@ func (s *GoogleDriveService) fetchFileContentAndPDF(
 		}
 
 	case pdfMimeType:
-		// Direct PDF download
 		pdfResp, err := driveSvc.Files.Get(fileID).SupportsAllDrives(true).Context(ctx).Download()
 		if err != nil {
 			return "", nil, fmt.Errorf("cannot download Google Drive PDF: %w", err)
 		}
-		defer pdfResp.Body.Close()
+		defer func() { _ = pdfResp.Body.Close() }()
 
 		pdfBytes, err = io.ReadAll(pdfResp.Body)
 		if err != nil {
 			return "", nil, fmt.Errorf("cannot read Google Drive PDF data: %w", err)
 		}
 
-		// Empty/minimal content for pure PDF
-		pmDoc := prosemirror.Node{
-			Type: prosemirror.NodeDoc,
-			Content: []prosemirror.Node{
-				{
-					Type: prosemirror.NodeParagraph,
-					Content: []prosemirror.Node{
-						{
-							Type: prosemirror.NodeText,
-							Text: ref.Ref("PDF document linked from Google Drive."),
-						},
-					},
-				},
-			},
+		contentJSON, err = richtext.FromPlainText("PDF document linked from Google Drive.")
+		if err != nil {
+			return "", nil, fmt.Errorf("cannot build ProseMirror doc: %w", err)
 		}
-		encoded, _ := json.Marshal(pmDoc)
-		contentJSON = string(encoded)
 
 	default:
 		return "", nil, fmt.Errorf("unsupported mime type: %s", mimeType)
@@ -398,7 +392,6 @@ func (s *GoogleDriveService) fetchFileContentAndPDF(
 }
 
 type googleDriveApprovalState struct {
-	status             coredata.DocumentVersionStatus
 	hasInProgress      bool
 	inProgressApproval *drive.Approval
 	latestApproved     *drive.Approval
@@ -442,15 +435,11 @@ func (s *GoogleDriveService) getDocumentApprovalState(
 			log.Error(err),
 			log.String("file_id", fileID),
 		)
-		return googleDriveApprovalState{
-			status: coredata.DocumentVersionStatusDraft,
-		}
+		return googleDriveApprovalState{}
 	}
 
 	if approvalList == nil || len(approvalList.Items) == 0 {
-		return googleDriveApprovalState{
-			status: coredata.DocumentVersionStatusDraft,
-		}
+		return googleDriveApprovalState{}
 	}
 
 	var (
@@ -487,6 +476,7 @@ func (s *GoogleDriveService) getDocumentApprovalState(
 	}
 
 	res := googleDriveApprovalState{
+		hasInProgress:      latestInProgress != nil,
 		inProgressApproval: latestInProgress,
 		latestApproved:     latestApproved,
 	}
@@ -494,18 +484,6 @@ func (s *GoogleDriveService) getDocumentApprovalState(
 		res.latestApprovedTime = &latestApprovedTime
 	}
 
-	if latestInProgress != nil {
-		res.hasInProgress = true
-		res.status = coredata.DocumentVersionStatusPendingApproval
-		return res
-	}
-
-	if latestApproved != nil {
-		res.status = coredata.DocumentVersionStatusPublished
-		return res
-	}
-
-	res.status = coredata.DocumentVersionStatusDraft
 	return res
 }
 
@@ -564,6 +542,16 @@ func (s *GoogleDriveService) LinkDocument(
 		title = strings.TrimSpace(*req.Title)
 	}
 
+	docType := coredata.DocumentTypePolicy
+	if req.DocumentType != nil {
+		docType = *req.DocumentType
+	}
+
+	classification := coredata.DocumentClassificationInternal
+	if req.Classification != nil {
+		classification = *req.Classification
+	}
+
 	contentJSON, pdfBytes, err := s.fetchFileContentAndPDF(ctx, driveSvc, f.Id, f.MimeType)
 	if err != nil {
 		return nil, nil, fmt.Errorf("cannot fetch file content: %w", err)
@@ -598,84 +586,85 @@ func (s *GoogleDriveService) LinkDocument(
 	fileRecord.FileSize = fileSize
 
 	approvalState := s.getDocumentApprovalState(ctx, driveSvc, f.Id)
-
-	var (
-		major       int
-		minor       int
-		status      coredata.DocumentVersionStatus
-		publishedAt *time.Time
-		linkMeta    googleDriveLinkMetadata
-	)
-
 	fileMajor, fileMinor, hasVersionInName := parseVersionFromFileName(f.Name)
 
-	switch {
-	case approvalState.hasInProgress:
-		status = coredata.DocumentVersionStatusPendingApproval
-		if hasVersionInName {
-			major, minor = fileMajor, fileMinor
-		} else {
-			major, minor = 1, 0
-		}
-		publishedAt = nil
-
-	case approvalState.latestApproved != nil:
-		status = coredata.DocumentVersionStatusPublished
-		if hasVersionInName {
-			major, minor = fileMajor, fileMinor
-		} else {
-			major, minor = 1, 0
-		}
-		if approvalState.latestApprovedTime != nil {
-			publishedAt = approvalState.latestApprovedTime
-		} else {
-			publishedAt = &now
-		}
-		linkMeta.LastPublishedApprovalID = approvalState.latestApproved.ApprovalId
-		linkMeta.LastPublishedApprovalTime = approvalState.latestApprovedTime
-
-	default: // Draft
-		status = coredata.DocumentVersionStatusDraft
-		if hasVersionInName {
-			major, minor = fileMajor, fileMinor
-		} else {
-			major, minor = 0, 1
-		}
-		publishedAt = nil
-	}
+	var (
+		documentVersion *coredata.DocumentVersion
+		linkMeta        googleDriveLinkMetadata
+	)
 
 	document := &coredata.Document{
 		ID:             gid.New(scope.GetTenantID(), coredata.DocumentEntityType),
 		OrganizationID: req.OrganizationID,
-		Title:          title,
 		WriteMode:      coredata.DocumentWriteModeGoogleDrive,
 		Status:         coredata.DocumentStatusActive,
+		Title:          title,
+		Classification: classification,
+		DocumentType:   docType,
+		Orientation:    coredata.DocumentVersionOrientationPortrait,
+		Content:        contentJSON,
 		CreatedAt:      now,
 		UpdatedAt:      now,
 	}
 
-	if status == coredata.DocumentVersionStatusPublished {
+	switch {
+	case approvalState.hasInProgress:
+		major, minor := 1, 0
+		if hasVersionInName {
+			major, minor = fileMajor, fileMinor
+		}
+		documentVersion = &coredata.DocumentVersion{
+			ID:             gid.New(scope.GetTenantID(), coredata.DocumentVersionEntityType),
+			DocumentID:     document.ID,
+			OrganizationID: req.OrganizationID,
+			Title:          title,
+			DocumentType:   docType,
+			Classification: classification,
+			Orientation:    coredata.DocumentVersionOrientationPortrait,
+			Major:          major,
+			Minor:          minor,
+			Status:         coredata.DocumentVersionStatusPendingApproval,
+			Content:        contentJSON,
+			FileID:         &fileRecord.ID,
+			Changelog:      "Initial import from Google Drive",
+			PublishedAt:    nil,
+			CreatedAt:      now,
+			UpdatedAt:      now,
+		}
+
+	case approvalState.latestApproved != nil:
+		major, minor := 1, 0
+		if hasVersionInName {
+			major, minor = fileMajor, fileMinor
+		}
+		publishedAt := &now
+		if approvalState.latestApprovedTime != nil {
+			publishedAt = approvalState.latestApprovedTime
+		}
+		linkMeta.LastPublishedApprovalID = approvalState.latestApproved.ApprovalId
+		linkMeta.LastPublishedApprovalTime = approvalState.latestApprovedTime
+
 		document.CurrentPublishedMajor = &major
 		document.CurrentPublishedMinor = &minor
-	}
 
-	documentVersion := &coredata.DocumentVersion{
-		ID:             gid.New(scope.GetTenantID(), coredata.DocumentVersionEntityType),
-		DocumentID:     document.ID,
-		OrganizationID: req.OrganizationID,
-		Title:          title,
-		DocumentType:   coredata.DocumentTypePolicy,
-		Classification: coredata.DocumentClassificationInternal,
-		Orientation:    coredata.DocumentVersionOrientationPortrait,
-		Major:          major,
-		Minor:          minor,
-		Status:         status,
-		Content:        contentJSON,
-		FileID:         &fileRecord.ID,
-		Changelog:      "Initial import from Google Drive",
-		PublishedAt:    publishedAt,
-		CreatedAt:      now,
-		UpdatedAt:      now,
+		documentVersion = &coredata.DocumentVersion{
+			ID:             gid.New(scope.GetTenantID(), coredata.DocumentVersionEntityType),
+			DocumentID:     document.ID,
+			OrganizationID: req.OrganizationID,
+			Title:          title,
+			DocumentType:   docType,
+			Classification: classification,
+			Orientation:    coredata.DocumentVersionOrientationPortrait,
+			Major:          major,
+			Minor:          minor,
+			Status:         coredata.DocumentVersionStatusPublished,
+			Content:        contentJSON,
+			FileID:         &fileRecord.ID,
+			Changelog:      "Initial import from Google Drive",
+			PublishedAt:    publishedAt,
+			CreatedAt:      now,
+			UpdatedAt:      now,
+		}
 	}
 
 	externalLink := &coredata.DocumentExternalLink{
@@ -683,6 +672,7 @@ func (s *GoogleDriveService) LinkDocument(
 		TenantID:       scope.GetTenantID().String(),
 		OrganizationID: req.OrganizationID,
 		ConnectorID:    req.ConnectorID,
+		FileID:         &fileRecord.ID,
 		Provider:       coredata.ConnectorProviderGoogleDrive,
 		ExternalID:     f.Id,
 		ExternalURL:    f.WebViewLink,
@@ -696,6 +686,11 @@ func (s *GoogleDriveService) LinkDocument(
 	err = s.svc.pg.WithTx(
 		ctx,
 		func(ctx context.Context, tx pg.Tx) error {
+			organization := &coredata.Organization{}
+			if err := organization.LoadByID(ctx, tx, scope, req.OrganizationID); err != nil {
+				return fmt.Errorf("cannot load organization: %w", err)
+			}
+
 			if staleLinkFound {
 				if err := existingLink.Delete(ctx, tx, scope); err != nil {
 					return fmt.Errorf("cannot delete stale external link: %w", err)
@@ -707,11 +702,41 @@ func (s *GoogleDriveService) LinkDocument(
 			if err := document.Insert(ctx, tx, scope); err != nil {
 				return fmt.Errorf("cannot insert document: %w", err)
 			}
-			if err := documentVersion.Insert(ctx, tx, scope); err != nil {
-				return fmt.Errorf("cannot insert document version: %w", err)
+			if err := s.svc.Documents.collaboration.PutContent(
+				ctx,
+				tx,
+				scope,
+				document.ID,
+				contentJSON,
+			); err != nil {
+				return fmt.Errorf("cannot store document collaboration content: %w", err)
+			}
+			if len(req.DefaultApproverIDs) > 0 {
+				profiles := &coredata.MembershipProfiles{}
+				if err := profiles.LoadByIDs(ctx, tx, scope, req.DefaultApproverIDs); err != nil {
+					return fmt.Errorf("cannot load approver profiles: %w", err)
+				}
+
+				approvers := &coredata.DocumentDefaultApprovers{}
+				if err := approvers.MergeByDocumentID(ctx, tx, scope, document.ID, req.OrganizationID, req.DefaultApproverIDs); err != nil {
+					return fmt.Errorf("cannot set default approvers: %w", err)
+				}
+			}
+			if documentVersion != nil {
+				if err := documentVersion.Insert(ctx, tx, scope); err != nil {
+					return fmt.Errorf("cannot insert document version: %w", err)
+				}
 			}
 			if err := externalLink.Insert(ctx, tx, scope); err != nil {
 				return fmt.Errorf("cannot insert document external link: %w", err)
+			}
+			if err := s.svc.Documents.emitDocumentEvent(ctx, scope, tx, document.ID, coredata.WebhookEventTypeDocumentCreated, nil, nil, nil, nil); err != nil {
+				return fmt.Errorf("cannot emit document created webhook: %w", err)
+			}
+			if documentVersion != nil && documentVersion.Status == coredata.DocumentVersionStatusPublished {
+				if err := s.svc.Documents.emitDocumentEvent(ctx, scope, tx, document.ID, coredata.WebhookEventTypeDocumentVersionPublished, documentVersion, nil, nil, nil); err != nil {
+					return fmt.Errorf("cannot emit document version published webhook: %w", err)
+				}
 			}
 			return nil
 		},
@@ -789,17 +814,17 @@ func (s *GoogleDriveService) SyncDocument(
 	}
 
 	var (
-		activeNonPublished   *coredata.DocumentVersion
-		lastPublishedVersion *coredata.DocumentVersion
-		latestVersion        *coredata.DocumentVersion
+		pendingApprovalVersion *coredata.DocumentVersion
+		lastPublishedVersion   *coredata.DocumentVersion
+		latestVersion          *coredata.DocumentVersion
 	)
 
 	for _, v := range existingVersions {
 		if latestVersion == nil || v.CreatedAt.After(latestVersion.CreatedAt) {
 			latestVersion = v
 		}
-		if v.Status == coredata.DocumentVersionStatusDraft || v.Status == coredata.DocumentVersionStatusPendingApproval {
-			activeNonPublished = v
+		if v.Status == coredata.DocumentVersionStatusPendingApproval {
+			pendingApprovalVersion = v
 		}
 		if v.Status == coredata.DocumentVersionStatusPublished {
 			if lastPublishedVersion == nil || v.Major > lastPublishedVersion.Major || (v.Major == lastPublishedVersion.Major && v.Minor > lastPublishedVersion.Minor) {
@@ -814,34 +839,41 @@ func (s *GoogleDriveService) SyncDocument(
 	fileMajor, fileMinor, hasVersionInName := parseVersionFromFileName(f.Name)
 
 	var (
-		targetStatus       coredata.DocumentVersionStatus
-		targetMajor        int
-		targetMinor        int
-		publishedAt        *time.Time
-		shouldFetchContent bool
+		createOrUpdateVersion bool
+		targetStatus          coredata.DocumentVersionStatus
+		targetMajor           int
+		targetMinor           int
+		publishedAt           *time.Time
 	)
 
+	publishedMajor := 0
+	publishedMinor := 0
+	if document.CurrentPublishedMajor != nil && document.CurrentPublishedMinor != nil {
+		publishedMajor = *document.CurrentPublishedMajor
+		publishedMinor = *document.CurrentPublishedMinor
+	} else if lastPublishedVersion != nil {
+		publishedMajor = lastPublishedVersion.Major
+		publishedMinor = lastPublishedVersion.Minor
+	}
+
 	if approvalState.hasInProgress {
-		// New version is currently in progress / awaiting approval in Google Drive.
+		createOrUpdateVersion = true
 		targetStatus = coredata.DocumentVersionStatusPendingApproval
-		shouldFetchContent = true
 
 		if hasVersionInName {
 			targetMajor, targetMinor = fileMajor, fileMinor
 		} else if hasPublishedVersion {
-			targetMajor = *document.CurrentPublishedMajor
-			targetMinor = *document.CurrentPublishedMinor + 1
+			targetMajor = publishedMajor
+			targetMinor = publishedMinor + 1
 		} else {
 			targetMajor, targetMinor = 1, 0
 		}
 
-		if hasPublishedVersion && (targetMajor < *document.CurrentPublishedMajor || (targetMajor == *document.CurrentPublishedMajor && targetMinor <= *document.CurrentPublishedMinor)) {
-			targetMajor = *document.CurrentPublishedMajor
-			targetMinor = *document.CurrentPublishedMinor + 1
+		if hasPublishedVersion && (targetMajor < publishedMajor || (targetMajor == publishedMajor && targetMinor <= publishedMinor)) {
+			targetMajor = publishedMajor
+			targetMinor = publishedMinor + 1
 		}
 	} else if hasPublishedVersion {
-		// Document has a published version in Probo, and no approval is currently in progress.
-		// Check whether a NEW approval was completed in Google Drive.
 		isNewApproval := false
 		if approvalState.latestApproved != nil {
 			if linkMeta.LastPublishedApprovalID != "" {
@@ -862,21 +894,21 @@ func (s *GoogleDriveService) SyncDocument(
 		}
 
 		if isNewApproval {
+			createOrUpdateVersion = true
 			targetStatus = coredata.DocumentVersionStatusPublished
-			shouldFetchContent = true
 
 			if hasVersionInName {
 				targetMajor, targetMinor = fileMajor, fileMinor
-			} else if activeNonPublished != nil {
-				targetMajor, targetMinor = activeNonPublished.Major, activeNonPublished.Minor
+			} else if pendingApprovalVersion != nil {
+				targetMajor, targetMinor = pendingApprovalVersion.Major, pendingApprovalVersion.Minor
 			} else {
-				targetMajor = *document.CurrentPublishedMajor
-				targetMinor = *document.CurrentPublishedMinor + 1
+				targetMajor = publishedMajor
+				targetMinor = publishedMinor + 1
 			}
 
-			if targetMajor < *document.CurrentPublishedMajor || (targetMajor == *document.CurrentPublishedMajor && targetMinor <= *document.CurrentPublishedMinor) {
-				targetMajor = *document.CurrentPublishedMajor
-				targetMinor = *document.CurrentPublishedMinor + 1
+			if targetMajor < publishedMajor || (targetMajor == publishedMajor && targetMinor <= publishedMinor) {
+				targetMajor = publishedMajor
+				targetMinor = publishedMinor + 1
 			}
 
 			if approvalState.latestApprovedTime != nil {
@@ -888,80 +920,27 @@ func (s *GoogleDriveService) SyncDocument(
 
 			linkMeta.LastPublishedApprovalID = approvalState.latestApproved.ApprovalId
 			linkMeta.LastPublishedApprovalTime = approvalState.latestApprovedTime
-		} else {
-			// No in-progress approval and no new completed approval in Google Drive.
-			// Any modifications made in Google Docs are unapproved draft edits.
-			// Do NOT overwrite the published version; retain the last approved version.
-			shouldFetchContent = false
-
-			if linkMeta.LastPublishedApprovalID == "" && approvalState.latestApproved != nil {
-				linkMeta.LastPublishedApprovalID = approvalState.latestApproved.ApprovalId
-				linkMeta.LastPublishedApprovalTime = approvalState.latestApprovedTime
-			}
-		}
-	} else {
-		// Document was never published in Probo.
-		shouldFetchContent = true
-
-		if approvalState.latestApproved != nil {
-			targetStatus = coredata.DocumentVersionStatusPublished
-			if hasVersionInName {
-				targetMajor, targetMinor = fileMajor, fileMinor
-			} else {
-				targetMajor, targetMinor = 1, 0
-			}
-			if approvalState.latestApprovedTime != nil {
-				publishedAt = approvalState.latestApprovedTime
-			} else {
-				now := time.Now()
-				publishedAt = &now
-			}
+		} else if linkMeta.LastPublishedApprovalID == "" && approvalState.latestApproved != nil {
 			linkMeta.LastPublishedApprovalID = approvalState.latestApproved.ApprovalId
 			linkMeta.LastPublishedApprovalTime = approvalState.latestApprovedTime
+		}
+	} else if approvalState.latestApproved != nil {
+		createOrUpdateVersion = true
+		targetStatus = coredata.DocumentVersionStatusPublished
+
+		if hasVersionInName {
+			targetMajor, targetMinor = fileMajor, fileMinor
 		} else {
-			targetStatus = coredata.DocumentVersionStatusDraft
-			if hasVersionInName {
-				targetMajor, targetMinor = fileMajor, fileMinor
-			} else {
-				targetMajor, targetMinor = 0, 1
-			}
+			targetMajor, targetMinor = 1, 0
 		}
-	}
-
-	if !shouldFetchContent {
-		var resultVersion *coredata.DocumentVersion
-		now := time.Now()
-
-		err = s.svc.pg.WithTx(
-			ctx,
-			func(ctx context.Context, tx pg.Tx) error {
-				if activeNonPublished != nil {
-					if err := activeNonPublished.Delete(ctx, tx, scope); err != nil {
-						return fmt.Errorf("cannot delete superseded active version: %w", err)
-					}
-				}
-
-				externalLink.ExternalURL = f.WebViewLink
-				externalLink.MimeType = &f.MimeType
-				externalLink.LastSyncedAt = now
-				externalLink.Metadata = serializeGoogleDriveLinkMetadata(linkMeta)
-				externalLink.UpdatedAt = now
-				if err := externalLink.Update(ctx, tx, scope); err != nil {
-					return fmt.Errorf("cannot update external link: %w", err)
-				}
-
-				resultVersion = lastPublishedVersion
-				if resultVersion == nil {
-					resultVersion = latestVersion
-				}
-				return nil
-			},
-		)
-		if err != nil {
-			return nil, nil, nil, fmt.Errorf("cannot sync document: %w", err)
+		if approvalState.latestApprovedTime != nil {
+			publishedAt = approvalState.latestApprovedTime
+		} else {
+			now := time.Now()
+			publishedAt = &now
 		}
-
-		return document, resultVersion, externalLink, nil
+		linkMeta.LastPublishedApprovalID = approvalState.latestApproved.ApprovalId
+		linkMeta.LastPublishedApprovalTime = approvalState.latestApprovedTime
 	}
 
 	contentJSON, pdfBytes, err := s.fetchFileContentAndPDF(ctx, driveSvc, f.Id, f.MimeType)
@@ -1005,33 +984,39 @@ func (s *GoogleDriveService) SyncDocument(
 				return fmt.Errorf("cannot insert file record: %w", err)
 			}
 
-			var exactMatch *coredata.DocumentVersion
-			for _, v := range existingVersions {
-				if v.Major == targetMajor && v.Minor == targetMinor {
-					exactMatch = v
-					break
-				}
+			document.Content = contentJSON
+			document.UpdatedAt = now
+
+			if err := s.svc.Documents.collaboration.PutContent(
+				ctx,
+				tx,
+				scope,
+				document.ID,
+				contentJSON,
+			); err != nil {
+				return fmt.Errorf("cannot store synced document collaboration content: %w", err)
+			}
+			if err := document.UpdateContent(ctx, tx, scope); err != nil {
+				return fmt.Errorf("cannot update live document content: %w", err)
 			}
 
-			orientation := coredata.DocumentVersionOrientationPortrait
-			classification := coredata.DocumentClassificationInternal
-			docType := coredata.DocumentTypePolicy
-			if latestVersion != nil {
-				if latestVersion.Orientation != "" {
-					orientation = latestVersion.Orientation
-				}
-				if latestVersion.Classification != "" {
-					classification = latestVersion.Classification
-				}
-				if latestVersion.DocumentType != "" {
-					docType = latestVersion.DocumentType
-				}
+			orientation := document.Orientation
+			if orientation == "" {
+				orientation = coredata.DocumentVersionOrientationPortrait
+			}
+			classification := document.Classification
+			if classification == "" {
+				classification = coredata.DocumentClassificationInternal
+			}
+			docType := document.DocumentType
+			if docType == "" {
+				docType = coredata.DocumentTypePolicy
 			}
 
 			findAvailableMinor := func(major, minor int, excludeID gid.GID) int {
 				used := make(map[int]bool)
 				for _, v := range existingVersions {
-					if (excludeID == (gid.GID{}) || v.ID != excludeID) && v.Major == major {
+					if (excludeID == (gid.GID{}) || v.ID != excludeID) && v.Major == major && v.Status == coredata.DocumentVersionStatusPublished {
 						used[v.Minor] = true
 					}
 				}
@@ -1041,38 +1026,48 @@ func (s *GoogleDriveService) SyncDocument(
 				return minor
 			}
 
-			if targetStatus == coredata.DocumentVersionStatusPublished {
-				if exactMatch != nil {
-					exactMatch.Content = contentJSON
-					exactMatch.FileID = &fileRecord.ID
-					exactMatch.Status = coredata.DocumentVersionStatusPublished
-					if exactMatch.PublishedAt == nil {
-						exactMatch.PublishedAt = publishedAt
+			switch {
+			case createOrUpdateVersion && targetStatus == coredata.DocumentVersionStatusPublished:
+				var exactPublishedMatch *coredata.DocumentVersion
+				for _, v := range existingVersions {
+					if v.Major == targetMajor && v.Minor == targetMinor && v.Status == coredata.DocumentVersionStatusPublished {
+						exactPublishedMatch = v
+						break
 					}
-					exactMatch.UpdatedAt = now
-					if err := exactMatch.Update(ctx, tx, scope); err != nil {
+				}
+
+				if exactPublishedMatch != nil {
+					exactPublishedMatch.Content = contentJSON
+					exactPublishedMatch.FileID = &fileRecord.ID
+					if exactPublishedMatch.PublishedAt == nil {
+						exactPublishedMatch.PublishedAt = publishedAt
+					}
+					exactPublishedMatch.UpdatedAt = now
+					if err := exactPublishedMatch.Update(ctx, tx, scope); err != nil {
 						return fmt.Errorf("cannot update document version: %w", err)
 					}
-					resultVersion = exactMatch
+					resultVersion = exactPublishedMatch
 
-					if activeNonPublished != nil && activeNonPublished.ID != exactMatch.ID {
-						if err := activeNonPublished.Delete(ctx, tx, scope); err != nil {
-							return fmt.Errorf("cannot delete superseded active version: %w", err)
+					if pendingApprovalVersion != nil && pendingApprovalVersion.ID != exactPublishedMatch.ID {
+						if err := pendingApprovalVersion.Delete(ctx, tx, scope); err != nil {
+							return fmt.Errorf("cannot delete superseded pending approval version: %w", err)
 						}
 					}
-				} else if activeNonPublished != nil {
-					activeNonPublished.Major = targetMajor
-					activeNonPublished.Minor = targetMinor
-					activeNonPublished.Status = coredata.DocumentVersionStatusPublished
-					activeNonPublished.PublishedAt = publishedAt
-					activeNonPublished.Content = contentJSON
-					activeNonPublished.FileID = &fileRecord.ID
-					activeNonPublished.UpdatedAt = now
-					if err := activeNonPublished.Update(ctx, tx, scope); err != nil {
+				} else if pendingApprovalVersion != nil {
+					targetMinor = findAvailableMinor(targetMajor, targetMinor, pendingApprovalVersion.ID)
+					pendingApprovalVersion.Major = targetMajor
+					pendingApprovalVersion.Minor = targetMinor
+					pendingApprovalVersion.Status = coredata.DocumentVersionStatusPublished
+					pendingApprovalVersion.PublishedAt = publishedAt
+					pendingApprovalVersion.Content = contentJSON
+					pendingApprovalVersion.FileID = &fileRecord.ID
+					pendingApprovalVersion.UpdatedAt = now
+					if err := pendingApprovalVersion.Update(ctx, tx, scope); err != nil {
 						return fmt.Errorf("cannot update document version: %w", err)
 					}
-					resultVersion = activeNonPublished
+					resultVersion = pendingApprovalVersion
 				} else {
+					targetMinor = findAvailableMinor(targetMajor, targetMinor, gid.GID{})
 					newVersion := &coredata.DocumentVersion{
 						ID:             gid.New(scope.GetTenantID(), coredata.DocumentVersionEntityType),
 						DocumentID:     document.ID,
@@ -1104,27 +1099,25 @@ func (s *GoogleDriveService) SyncDocument(
 				if err := document.Update(ctx, tx, scope); err != nil {
 					return fmt.Errorf("cannot update document: %w", err)
 				}
-			} else {
-				// targetStatus is PENDING_APPROVAL or DRAFT
-				if activeNonPublished != nil && (lastPublishedVersion == nil || activeNonPublished.CreatedAt.After(lastPublishedVersion.CreatedAt)) {
-					targetMinor = findAvailableMinor(targetMajor, targetMinor, activeNonPublished.ID)
-					activeNonPublished.Major = targetMajor
-					activeNonPublished.Minor = targetMinor
-					activeNonPublished.Status = targetStatus
-					activeNonPublished.PublishedAt = nil
-					activeNonPublished.Content = contentJSON
-					activeNonPublished.FileID = &fileRecord.ID
-					activeNonPublished.UpdatedAt = now
-					if err := activeNonPublished.Update(ctx, tx, scope); err != nil {
-						return fmt.Errorf("cannot update active document version: %w", err)
+				if err := s.svc.Documents.emitDocumentEvent(ctx, scope, tx, document.ID, coredata.WebhookEventTypeDocumentVersionPublished, resultVersion, nil, nil, nil); err != nil {
+					return fmt.Errorf("cannot emit document version published webhook: %w", err)
+				}
+
+			case createOrUpdateVersion && targetStatus == coredata.DocumentVersionStatusPendingApproval:
+				if pendingApprovalVersion != nil {
+					targetMinor = findAvailableMinor(targetMajor, targetMinor, pendingApprovalVersion.ID)
+					pendingApprovalVersion.Major = targetMajor
+					pendingApprovalVersion.Minor = targetMinor
+					pendingApprovalVersion.Status = coredata.DocumentVersionStatusPendingApproval
+					pendingApprovalVersion.PublishedAt = nil
+					pendingApprovalVersion.Content = contentJSON
+					pendingApprovalVersion.FileID = &fileRecord.ID
+					pendingApprovalVersion.UpdatedAt = now
+					if err := pendingApprovalVersion.Update(ctx, tx, scope); err != nil {
+						return fmt.Errorf("cannot update pending approval document version: %w", err)
 					}
-					resultVersion = activeNonPublished
+					resultVersion = pendingApprovalVersion
 				} else {
-					if activeNonPublished != nil {
-						if err := activeNonPublished.Delete(ctx, tx, scope); err != nil {
-							return fmt.Errorf("cannot delete superseded active version: %w", err)
-						}
-					}
 					targetMinor = findAvailableMinor(targetMajor, targetMinor, gid.GID{})
 					newVersion := &coredata.DocumentVersion{
 						ID:             gid.New(scope.GetTenantID(), coredata.DocumentVersionEntityType),
@@ -1136,7 +1129,7 @@ func (s *GoogleDriveService) SyncDocument(
 						Orientation:    orientation,
 						Major:          targetMajor,
 						Minor:          targetMinor,
-						Status:         targetStatus,
+						Status:         coredata.DocumentVersionStatusPendingApproval,
 						Content:        contentJSON,
 						FileID:         &fileRecord.ID,
 						Changelog:      "Synced from Google Drive",
@@ -1145,12 +1138,30 @@ func (s *GoogleDriveService) SyncDocument(
 						UpdatedAt:      now,
 					}
 					if err := newVersion.Insert(ctx, tx, scope); err != nil {
-						return fmt.Errorf("cannot insert active document version: %w", err)
+						return fmt.Errorf("cannot insert pending approval document version: %w", err)
 					}
 					resultVersion = newVersion
 				}
+				if err := document.Update(ctx, tx, scope); err != nil {
+					return fmt.Errorf("cannot update document: %w", err)
+				}
+
+			default:
+				if pendingApprovalVersion != nil {
+					if err := pendingApprovalVersion.Delete(ctx, tx, scope); err != nil {
+						return fmt.Errorf("cannot delete superseded pending approval version: %w", err)
+					}
+				}
+				if err := document.Update(ctx, tx, scope); err != nil {
+					return fmt.Errorf("cannot update document: %w", err)
+				}
+				resultVersion = lastPublishedVersion
+				if resultVersion == nil && latestVersion != nil && (pendingApprovalVersion == nil || latestVersion.ID != pendingApprovalVersion.ID) {
+					resultVersion = latestVersion
+				}
 			}
 
+			externalLink.FileID = &fileRecord.ID
 			externalLink.ExternalURL = f.WebViewLink
 			externalLink.MimeType = &f.MimeType
 			externalLink.LastSyncedAt = now
@@ -1167,6 +1178,59 @@ func (s *GoogleDriveService) SyncDocument(
 	}
 
 	return document, resultVersion, externalLink, nil
+}
+
+func (s *GoogleDriveService) ExportLivePDF(
+	ctx context.Context,
+	scope coredata.Scoper,
+	documentID gid.GID,
+) ([]byte, error) {
+	var fileRecord *coredata.File
+
+	err := s.svc.pg.WithConn(
+		ctx,
+		func(ctx context.Context, conn pg.Querier) error {
+			document := &coredata.Document{}
+			if err := document.LoadByID(ctx, conn, scope, documentID); err != nil {
+				return fmt.Errorf("cannot load document: %w", err)
+			}
+
+			externalLink := &coredata.DocumentExternalLink{}
+			if err := externalLink.LoadByDocumentID(ctx, conn, scope, documentID); err != nil {
+				return fmt.Errorf("cannot load document external link: %w", err)
+			}
+
+			fileID := externalLink.FileID
+			if fileID == nil {
+				latestVersion := &coredata.DocumentVersion{}
+				if err := latestVersion.LoadLatestVersion(ctx, conn, scope, documentID); err == nil && latestVersion.FileID != nil {
+					fileID = latestVersion.FileID
+				}
+			}
+
+			if fileID == nil {
+				return coredata.ErrResourceNotFound
+			}
+
+			f := &coredata.File{}
+			if err := f.LoadByID(ctx, conn, scope, *fileID); err != nil {
+				return fmt.Errorf("cannot load stored Google Drive PDF file: %w", err)
+			}
+
+			fileRecord = f
+			return nil
+		},
+	)
+	if err != nil {
+		return nil, err
+	}
+
+	pdfData, err := s.svc.fileManager.GetFileBytes(ctx, fileRecord)
+	if err != nil {
+		return nil, fmt.Errorf("cannot download Google Drive PDF: %w", err)
+	}
+
+	return pdfData, nil
 }
 
 func (s *GoogleDriveService) GetExternalLink(

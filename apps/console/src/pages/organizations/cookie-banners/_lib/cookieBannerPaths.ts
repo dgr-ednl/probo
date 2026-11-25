@@ -38,8 +38,8 @@ export function cookieBannerInstallPath(organizationId: string, cookieBannerId: 
   return `${cookieBannerPath(organizationId, cookieBannerId)}/install`;
 }
 
-export function cookieBannerConfigurePath(organizationId: string, cookieBannerId: string): string {
-  return `${cookieBannerPath(organizationId, cookieBannerId)}/configure`;
+export function cookieBannerSettingsPath(organizationId: string, cookieBannerId: string): string {
+  return `${cookieBannerPath(organizationId, cookieBannerId)}/settings`;
 }
 
 export function cookieBannerTranslationsPath(organizationId: string, cookieBannerId: string): string {
@@ -50,8 +50,24 @@ export function cookieBannerTrackersPath(organizationId: string, cookieBannerId:
   return `${cookieBannerPath(organizationId, cookieBannerId)}/trackers`;
 }
 
+export function cookieBannerNewTrackerPath(organizationId: string, cookieBannerId: string): string {
+  return `${cookieBannerTrackersPath(organizationId, cookieBannerId)}/new`;
+}
+
 export function cookieBannerResourcesPath(organizationId: string, cookieBannerId: string): string {
   return `${cookieBannerPath(organizationId, cookieBannerId)}/resources`;
+}
+
+export function cookieBannerScansPath(organizationId: string, cookieBannerId: string): string {
+  return `${cookieBannerPath(organizationId, cookieBannerId)}/scans`;
+}
+
+export function cookieBannerScanPath(
+  organizationId: string,
+  cookieBannerId: string,
+  scanId: string,
+): string {
+  return `${cookieBannerScansPath(organizationId, cookieBannerId)}/${scanId}`;
 }
 
 export function cookieBannerTrailPath(organizationId: string, cookieBannerId: string): string {

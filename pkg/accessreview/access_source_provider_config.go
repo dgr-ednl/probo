@@ -25,7 +25,7 @@ import (
 	"net/http"
 
 	"go.probo.inc/probo/pkg/accessreview/drivers"
-	"go.probo.inc/probo/pkg/connector"
+	"go.probo.inc/probo/pkg/connectorprotocol"
 	"go.probo.inc/probo/pkg/coredata"
 )
 
@@ -43,13 +43,11 @@ import (
 //
 // SelectedSlug returns the currently-configured org identifier for the
 // connector (empty string if none).
-//
-// NeedsPicker reports whether the picker mutation should surface in the
-// UI; false for 2-auto providers (identifier captured at OAuth/install).
 type providerOrgConfig struct {
 	ListOrgs     func(ctx context.Context, httpClient *http.Client, baseURL string) ([]drivers.Organization, error)
 	SelectedSlug func(c *coredata.Connector) string
-	NeedsPicker  bool
+	// SelectionOptional means the driver still fetches with no selection.
+	SelectionOptional bool
 }
 
 // providerOrgConfigs is the single source of truth that the access-source
@@ -64,7 +62,6 @@ var providerOrgConfigs = map[coredata.ConnectorProvider]providerOrgConfig{
 			s, _ := coredata.ConnectorSettings[coredata.GitHubConnectorSettings](c)
 			return s.Organization
 		},
-		NeedsPicker: true,
 	},
 	coredata.ConnectorProviderSentry: {
 		ListOrgs: drivers.ListSentryOrganizations,
@@ -72,7 +69,7 @@ var providerOrgConfigs = map[coredata.ConnectorProvider]providerOrgConfig{
 			s, _ := coredata.ConnectorSettings[coredata.SentryConnectorSettings](c)
 			return s.OrganizationSlug
 		},
-		NeedsPicker: true,
+		SelectionOptional: true,
 	},
 	coredata.ConnectorProviderGoogleAnalytics: {
 		ListOrgs: drivers.ListGoogleAnalyticsOrganizations,
@@ -80,7 +77,6 @@ var providerOrgConfigs = map[coredata.ConnectorProvider]providerOrgConfig{
 			s, _ := coredata.ConnectorSettings[coredata.GoogleAnalyticsConnectorSettings](c)
 			return s.AccountID
 		},
-		NeedsPicker: true,
 	},
 	coredata.ConnectorProviderGitLab: {
 		ListOrgs: drivers.ListGitLabOrganizations,
@@ -88,7 +84,6 @@ var providerOrgConfigs = map[coredata.ConnectorProvider]providerOrgConfig{
 			s, _ := coredata.ConnectorSettings[coredata.GitLabConnectorSettings](c)
 			return s.GroupID
 		},
-		NeedsPicker: true,
 	},
 	coredata.ConnectorProviderBitbucket: {
 		ListOrgs: drivers.ListBitbucketOrganizations,
@@ -96,7 +91,6 @@ var providerOrgConfigs = map[coredata.ConnectorProvider]providerOrgConfig{
 			s, _ := coredata.ConnectorSettings[coredata.BitbucketConnectorSettings](c)
 			return s.Workspace
 		},
-		NeedsPicker: true,
 	},
 	coredata.ConnectorProviderHeroku: {
 		ListOrgs: drivers.ListHerokuOrganizations,
@@ -104,7 +98,7 @@ var providerOrgConfigs = map[coredata.ConnectorProvider]providerOrgConfig{
 			s, _ := coredata.ConnectorSettings[coredata.HerokuConnectorSettings](c)
 			return s.TeamID
 		},
-		NeedsPicker: true,
+		SelectionOptional: true,
 	},
 	coredata.ConnectorProviderAsana: {
 		ListOrgs: drivers.ListAsanaOrganizations,
@@ -112,7 +106,6 @@ var providerOrgConfigs = map[coredata.ConnectorProvider]providerOrgConfig{
 			s, _ := coredata.ConnectorSettings[coredata.AsanaConnectorSettings](c)
 			return s.WorkspaceGID
 		},
-		NeedsPicker: true,
 	},
 	coredata.ConnectorProviderNetlify: {
 		ListOrgs: drivers.ListNetlifyOrganizations,
@@ -120,7 +113,6 @@ var providerOrgConfigs = map[coredata.ConnectorProvider]providerOrgConfig{
 			s, _ := coredata.ConnectorSettings[coredata.NetlifyConnectorSettings](c)
 			return s.AccountSlug
 		},
-		NeedsPicker: true,
 	},
 	coredata.ConnectorProviderClickUp: {
 		ListOrgs: drivers.ListClickUpOrganizations,
@@ -128,7 +120,6 @@ var providerOrgConfigs = map[coredata.ConnectorProvider]providerOrgConfig{
 			s, _ := coredata.ConnectorSettings[coredata.ClickUpConnectorSettings](c)
 			return s.TeamID
 		},
-		NeedsPicker: true,
 	},
 	coredata.ConnectorProviderCloudflare: {
 		ListOrgs: drivers.ListCloudflareOrganizations,
@@ -136,7 +127,13 @@ var providerOrgConfigs = map[coredata.ConnectorProvider]providerOrgConfig{
 			s, _ := coredata.ConnectorSettings[coredata.CloudflareConnectorSettings](c)
 			return s.AccountID
 		},
-		NeedsPicker: true,
+	},
+	coredata.ConnectorProviderPlanetScale: {
+		ListOrgs: drivers.ListPlanetScaleOrganizations,
+		SelectedSlug: func(c *coredata.Connector) string {
+			s, _ := coredata.ConnectorSettings[coredata.PlanetScaleConnectorSettings](c)
+			return s.Organization
+		},
 	},
 	// DocuSign declares no APIBase, but its Identity host is exactly what
 	// ListDocuSignOrganizations calls, so ListOrgs takes the baseURL
@@ -148,12 +145,11 @@ var providerOrgConfigs = map[coredata.ConnectorProvider]providerOrgConfig{
 			s, _ := coredata.ConnectorSettings[coredata.DocuSignConnectorSettings](c)
 			return s.AccountID
 		},
-		NeedsPicker: true,
 	},
 	// Pattern 2-auto: identifier is captured during the OAuth callback
 	// (subdomain for PagerDuty, teamId or fallback /v2/user.id for
-	// Vercel). No picker UI; NeedsPicker = false. Install-scoped connections
-	// (GitHub App) share a provider entry that has ListOrgs for OAuth; the
+	// Vercel). No picker UI. Install-scoped connections (GitHub App)
+	// share a provider entry that has ListOrgs for OAuth; the
 	// connection's OrganizationSelector capability gates the picker.
 	coredata.ConnectorProviderPagerDuty: {
 		SelectedSlug: func(c *coredata.Connector) string {
@@ -167,8 +163,8 @@ var providerOrgConfigs = map[coredata.ConnectorProvider]providerOrgConfig{
 			return s.TeamID
 		},
 	},
-	// Pattern 2-auto: the API domain is captured during the OAuth
-	// callback from Datadog's `domain` parameter; no picker UI.
+	// Pattern 2-auto: the API domain comes from Datadog's `domain` callback
+	// parameter, or from the site picked on the API-key form; no picker UI.
 	coredata.ConnectorProviderDatadog: {
 		SelectedSlug: func(c *coredata.Connector) string {
 			s, _ := coredata.ConnectorSettings[coredata.DatadogConnectorSettings](c)
@@ -201,7 +197,7 @@ func ProviderSupportsOrganizationPicker(
 		return false
 	}
 
-	return connector.SupportsOrganizationPickerForProtocol(
-		connector.ProtocolType(protocol),
+	return connectorprotocol.SupportsOrganizationPickerForProtocol(
+		connectorprotocol.ProtocolType(protocol),
 	)
 }

@@ -31,7 +31,7 @@ import (
 )
 
 const regenerateMutation = `
-mutation($input: RegenerateSCIMTokenInput!) {
+mutation ScimRegenerateToken($input: RegenerateSCIMTokenInput!) {
   regenerateSCIMToken(input: $input) {
     scimConfiguration {
       id
@@ -99,12 +99,9 @@ func NewCmdRegenerateToken(f *cmdutil.Factory) *cobra.Command {
 				cmdutil.TokenRefreshOption(cfg, host, hc),
 			)
 
-			if flagOrg == "" {
-				flagOrg = hc.Organization
-			}
-
-			if flagOrg == "" {
-				return fmt.Errorf("organization is required; pass --org or set a default with 'prb auth login'")
+			flagOrg, err = cmdutil.ResolveOrganization(flagOrg, hc.Organization)
+			if err != nil {
+				return err
 			}
 
 			data, err := client.Do(
@@ -133,7 +130,7 @@ func NewCmdRegenerateToken(f *cmdutil.Factory) *cobra.Command {
 		},
 	}
 
-	cmd.Flags().StringVar(&flagOrg, "org", "", "Organization ID")
+	cmdutil.AddOrganizationFlag(cmd, &flagOrg, "Organization ID")
 	cmd.Flags().BoolVarP(&flagYes, "yes", "y", false, "Skip confirmation prompt")
 
 	return cmd

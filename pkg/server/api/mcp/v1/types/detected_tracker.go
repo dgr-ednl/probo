@@ -33,16 +33,29 @@ func NewDetectedTracker(dt *coredata.DetectedTracker) *DetectedTracker {
 		source = &s
 	}
 
+	var sameSite *DetectedTrackerSameSite
+
+	if dt.SameSite != nil {
+		s := DetectedTrackerSameSite(string(*dt.SameSite))
+		sameSite = &s
+	}
+
 	return &DetectedTracker{
-		ID:             dt.ID,
-		Identifier:     dt.Identifier,
-		InitiatorURL:   dt.InitiatorURL,
-		CookieDomain:   dt.CookieDomain,
-		HostOnly:       dt.HostOnly,
-		MaxAgeSeconds:  dt.MaxAgeSeconds,
-		Source:         source,
-		LastDetectedAt: dt.LastDetectedAt,
-		CreatedAt:      dt.CreatedAt,
+		ID:            dt.ID,
+		Identifier:    dt.Identifier,
+		InitiatorURL:  dt.InitiatorURL,
+		CookieDomain:  dt.CookieDomain,
+		HostOnly:      dt.HostOnly,
+		MaxAgeSeconds: dt.MaxAgeSeconds,
+		Source:        source,
+		ObservedBy:    DetectedTrackerObservedBy(dt.ObservedBy),
+		ValueSize:     dt.ValueSize,
+		HTTPOnly:      dt.HTTPOnly,
+		Secure:        dt.Secure,
+		SameSite:      sameSite,
+		Partitioned:   dt.Partitioned,
+		SetByURL:      dt.SetByURL,
+		CreatedAt:     dt.CreatedAt,
 	}
 }
 
@@ -65,4 +78,12 @@ func NewListDetectedTrackersOutput(
 		NextCursor:       nextCursor,
 		DetectedTrackers: trackers,
 	}
+}
+
+func NewListScanDetectedTrackersOutput(
+	p *page.Page[*coredata.DetectedTracker, coredata.DetectedTrackerOrderField],
+) ListScanDetectedTrackersOutput {
+	listed := NewListDetectedTrackersOutput(p)
+
+	return ListScanDetectedTrackersOutput(listed)
 }

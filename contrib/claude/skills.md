@@ -1,10 +1,11 @@
 # Agent skills (`packages/skills`)
 
-npm package [`@probo/skills`](../../packages/skills) ships multi-agent
-compliance skills and agent plugin wiring powered by the Probo MCP API. It is an
-[Agent Plugins 1.0.0](https://agent-plugins.org/) package, and also carries
-client-specific manifests for **Claude Code**, **Codex**, **OpenCode**, and
-**Cursor**. See [`COMPATIBILITY.md`](../../packages/skills/COMPATIBILITY.md).
+npm package [`@probo/skills`](../../packages/skills) is an
+[Agent Plugins 1.0.0](https://agent-plugins.org/) package. Compliance
+workflows use the Probo MCP API. `using-prb` tells an agent how to call the
+`prb` CLI and does not use MCP. The package also carries client-specific
+manifests for **Claude Code**, **Codex**, **OpenCode**, and **Cursor**. See
+[`COMPATIBILITY.md`](../../packages/skills/COMPATIBILITY.md).
 
 ## What this package ships
 
@@ -20,12 +21,24 @@ A **skills package** bundling:
 | `agents/` | Optional specialized subagents |
 | `hooks/` | Optional event automation |
 
-Individual capabilities are namespaced under `probo`:
+Individual MCP capabilities are namespaced under `probo`:
 
 - Skills: `/probo:<skill-name>` (e.g. `/probo:open-source-compliance`,
   `/probo:missing-signatures`, `/probo:access-review`)
 - Commands: `/probo:<command-name>` (e.g. `/probo:access-review`,
   `/probo:missing-signatures`)
+
+The CLI skill `using-prb` lives in the same `skills/` directory. Install it
+from the repository pinned to the `@probo/skills` tag matching the installed
+`prb` (see `packages/skills/CHANGELOG.md` for the version):
+
+```bash
+gh skill install getprobo/probo using-prb --pin @probo/skills/vX.Y.Z
+npx skills add "getprobo/probo#@probo/skills/vX.Y.Z" --skill using-prb
+```
+
+`prb` does not embed a copy. Frontmatter `description` says when `using-prb`
+applies and when an MCP workflow applies.
 
 Published to npm as `@probo/skills`. Agent-specific manifests (`.claude-plugin/`,
 `.codex-plugin/`) ship inside the same package.
@@ -113,9 +126,17 @@ Claude Code from starting the OAuth flow.
 
 ## Adding a skill
 
+`using-prb` and the MCP workflows share `skills/`. `using-prb` must not
+require MCP, and an MCP workflow must not assume `prb` is installed.
+Frontmatter `description` is what tells an agent which one applies.
+Skills must be self-contained — npm installs do not include `contrib/claude/`
+from the monorepo.
+
 1. Create `skills/<name>/SKILL.md` with YAML frontmatter (`name` matching the
    directory, `description` under 1024 chars).
-2. Add `references/` for detailed workflow docs loaded on demand.
+2. Add `references/` for detailed workflow docs loaded on demand. Paths inside
+   a skill are relative to that skill, which is how `gh skill` and
+   `npx skills` install them.
 3. Validate and test:
 
 ```bash
@@ -125,9 +146,6 @@ claude --plugin-dir ./packages/skills
 ```
 
 4. Update `packages/skills/CHANGELOG.md` under `## Unreleased`.
-
-Skills must be self-contained — npm installs do not include `contrib/claude/`
-from the monorepo.
 
 ## Adding a command
 

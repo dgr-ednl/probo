@@ -71,9 +71,33 @@ func (m InternalControl) CursorKey(orderBy InternalControlOrderField) page.Curso
 		return page.NewCursorKey(m.ID, m.CreatedAt)
 	case InternalControlOrderFieldName:
 		return page.NewCursorKey(m.ID, m.Name)
+	case InternalControlOrderFieldNextDue:
+		due := internalControlNextDueValue(m.NextEvidenceDue, m.NextTestDue)
+		if due == nil {
+			return page.NewCursorKey(m.ID, nil)
+		}
+
+		return page.NewCursorKey(m.ID, *due)
 	}
 
 	panic(fmt.Sprintf("unsupported order by: %s", orderBy))
+}
+
+func internalControlNextDueValue(evidenceDue *time.Time, testDue *time.Time) *time.Time {
+	switch {
+	case evidenceDue != nil && testDue != nil:
+		if evidenceDue.Before(*testDue) {
+			return evidenceDue
+		}
+
+		return testDue
+	case evidenceDue != nil:
+		return evidenceDue
+	case testDue != nil:
+		return testDue
+	default:
+		return nil
+	}
 }
 
 // AuthorizationAttributes returns the authorization attributes for policy evaluation.
@@ -166,7 +190,11 @@ WITH msrs AS (
 		m.tenant_id,
 		m.search_vector,
 		m.state,
-		m.category
+		m.implementation_status,
+		m.category,
+		m.owner_profile_id,
+		m.next_evidence_due,
+		m.next_test_due
 	FROM
 		internal_controls m
 	INNER JOIN
@@ -183,7 +211,7 @@ WHERE %s
 `
 	q = fmt.Sprintf(q, scope.SQLFragment(), filter.SQLFragment())
 
-	args := pgx.NamedArgs{"risk_id": riskID}
+	args := pgx.StrictNamedArgs{"risk_id": riskID}
 	maps.Copy(args, scope.SQLArguments())
 	maps.Copy(args, filter.SQLArguments())
 
@@ -270,7 +298,7 @@ WHERE %s
 `
 	q = fmt.Sprintf(q, scope.SQLFragment(), filter.SQLFragment(), cursor.SQLFragment())
 
-	args := pgx.NamedArgs{"risk_id": riskID}
+	args := pgx.StrictNamedArgs{"risk_id": riskID}
 	maps.Copy(args, scope.SQLArguments())
 	maps.Copy(args, filter.SQLArguments())
 	maps.Copy(args, cursor.SQLArguments())
@@ -304,7 +332,11 @@ WITH msrs AS (
 		m.tenant_id,
 		m.search_vector,
 		m.state,
-		m.category
+		m.implementation_status,
+		m.category,
+		m.owner_profile_id,
+		m.next_evidence_due,
+		m.next_test_due
 	FROM
 		internal_controls m
 	INNER JOIN
@@ -450,6 +482,7 @@ WITH latest AS (
 		internal_control_id,
 		event_type,
 		name,
+		search_vector,
 		category,
 		state,
 		implementation_status,
@@ -472,6 +505,7 @@ msrs AS (
 		latest.organization_id,
 		latest.category,
 		latest.name,
+		latest.search_vector,
 		CAST(NULL AS text) AS description,
 		latest.state,
 		'' AS reference_id,
@@ -585,8 +619,10 @@ WITH latest AS (
 		internal_control_id,
 		event_type,
 		name,
+		search_vector,
 		category,
-		state
+		state,
+		implementation_status
 	FROM
 		internal_control_events
 	WHERE
@@ -602,8 +638,13 @@ msrs AS (
 		latest.internal_control_id AS id,
 		latest.tenant_id,
 		latest.name,
+		latest.search_vector,
 		latest.category,
-		latest.state
+		latest.state,
+		latest.implementation_status,
+		CAST(NULL AS text) AS owner_profile_id,
+		CAST(NULL AS timestamptz) AS next_evidence_due,
+		CAST(NULL AS timestamptz) AS next_test_due
 	FROM
 		latest
 	WHERE
@@ -651,7 +692,11 @@ WITH mtgtns AS (
 			m.tenant_id,
 			m.search_vector,
 			m.state,
-			m.category
+			m.implementation_status,
+			m.category,
+			m.owner_profile_id,
+			m.next_evidence_due,
+			m.next_test_due
 		FROM
 			internal_controls m
 		INNER JOIN
@@ -668,7 +713,7 @@ WITH mtgtns AS (
 	`
 	q = fmt.Sprintf(q, scope.SQLFragment(), filter.SQLFragment())
 
-	args := pgx.NamedArgs{"control_id": controlID}
+	args := pgx.StrictNamedArgs{"control_id": controlID}
 	maps.Copy(args, scope.SQLArguments())
 	maps.Copy(args, filter.SQLArguments())
 
@@ -755,7 +800,7 @@ WHERE %s
 `
 	q = fmt.Sprintf(q, scope.SQLFragment(), filter.SQLFragment(), cursor.SQLFragment())
 
-	args := pgx.NamedArgs{"control_id": controlID}
+	args := pgx.StrictNamedArgs{"control_id": controlID}
 	maps.Copy(args, scope.SQLArguments())
 	maps.Copy(args, filter.SQLArguments())
 	maps.Copy(args, cursor.SQLArguments())
@@ -794,7 +839,7 @@ WHERE
 `
 	q = fmt.Sprintf(q, scope.SQLFragment(), filter.SQLFragment())
 
-	args := pgx.NamedArgs{"organization_id": organizationID}
+	args := pgx.StrictNamedArgs{"organization_id": organizationID}
 	maps.Copy(args, scope.SQLArguments())
 	maps.Copy(args, filter.SQLArguments())
 
@@ -885,7 +930,7 @@ WHERE
 `
 	q = fmt.Sprintf(q, scope.SQLFragment(), filter.SQLFragment(), cursor.SQLFragment())
 
-	args := pgx.NamedArgs{"organization_id": organizationID}
+	args := pgx.StrictNamedArgs{"organization_id": organizationID}
 	maps.Copy(args, scope.SQLArguments())
 	maps.Copy(args, filter.SQLArguments())
 	maps.Copy(args, cursor.SQLArguments())
@@ -1373,7 +1418,11 @@ WITH mtgtns AS (
 			m.tenant_id,
 			m.search_vector,
 			m.state,
-			m.category
+			m.implementation_status,
+			m.category,
+			m.owner_profile_id,
+			m.next_evidence_due,
+			m.next_test_due
 		FROM
 			internal_controls m
 		INNER JOIN
@@ -1390,7 +1439,7 @@ WITH mtgtns AS (
 	`
 	q = fmt.Sprintf(q, scope.SQLFragment(), filter.SQLFragment())
 
-	args := pgx.NamedArgs{"third_party_id": thirdPartyID}
+	args := pgx.StrictNamedArgs{"third_party_id": thirdPartyID}
 	maps.Copy(args, scope.SQLArguments())
 	maps.Copy(args, filter.SQLArguments())
 
@@ -1477,7 +1526,7 @@ WHERE %s
 `
 	q = fmt.Sprintf(q, scope.SQLFragment(), filter.SQLFragment(), cursor.SQLFragment())
 
-	args := pgx.NamedArgs{"third_party_id": thirdPartyID}
+	args := pgx.StrictNamedArgs{"third_party_id": thirdPartyID}
 	maps.Copy(args, scope.SQLArguments())
 	maps.Copy(args, filter.SQLArguments())
 	maps.Copy(args, cursor.SQLArguments())
@@ -1490,6 +1539,148 @@ WHERE %s
 	internalControls, err := pgx.CollectRows(rows, pgx.RowToAddrOfStructByName[InternalControl])
 	if err != nil {
 		return fmt.Errorf("cannot collect internalControls: %w", err)
+	}
+
+	*m = internalControls
+
+	return nil
+}
+
+func (m *InternalControls) CountByTaskID(
+	ctx context.Context,
+	conn pg.Querier,
+	scope Scoper,
+	taskID gid.GID,
+	filter *InternalControlFilter,
+) (int, error) {
+	q := `
+WITH linked AS (
+		SELECT
+			m.id,
+			m.tenant_id,
+			m.search_vector,
+			m.state,
+			m.implementation_status,
+			m.category,
+			m.owner_profile_id,
+			m.next_evidence_due,
+			m.next_test_due
+		FROM
+			internal_controls m
+		INNER JOIN
+			internal_controls_tasks ict ON m.id = ict.internal_control_id
+		WHERE
+			ict.task_id = @task_id
+	)
+	SELECT
+		COUNT(id)
+	FROM
+		linked
+	WHERE %s
+		AND %s
+	`
+	q = fmt.Sprintf(q, scope.SQLFragment(), filter.SQLFragment())
+
+	args := pgx.StrictNamedArgs{"task_id": taskID}
+	maps.Copy(args, scope.SQLArguments())
+	maps.Copy(args, filter.SQLArguments())
+
+	row := conn.QueryRow(ctx, q, args)
+
+	var count int
+	if err := row.Scan(&count); err != nil {
+		return 0, fmt.Errorf("cannot scan count: %w", err)
+	}
+
+	return count, nil
+}
+
+func (m *InternalControls) LoadByTaskID(
+	ctx context.Context,
+	conn pg.Querier,
+	scope Scoper,
+	taskID gid.GID,
+	cursor *page.Cursor[InternalControlOrderField],
+	filter *InternalControlFilter,
+) error {
+	q := `
+WITH linked AS (
+	SELECT
+		m.id,
+		m.tenant_id,
+		m.organization_id,
+		m.category,
+		m.name,
+		m.description,
+		m.state,
+		m.reference_id,
+		m.code,
+		m.control_type,
+		m.nature,
+		m.operating_mode,
+		m.operating_frequency,
+		m.operating_event,
+		m.evidence_cadence,
+		m.testing_cadence,
+		m.next_evidence_due,
+		m.next_test_due,
+		m.implementation_status,
+		m.owner_profile_id,
+		m.reviewer_profile_id,
+		m.search_vector,
+		m.created_at,
+		m.updated_at
+	FROM
+		internal_controls m
+	INNER JOIN
+		internal_controls_tasks ict ON m.id = ict.internal_control_id
+	WHERE
+		ict.task_id = @task_id
+)
+SELECT
+	id,
+	organization_id,
+	category,
+	name,
+	description,
+	state,
+	reference_id,
+	code,
+	control_type,
+	nature,
+	operating_mode,
+	operating_frequency,
+	operating_event,
+	evidence_cadence,
+	testing_cadence,
+	next_evidence_due,
+	next_test_due,
+	implementation_status,
+	owner_profile_id,
+	reviewer_profile_id,
+	created_at,
+	updated_at
+FROM
+	linked
+WHERE %s
+	AND %s
+	AND %s
+`
+	q = fmt.Sprintf(q, scope.SQLFragment(), filter.SQLFragment(), cursor.SQLFragment())
+
+	args := pgx.StrictNamedArgs{"task_id": taskID}
+	maps.Copy(args, scope.SQLArguments())
+	maps.Copy(args, filter.SQLArguments())
+	maps.Copy(args, cursor.SQLArguments())
+
+	rows, err := conn.Query(ctx, q, args)
+	if err != nil {
+		return fmt.Errorf("cannot query internal controls: %w", err)
+	}
+
+	internalControls, err := pgx.CollectRows(rows, pgx.RowToAddrOfStructByName[InternalControl])
+	if err != nil {
+		return fmt.Errorf("cannot collect internal controls: %w", err)
 	}
 
 	*m = internalControls

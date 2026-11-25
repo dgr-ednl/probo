@@ -21,7 +21,6 @@
 package list
 
 import (
-	"encoding/json"
 	"fmt"
 
 	"github.com/spf13/cobra"
@@ -30,7 +29,7 @@ import (
 )
 
 const listQuery = `
-query($id: ID!, $first: Int, $after: CursorKey, $orderBy: DocumentOrder, $filter: DocumentFilter) {
+query DocumentList($id: ID!, $first: Int, $after: CursorKey, $orderBy: DocumentOrder, $filter: DocumentFilter) {
   node(id: $id) {
     __typename
     ... on Organization {
@@ -39,16 +38,10 @@ query($id: ID!, $first: Int, $after: CursorKey, $orderBy: DocumentOrder, $filter
         edges {
           node {
             id
+            title
             status
-            versions(first: 1) {
-              edges {
-                node {
-                  title
-                  documentType
-                  classification
-                }
-              }
-            }
+            documentType
+            classification
           }
         }
         pageInfo {
@@ -62,23 +55,18 @@ query($id: ID!, $first: Int, $after: CursorKey, $orderBy: DocumentOrder, $filter
 `
 
 type document struct {
-	ID       string `json:"id"`
-	Status   string `json:"status"`
-	Versions struct {
-		Edges []struct {
-			Node struct {
-				Title          string `json:"title"`
-				DocumentType   string `json:"documentType"`
-				Classification string `json:"classification"`
-			} `json:"node"`
-		} `json:"edges"`
-	} `json:"versions"`
+	ID             string `json:"id"`
+	Title          string `json:"title"`
+	Status         string `json:"status"`
+	DocumentType   string `json:"documentType"`
+	Classification string `json:"classification"`
 }
 
 func NewCmdList(f *cmdutil.Factory) *cobra.Command {
 	var (
 		flagOrg            string
 		flagLimit          int
+		flagAfter          string
 		flagOrderBy        string
 		flagOrderDir       string
 		flagQuery          string
@@ -100,29 +88,18 @@ func NewCmdList(f *cmdutil.Factory) *cobra.Command {
 				return err
 			}
 
-			cfg, err := f.Config()
+			if err := cmdutil.ValidateLimit(flagLimit); err != nil {
+				return err
+			}
+
+			client, hc, err := f.GraphQLClient(cmdutil.ConsoleEndpoint)
 			if err != nil {
 				return err
 			}
 
-			host, hc, err := cfg.DefaultHost()
+			flagOrg, err = cmdutil.ResolveOrganization(flagOrg, hc.Organization)
 			if err != nil {
 				return err
-			}
-
-			client := api.NewClient(
-				host,
-				hc.Token,
-				"/api/console/v1/graphql",
-				cfg.HTTPTimeoutDuration(),
-			)
-
-			if flagOrg == "" {
-				flagOrg = hc.Organization
-			}
-
-			if flagOrg == "" {
-				return fmt.Errorf("organization is required; pass --org or set a default with 'prb auth login'")
 			}
 
 			variables := map[string]any{
@@ -134,14 +111,6 @@ func NewCmdList(f *cmdutil.Factory) *cobra.Command {
 					"order-by",
 					flagOrderBy,
 					[]string{"TITLE", "CREATED_AT", "UPDATED_AT", "DOCUMENT_TYPE"},
-				); err != nil {
-					return err
-				}
-
-				if err := cmdutil.ValidateEnum(
-					"order-direction",
-					flagOrderDir,
-					[]string{"ASC", "DESC"},
 				); err != nil {
 					return err
 				}
@@ -213,89 +182,47 @@ func NewCmdList(f *cmdutil.Factory) *cobra.Command {
 				variables["filter"] = filter
 			}
 
-			documents, totalCount, err := api.Paginate(
+			documents, totalCount, nextCursor, err := api.Paginate(
 				client,
 				listQuery,
 				variables,
 				flagLimit,
-				func(data json.RawMessage) (*api.Connection[document], error) {
-					var resp struct {
-						Node *struct {
-							Typename  string                   `json:"__typename"`
-							Documents api.Connection[document] `json:"documents"`
-						} `json:"node"`
-					}
-					if err := json.Unmarshal(data, &resp); err != nil {
-						return nil, err
-					}
-
-					if resp.Node == nil {
-						return nil, fmt.Errorf("organization %s not found", flagOrg)
-					}
-
-					if resp.Node.Typename != "Organization" {
-						return nil, fmt.Errorf("expected Organization node, got %s", resp.Node.Typename)
-					}
-
-					return &resp.Node.Documents, nil
-				},
+				flagAfter,
+				api.NodeConnection[document]("documents", "Organization", fmt.Sprintf("organization %s not found", flagOrg)),
 			)
 			if err != nil {
 				return err
 			}
 
-			if *flagOutput == cmdutil.OutputJSON {
-				return cmdutil.PrintJSON(f.IOStreams.Out, documents)
-			}
-
-			if len(documents) == 0 {
-				_, _ = fmt.Fprintln(f.IOStreams.Out, "No documents found.")
-				return nil
-			}
-
-			rows := make([][]string, 0, len(documents))
-			for _, doc := range documents {
-				title := ""
-				docType := ""
-				classification := ""
-
-				if len(doc.Versions.Edges) > 0 {
-					v := doc.Versions.Edges[0].Node
-					title = v.Title
-					docType = v.DocumentType
-					classification = v.Classification
-				}
-
-				rows = append(rows, []string{
-					doc.ID,
-					title,
-					docType,
-					classification,
-					doc.Status,
-				})
-			}
-
-			t := cmdutil.NewTable("ID", "TITLE", "TYPE", "CLASSIFICATION", "STATUS").Rows(rows...)
-
-			_, _ = fmt.Fprintln(f.IOStreams.Out, t)
-
-			if totalCount > len(documents) {
-				_, _ = fmt.Fprintf(
-					f.IOStreams.ErrOut,
-					"\nShowing %d of %d documents\n",
-					len(documents),
-					totalCount,
-				)
-			}
-
-			return nil
+			return cmdutil.PrintList(
+				f.IOStreams,
+				*flagOutput,
+				documents,
+				totalCount,
+				cmdutil.ListView[document]{
+					Empty:      "No documents found.",
+					Noun:       "documents",
+					NextCursor: nextCursor,
+					Headers:    []string{"ID", "TITLE", "TYPE", "CLASSIFICATION", "STATUS"},
+					Row: func(doc document) ([]string, error) {
+						return []string{
+							doc.ID,
+							doc.Title,
+							doc.DocumentType,
+							doc.Classification,
+							doc.Status,
+						}, nil
+					},
+				},
+			)
 		},
 	}
 
-	cmd.Flags().StringVar(&flagOrg, "org", "", "Organization ID")
+	cmdutil.AddOrganizationFlag(cmd, &flagOrg, "Organization ID")
 	cmd.Flags().IntVarP(&flagLimit, "limit", "L", 30, "Maximum number of documents to list")
+	cmdutil.AddAfterFlag(cmd, &flagAfter)
 	cmd.Flags().StringVar(&flagOrderBy, "order-by", "", "Order by field (TITLE, CREATED_AT, UPDATED_AT, DOCUMENT_TYPE)")
-	cmd.Flags().StringVar(&flagOrderDir, "order-direction", "DESC", "Sort direction (ASC, DESC)")
+	cmdutil.AddOrderDirectionFlag(cmd, &flagOrderDir, "DESC")
 	cmd.Flags().StringVarP(&flagQuery, "query", "q", "", "Search query")
 	cmd.Flags().StringVar(&flagWriteMode, "write-mode", "", "Filter by write mode (AUTHORED, GENERATED)")
 	cmd.Flags().StringVar(&flagDocumentType, "document-type", "", "Filter by document type (OTHER, GOVERNANCE, POLICY, PROCEDURE, PLAN, REGISTER, RECORD, REPORT, TEMPLATE, STATEMENT_OF_APPLICABILITY)")

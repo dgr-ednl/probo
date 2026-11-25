@@ -21,6 +21,9 @@
 package types
 
 import (
+	"encoding/json"
+
+	"go.probo.inc/probo/pkg/cookiebanner"
 	"go.probo.inc/probo/pkg/coredata"
 	"go.probo.inc/probo/pkg/page"
 )
@@ -44,12 +47,133 @@ func NewCookieBanner(b *coredata.CookieBanner, tcfCmpID int) *CookieBanner {
 		CookiePolicyURL:      b.CookiePolicyURL,
 		ConsentExpiryDays:    b.ConsentExpiryDays,
 		ShowBranding:         b.ShowBranding,
+		ForceOptIn:           b.ForceOptIn,
 		Capabilities:         NewCookieBannerCapabilities(b.Capabilities),
 		DefaultLanguage:      b.DefaultLanguage,
 		PublisherCountryCode: b.PublisherCountryCode,
 		TcfCmpID:             tcfCmpID,
 		CreatedAt:            b.CreatedAt,
 		UpdatedAt:            b.UpdatedAt,
+	}
+}
+
+func NewBrowserFamilyCounts(counts []cookiebanner.BrowserFamilyCount) []*BrowserFamilyCount {
+	out := make([]*BrowserFamilyCount, 0, len(counts))
+	for _, count := range counts {
+		out = append(
+			out,
+			&BrowserFamilyCount{
+				Family: count.Family,
+				Count:  count.Count,
+			},
+		)
+	}
+
+	return out
+}
+
+func NewDailyPageLoads(series []cookiebanner.DailyPageLoads) []*DailyPageLoads {
+	out := make([]*DailyPageLoads, 0, len(series))
+	for _, day := range series {
+		out = append(
+			out,
+			&DailyPageLoads{
+				Day:       day.Day,
+				PageLoads: NewBrowserFamilyCounts(day.PageLoads),
+			},
+		)
+	}
+
+	return out
+}
+
+func NewDailyHits(series []cookiebanner.DailyHits) []*DailyHits {
+	out := make([]*DailyHits, 0, len(series))
+	for _, day := range series {
+		out = append(
+			out,
+			&DailyHits{
+				Day:  day.Day,
+				Hits: NewBrowserFamilyCounts(day.Hits),
+			},
+		)
+	}
+
+	return out
+}
+
+func NewCookieBannerScan(scan *coredata.CookieBannerScan) *CookieBannerScan {
+	return &CookieBannerScan{
+		ID:             scan.ID,
+		CookieBannerID: scan.CookieBannerID,
+		State:          scan.State,
+		FailureReason:  scan.FailureReason,
+		Truncated:      scan.Truncated,
+		PagesScanned:   scan.PagesScanned,
+		CookiesFound:   scan.CookiesFound,
+		StorageFound:   scan.StorageFound,
+		ResourcesFound: scan.ResourcesFound,
+		StartedAt:      scan.StartedAt,
+		CompletedAt:    scan.CompletedAt,
+		CreatedAt:      scan.CreatedAt,
+		UpdatedAt:      scan.UpdatedAt,
+		Checkpoint:     decodeCookieBannerScanCheckpoint(scan.Checkpoint),
+	}
+}
+
+func NewListCookieBannerScansOutput(
+	p *page.Page[*coredata.CookieBannerScan, coredata.CookieBannerScanOrderField],
+) ListCookieBannerScansOutput {
+	scans := make([]*CookieBannerScan, 0, len(p.Data))
+	for _, scan := range p.Data {
+		scans = append(scans, NewCookieBannerScan(scan))
+	}
+
+	var nextCursor *page.CursorKey
+
+	if len(p.Data) > 0 {
+		cursorKey := p.Data[len(p.Data)-1].CursorKey(p.Cursor.OrderBy.Field)
+		nextCursor = &cursorKey
+	}
+
+	return ListCookieBannerScansOutput{
+		NextCursor:        nextCursor,
+		CookieBannerScans: scans,
+	}
+}
+
+func decodeCookieBannerScanCheckpoint(raw *json.RawMessage) *CookieBannerScanCheckpoint {
+	decoded, err := cookiebanner.UnmarshalScanCheckpoint(raw)
+	if err != nil || decoded == nil {
+		return nil
+	}
+
+	queue := make([]*CookieBannerScanCheckpointQueueItem, 0, len(decoded.Queue))
+	for _, item := range decoded.Queue {
+		if item.URL == "" {
+			continue
+		}
+
+		queue = append(queue, &CookieBannerScanCheckpointQueueItem{URL: item.URL})
+	}
+
+	visited := decoded.VisitedTemplates
+	if visited == nil {
+		visited = []string{}
+	}
+
+	hosts := decoded.CoveredHosts
+	if hosts == nil {
+		hosts = []string{}
+	}
+
+	return &CookieBannerScanCheckpoint{
+		VisitedTemplates: visited,
+		Queue:            queue,
+		CoveredHosts:     hosts,
+		PagesScanned:     decoded.PagesScanned,
+		ElapsedMs:        int(decoded.ElapsedMS),
+		Truncated:        decoded.Truncated,
 	}
 }
 

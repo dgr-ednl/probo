@@ -48,7 +48,7 @@ func seedTrackerPatternFixture(t *testing.T, ctx context.Context, client *pg.Cli
 	t.Helper()
 
 	tenantID := gid.NewTenantID()
-	scope := coredata.NewScope(tenantID)
+	scope := coredata.NewScope(tenantID, gid.Nil)
 	organizationID := gid.New(tenantID, coredata.OrganizationEntityType)
 	cookieBannerID := gid.New(tenantID, coredata.CookieBannerEntityType)
 	cookieCategoryID := gid.New(tenantID, coredata.CookieCategoryEntityType)
@@ -158,7 +158,6 @@ func seedTrackerPattern(
 		TrackerType:      coredata.TrackerTypeCookie,
 		Pattern:          pattern,
 		MatchType:        matchType,
-		DisplayName:      pattern,
 		Description:      "",
 		MaxAgeSeconds:    &maxAge,
 		Source:           &source,
@@ -247,7 +246,6 @@ func TestTrackerPattern_Update_NotFoundForMissingRow(t *testing.T) {
 		TrackerType:      coredata.TrackerTypeCookie,
 		Pattern:          "*_ghost",
 		MatchType:        coredata.TrackerPatternMatchTypeGlob,
-		DisplayName:      "*_ghost",
 		MaxAgeSeconds:    &maxAge,
 		Source:           &source,
 		CreatedAt:        now,
@@ -289,7 +287,6 @@ func TestResetStaleMappings(t *testing.T) {
 			TrackerType:            coredata.TrackerTypeCookie,
 			Pattern:                pattern,
 			MatchType:              coredata.TrackerPatternMatchTypeExact,
-			DisplayName:            pattern,
 			MaxAgeSeconds:          &maxAge,
 			Source:                 &source,
 			CreatedAt:              old,
@@ -327,7 +324,6 @@ func TestResetStaleMappings(t *testing.T) {
 		TrackerType:      coredata.TrackerTypeCookie,
 		Pattern:          "stale_extension",
 		MatchType:        coredata.TrackerPatternMatchTypeExact,
-		DisplayName:      "stale_extension",
 		MaxAgeSeconds:    &maxAge,
 		Source:           &extSource,
 		CreatedAt:        old,
@@ -427,7 +423,6 @@ func TestRequestMappingForUnmappedByInitiatorDomains(t *testing.T) {
 			TrackerType:            coredata.TrackerTypeCookie,
 			Pattern:                pattern,
 			MatchType:              coredata.TrackerPatternMatchTypeExact,
-			DisplayName:            pattern,
 			MaxAgeSeconds:          &maxAge,
 			Source:                 &src,
 			CreatedAt:              now,
@@ -448,9 +443,9 @@ func TestRequestMappingForUnmappedByInitiatorDomains(t *testing.T) {
 			CookieBannerID:   fx.cookieBannerID,
 			TrackerPatternID: &patternID,
 			TrackerType:      coredata.TrackerTypeCookie,
+			ObservedBy:       coredata.DetectedTrackerObserverSDK,
 			Identifier:       identifier,
 			InitiatorDomain:  &d,
-			LastDetectedAt:   now,
 			CreatedAt:        now,
 			UpdatedAt:        now,
 		}
@@ -548,7 +543,6 @@ func TestTrackerPatterns_LoadByCookieBannerID_SourceOrder(t *testing.T) {
 		TrackerType:      coredata.TrackerTypeCookie,
 		Pattern:          "unsourced",
 		MatchType:        coredata.TrackerPatternMatchTypeExact,
-		DisplayName:      "unsourced",
 		MaxAgeSeconds:    &maxAge,
 		CreatedAt:        now,
 		UpdatedAt:        now,

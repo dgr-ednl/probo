@@ -68,9 +68,10 @@
     "errors": { "deleteTracker": "Failed to delete tracker", "moveCookie": "Failed to move cookie", "updateCookie": "Failed to update cookie" },
     "deleteConfirmation": "Are you sure you want to delete \"{{name}}\"?",
     "dialogs": { "deleteTitle": "Delete tracker" },
-    "actions": { "include": "Include", "exclude": "Exclude", "delete": "Delete", "cancel": "Cancel", "more": "More actions", "description": "Show description" },
+    "actions": { "include": "Include", "exclude": "Exclude", "delete": "Delete", "cancel": "Cancel", "more": "More actions", "description": "Show description", "sourceBanner": "Show source banner" },
     "types": { "cookie": "Cookie", "cookieShort": "C", "localStorage": "localStorage", "localStorageShort": "LS", "sessionStorage": "sessionStorage", "sessionStorageShort": "SS", "indexedDb": "IndexedDB", "indexedDbShort": "IDB", "cacheStorage": "Cache storage", "cacheStorageShort": "CS" },
     "sources": { "script": "Script", "preExisting": "Pre-existing", "http": "HTTP", "extension": "Extension" },
+    "sourceVia": "via {{origin}}",
     "duration": { "session": "Session", "persistent": "Persistent" }
   },
   "trackerProperties": {
@@ -89,40 +90,56 @@
   },
   "detectedTrackersSection": {
     "title": "Detections",
-    "columns": { "identifier": "Identifier", "domain": "Domain", "initiatorUrl": "Initiator URL", "maxAge": "Max age (seconds)", "source": "Source", "detectionTime": "Detection time" },
+    "columns": { "identifier": "Identifier", "domain": "Domain", "initiatorUrl": "Initiator URL", "maxAge": "Max age (seconds)", "source": "Source", "seenBy": "Seen by", "firstSeen": "First seen" },
     "empty": "No detections for this tracker yet.",
-    "sort": { "initiatorUrl": "Sort by initiator URL", "detectionTime": "Sort by detection time" },
+    "sort": { "initiatorUrl": "Sort by initiator URL", "firstSeen": "Sort by first seen" },
     "actions": { "showMore": "Show more" },
-    "summary_one": "{{count}} detection · Last matched {{date}}",
-    "summary_other": "{{count}} detections · Last matched {{date}}",
-    "summaryNever_one": "{{count}} detection · Not matched yet",
-    "summaryNever_other": "{{count}} detections · Not matched yet"
+    "promotedNote": "These detections are from this banner. The {{source}} source was observed on {{origin}}.",
+    "summary_one": "{{count}} detection",
+    "summary_other": "{{count}} detections"
   },
   "moveToCategorySelect": { "empty": "No categories" },
+  "observers": { "sdk": "Visitors", "scanner": "Scan" },
   "detectedTrackerRow": {
     "hostOnly": "Host-only",
-    "duration": { "second_one": "{{count}} second", "second_other": "{{count}} seconds" }
+    "duration": { "second_one": "{{count}} second", "second_other": "{{count}} seconds" },
+    "details": {
+      "label": "Cookie details",
+      "httpOnly": "HttpOnly",
+      "secure": "Secure",
+      "sameSite": "SameSite",
+      "sameSiteStrict": "Strict",
+      "sameSiteLax": "Lax",
+      "sameSiteNone": "None",
+      "partitioned": "Partitioned",
+      "setBy": "Set by",
+      "valueSize": "Value size",
+      "yes": "Yes",
+      "no": "No",
+      "bytes_one": "{{count}} byte",
+      "bytes_other": "{{count}} bytes"
+    }
   },
   "trackersPage": {
     "title": "Trackers",
     "description": "Trackers detected by this banner and the category each one belongs to.",
-    "filters": { "search": "Search by name or description...", "allThirdParties": "All third parties", "allCategories": "All categories", "source": "Source", "type": "Type", "category": "Category", "thirdParty": "Third party" },
+    "filters": { "search": "Search by name or description...", "allThirdParties": "All third parties", "allCategories": "All categories", "allObservers": "Any observer", "source": "Source", "type": "Type", "category": "Category", "thirdParty": "Third party", "observedBy": "Seen by", "selectedCount": "{{count}} selected" },
     "types": { "all": "All types", "cookie": "Cookie", "localStorage": "localStorage", "sessionStorage": "sessionStorage", "indexedDb": "IndexedDB", "cacheStorage": "Cache storage" },
     "sources": { "all": "All sources", "script": "Script", "preExisting": "Pre-existing", "http": "HTTP", "extension": "Extension" },
-    "columns": { "name": "Name", "attribution": "Attribution", "source": "Source", "category": "Category", "maxAge": "Max age", "lastMatched": "Last matched" },
-    "sort": { "name": "Sort by name", "source": "Sort by source", "lastMatched": "Sort by last matched" },
-    "actions": { "previous": "Previous", "next": "Next" },
-    "views": { "onBanner": "On banner", "allDetected": "All detected", "ariaLabel": "Tracker list view" },
-    "empty": { "title": "No trackers", "description": "No trackers have been detected yet. They will appear here when detected.", "onBanner": "No categorized trackers are shown on the banner." },
+    "columns": { "name": "Name", "attribution": "Attribution", "source": "Source", "seenBy": "Seen by", "category": "Category", "hits": "Hits", "hitsHint": "Hits over last 30 days" },
+    "sort": { "name": "Sort by name", "source": "Sort by source" },
+    "actions": { "previous": "Previous", "next": "Next", "new": "New tracker" },
+    "views": { "categorised": "Categorised", "uncategorised": "Uncategorised", "sdk": "From visitors", "scan": "From scan", "all": "All trackers", "ariaLabel": "Tracker list view" },
+    "empty": { "title": "No trackers", "description": "No trackers have been detected yet. They will appear here when detected.", "categorised": "No categorised trackers are shown on the banner.", "uncategorised": "No uncategorised trackers.", "sdk": "No trackers have been reported by visitors yet.", "scan": "No trackers have been found by a scan yet." },
     "emptyFiltered": "No matching trackers"
   },
   "installPage": {
     "title": "Install",
     "description": "Add this snippet to your site so the banner can load and record consent."
   },
-  "configurePage": {
-    "title": "Configure",
-    "description": "Settings, categories, and theme for this cookie banner."
+  "settingsPage": {
+    "title": "Settings",
+    "description": "Settings and categories for this cookie banner."
   },
   "bannerLifecycleSection": {
     "title": "Banner Status",
@@ -148,6 +165,8 @@
       "defaultLanguage": "Default language",
       "publisherCountryCode": "Publisher country",
       "publisherCountryCodeHelp": "IAB TCF country of establishment (ISO 3166-1 alpha-2). Use AA if unspecified.",
+      "forceOptIn": "Force opt-in",
+      "forceOptInHelp": "Show the opt-in banner to every visitor, including in opt-out and notice jurisdictions.",
       "resourceReportingEnabled": "Resource reporting",
       "resourceReportingEnabledHelp": "When enabled, the banner SDK detects and reports third-party scripts, iframes, and other resources."
     },
@@ -167,11 +186,54 @@
     "description": "Scripts, iframes, and other resources detected by this banner.",
     "filters": { "search": "Search by origin or path...", "type": "Type" },
     "types": { "all": "All types", "script": "Script", "iframe": "Iframe", "image": "Image", "stylesheet": "Stylesheet", "font": "Font", "beacon": "Beacon", "fetch": "Fetch", "media": "Media", "serviceWorker": "Service worker" },
-    "columns": { "type": "Type", "origin": "Origin", "path": "Path", "category": "Category", "lastDetected": "Last detected" },
-    "sort": { "origin": "Sort by origin", "lastDetected": "Sort by last detected" },
+    "columns": { "type": "Type", "origin": "Origin", "path": "Path", "category": "Category" },
+    "sort": { "origin": "Sort by origin" },
     "actions": { "previous": "Previous", "next": "Next" },
     "empty": { "title": "No uncategorised resources", "description": "All detected resources have been categorised. New resources will appear here when detected." },
     "emptyFiltered": "No matching resources"
+  },
+  "scansPage": {
+    "title": "Scans",
+    "description": "Crawls queued for this banner. One scan can be active at a time.",
+    "filters": { "state": "State" },
+    "states": { "any": "Any state", "pending": "Queued", "running": "Running", "paused": "Paused", "completed": "Completed", "failed": "Failed" },
+    "columns": { "requested": "Requested", "state": "State", "started": "Started", "finished": "Finished", "pages": "Pages", "cookies": "Cookies", "storage": "Storage", "resources": "Resources" },
+    "sort": { "requested": "Sort by requested date" },
+    "badges": { "truncated": "Truncated", "truncatedHint": "This scan stopped early. A scan visits at most {{count}} pages, and it also stops when time runs out or enough items are recorded. The pages are chosen carefully so the sample still covers the site." },
+    "actions": { "scan": "Scan", "previous": "Previous", "next": "Next" },
+    "empty": { "title": "No scans", "description": "Start a scan to crawl the site and detect trackers." },
+    "emptyFiltered": "No matching scans",
+    "messages": { "requested": "Scan queued" },
+    "errors": { "request": "Could not start the scan" }
+  },
+  "scanPage": {
+    "actions": { "back": "Scans" },
+    "counts": { "ariaLabel": "Scan results", "pages": "Pages", "cookies": "Cookies", "storage": "Storage", "resources": "Resources" },
+    "timeline": { "title": "Lifecycle", "queued": "Queued", "started": "Started", "finished": "Finished", "totalElapsed": "Total elapsed", "queueTime": "Queue time", "runningTime": "Running time" },
+    "findings": { "truncated": "This scan stopped early. A scan visits at most {{count}} pages, and it also stops when time runs out or enough items are recorded. The pages are chosen carefully so the sample still covers the site.", "page": "Page", "scanned": "Scanned", "showMore": "Show more", "pagesEmpty": "No pages recorded", "pagesNoCheckpoint": "No pages recorded yet", "pagesFilteredEmpty": "No matching pages", "pagesFilter": { "ariaLabel": "Pages", "all": "All", "scanned": "Scanned", "notScanned": "Not scanned" }, "cookiesEmpty": "No cookies recorded", "storageEmpty": "No storage recorded", "resourcesEmpty": "No resources recorded" },
+    "checkpoint": {
+      "title": "Latest checkpoint",
+      "elapsed": "Elapsed",
+      "elapsedValue": "{{seconds}} s",
+      "pagesScanned": "Pages scanned",
+      "visited": "Visited pages",
+      "queue": "Remaining queue",
+      "hosts": "Covered hosts",
+      "truncated": "Truncated",
+      "yes": "Yes",
+      "no": "No",
+      "empty": "None"
+    },
+    "failure": {
+      "unknown": "The scan failed.",
+      "unreachable": "The site was unreachable.",
+      "blocked": "The site blocked the scan.",
+      "noPagesLoaded": "No pages loaded.",
+      "interrupted": "The scan was interrupted.",
+      "internal": "The scan failed because of an internal error.",
+      "bannerNotInstalled": "The banner is not installed on the site.",
+      "differentBanner": "The site is running a different banner."
+    }
   },
   "categoryList": {
     "title": "Categories",
@@ -275,7 +337,7 @@
       "deactivatedDraft": "This banner is deactivated and is not shown to visitors. This version has unpublished changes.",
       "draft": "This version has unpublished changes.",
       "published": "This version is published and live.",
-      "publishedUnknown": "This banner is published and live."
+      "unpublished": "This banner has not been published yet."
     },
     "messages": { "copiedTitle": "Copied", "activated": "Banner activated", "deactivated": "Banner deactivated", "published": "Version published", "idCopied": "Banner ID copied to clipboard", "deleted": "Cookie banner deleted successfully" },
     "errors": { "title": "Error", "activate": "Failed to activate", "deactivate": "Failed to deactivate", "publish": "Failed to publish", "delete": "Failed to delete cookie banner", "copy": "Failed to copy banner ID" },
@@ -283,6 +345,34 @@
     "dialogs": { "deleteTitle": "Delete cookie banner" },
     "status": { "active": "Active", "inactive": "Inactive" },
     "actions": { "publish": "Publish changes", "activate": "Activate", "deactivate": "Deactivate", "delete": "Delete", "cancel": "Cancel", "copyId": "Copy banner ID" }
+  },
+  "overview": {
+    "title": "Overview",
+    "description": "Page loads over the last 30 days.",
+    "chart": {
+      "title": "Page loads",
+      "total": "Total",
+      "empty": {
+        "title": "No page loads yet",
+        "description": "Visits from the last 30 days will appear here."
+      }
+    }
+  },
+  "trackerHits": {
+    "chart": "Hits",
+    "empty": {
+      "title": "No hits yet",
+      "description": "Hits from the last 30 days will appear here."
+    }
+  },
+  "trackerDiscovery": {
+    "families": {
+      "chrome": "Chrome",
+      "edge": "Edge",
+      "firefox": "Firefox",
+      "safari": "Safari",
+      "other": "Other"
+    }
   },
   "cookieBannersIndex": {
     "empty": {
@@ -304,6 +394,30 @@
       "consentExpiryDays": "Consent expiry (days)"
     },
     "actions": { "creating": "Creating...", "create": "Create banner" }
+  },
+  "newTrackerPatternPage": {
+    "pageTitle": "New tracker",
+    "title": "Create tracker",
+    "description": "Add a tracker pattern and assign it to a category on this banner.",
+    "messages": { "created": "Tracker created" },
+    "errors": {
+      "title": "Error",
+      "create": "Failed to create tracker",
+      "patternStars": "A pattern can contain at most one *.",
+      "category": "Select a category",
+      "maxAge": "Enter a valid duration greater than zero."
+    },
+    "fields": {
+      "pattern": "Pattern",
+      "patternPlaceholder": "_ga*",
+      "patternHelp": "One * matches any text in that position.",
+      "trackerType": "Type",
+      "category": "Category",
+      "categoryPlaceholder": "Select a category",
+      "description": "Description",
+      "descriptionPlaceholder": "Description"
+    },
+    "actions": { "create": "Create tracker", "cancel": "Cancel" }
   },
   "tcfPage": {
     "title": "TCF vendors",

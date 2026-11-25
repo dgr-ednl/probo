@@ -1,9 +1,5 @@
-enum DocumentVersionStatus
+ enum DocumentVersionStatus
     @goModel(model: "go.probo.inc/probo/pkg/coredata.DocumentVersionStatus") {
-    DRAFT
-        @goEnum(
-            value: "go.probo.inc/probo/pkg/coredata.DocumentVersionStatusDraft"
-        )
     PENDING_APPROVAL
         @goEnum(
             value: "go.probo.inc/probo/pkg/coredata.DocumentVersionStatusPendingApproval"
@@ -11,6 +7,14 @@ enum DocumentVersionStatus
     PUBLISHED
         @goEnum(
             value: "go.probo.inc/probo/pkg/coredata.DocumentVersionStatusPublished"
+        )
+    REJECTED
+        @goEnum(
+            value: "go.probo.inc/probo/pkg/coredata.DocumentVersionStatusRejected"
+        )
+    VOIDED
+        @goEnum(
+            value: "go.probo.inc/probo/pkg/coredata.DocumentVersionStatusVoided"
         )
 }
 
@@ -279,6 +283,11 @@ input DocumentVersionApprovalDecisionOrder {
 
 type Document implements Node {
     id: ID!
+    title: String!
+    classification: DocumentClassification!
+    documentType: DocumentType!
+    orientation: DocumentVersionOrientation!
+    content: DocumentContent! @goField(forceResolver: true)
     currentPublishedMajor: Int
     currentPublishedMinor: Int
     alias: String @goField(forceResolver: true)
@@ -286,6 +295,7 @@ type Document implements Node {
     compliancePortalDocument(
         compliancePortalId: ID!
     ): CompliancePortalDocument @goField(forceResolver: true)
+    employeePortalDocument: EmployeePortalDocument @goField(forceResolver: true)
     compliancePortalDocumentAccess(
         compliancePortalAccessId: ID!
     ): CompliancePortalDocumentAccess @goField(forceResolver: true)
@@ -299,6 +309,24 @@ type Document implements Node {
         filter: DocumentVersionFilter
     ): DocumentVersionConnection! @goField(forceResolver: true)
 
+    commentThreads(
+        first: Int
+        after: CursorKey
+        last: Int
+        before: CursorKey
+        orderBy: DocumentCommentThreadOrder
+        filter: DocumentCommentThreadFilter
+    ): DocumentCommentThreadConnection! @goField(forceResolver: true)
+
+    suggestions(
+        first: Int
+        after: CursorKey
+        last: Int
+        before: CursorKey
+        orderBy: DocumentSuggestionOrder
+        filter: DocumentSuggestionFilter
+    ): DocumentSuggestionConnection! @goField(forceResolver: true)
+
     controls(
         first: Int
         after: CursorKey
@@ -309,6 +337,16 @@ type Document implements Node {
     ): ControlConnection! @goField(forceResolver: true)
 
     defaultApprovers: [Profile!]! @goField(forceResolver: true)
+
+    history(
+        first: Int
+        after: CursorKey
+        last: Int
+        before: CursorKey
+        orderBy: DocumentRevisionOrder
+    ): DocumentRevisionConnection! @goField(forceResolver: true)
+
+    revision(id: ID!): DocumentRevision! @goField(forceResolver: true)
 
     writeMode: DocumentWriteMode!
     status: DocumentStatus!
@@ -321,13 +359,27 @@ type Document implements Node {
     permission(action: String!): Boolean! @goField(forceResolver: true)
 }
 
+type DocumentContent
+    @goModel(
+        model: "go.probo.inc/probo/pkg/server/api/console/v1/types.DocumentContent"
+    ) {
+    """
+    Stored ProseMirror document JSON.
+    """
+    prosemirror: String! @goField(forceResolver: true)
+    """
+    Markdown rendition. Computed only when selected.
+    """
+    markdown: String! @goField(forceResolver: true)
+}
+
 type DocumentVersion implements Node {
     id: ID!
     document: Document! @goField(forceResolver: true)
     status: DocumentVersionStatus!
     major: Int!
     minor: Int!
-    content: String!
+    content: DocumentContent!
     changelog: String!
     title: String!
     classification: DocumentClassification!
@@ -365,6 +417,83 @@ type DocumentVersion implements Node {
     updatedAt: Datetime!
 
     permission(action: String!): Boolean! @goField(forceResolver: true)
+}
+
+enum DocumentRevisionOrderField
+    @goModel(
+        model: "go.probo.inc/probo/pkg/collaboration.DocumentRevisionOrderField"
+    ) {
+    ENDED_AT
+        @goEnum(
+            value: "go.probo.inc/probo/pkg/collaboration.DocumentRevisionOrderFieldEndedAt"
+        )
+}
+
+input DocumentRevisionOrder {
+    field: DocumentRevisionOrderField!
+    direction: OrderDirection!
+}
+
+type DocumentRevision
+    @goModel(
+        model: "go.probo.inc/probo/pkg/server/api/console/v1/types.DocumentRevision"
+    ) {
+    id: ID!
+    heads: [String!]!
+    previousHeads: [String!]!
+    actorID: String!
+    authorName: String
+    author: Profile @goField(forceResolver: true)
+    startedAt: Datetime!
+    endedAt: Datetime!
+    changeCount: Int!
+    snapshot: DocumentHistorySnapshot! @goField(forceResolver: true)
+}
+
+type DocumentRevisionConnection
+    @goModel(
+        model: "go.probo.inc/probo/pkg/server/api/console/v1/types.DocumentRevisionConnection"
+    ) {
+    totalCount: Int! @goField(forceResolver: true)
+    edges: [DocumentRevisionEdge!]!
+    pageInfo: PageInfo!
+}
+
+type DocumentRevisionEdge {
+    cursor: CursorKey!
+    node: DocumentRevision!
+}
+
+enum DocumentHistoryHighlightKind
+    @goModel(
+        model: "go.probo.inc/probo/pkg/collaboration.DocumentHistoryHighlightKind"
+    ) {
+    INSERT
+        @goEnum(
+            value: "go.probo.inc/probo/pkg/collaboration.DocumentHistoryHighlightKindInsert"
+        )
+    DELETE
+        @goEnum(
+            value: "go.probo.inc/probo/pkg/collaboration.DocumentHistoryHighlightKindDelete"
+        )
+}
+
+type DocumentHistoryHighlight
+    @goModel(
+        model: "go.probo.inc/probo/pkg/server/api/console/v1/types.DocumentHistoryHighlight"
+    ) {
+    kind: DocumentHistoryHighlightKind!
+    from: Int!
+    to: Int!
+    text: String!
+}
+
+type DocumentHistorySnapshot
+    @goModel(
+        model: "go.probo.inc/probo/pkg/server/api/console/v1/types.DocumentHistorySnapshot"
+    ) {
+    content: DocumentContent!
+    highlights: [DocumentHistoryHighlight!]!
 }
 
 type DocumentVersionSignature implements Node {
@@ -556,14 +685,7 @@ type EmployeeDocumentVersionEdge
 
 extend type Mutation {
     createDocument(input: CreateDocumentInput!): CreateDocumentPayload!
-    linkGoogleDriveDocument(
-        input: LinkGoogleDriveDocumentInput!
-    ): LinkGoogleDriveDocumentPayload!
-    syncGoogleDriveDocument(
-        input: SyncGoogleDriveDocumentInput!
-    ): SyncGoogleDriveDocumentPayload!
     updateDocument(input: UpdateDocumentInput!): UpdateDocumentPayload!
-    deleteDocumentDraft(input: DeleteDocumentDraftInput!): DeleteDocumentDraftPayload!
     archiveDocument(input: ArchiveDocumentInput!): ArchiveDocumentPayload!
     unarchiveDocument(input: UnarchiveDocumentInput!): UnarchiveDocumentPayload!
     deleteDocument(input: DeleteDocumentInput!): DeleteDocumentPayload!
@@ -608,6 +730,27 @@ extend type Mutation {
     exportEmployeeDocumentVersionPDF(
         input: ExportEmployeeDocumentVersionPDFInput!
     ): ExportEmployeeDocumentVersionPDFPayload!
+    restoreDocumentHistory(
+        input: RestoreDocumentHistoryInput!
+    ): RestoreDocumentHistoryPayload!
+    linkGoogleDriveDocument(
+        input: LinkGoogleDriveDocumentInput!
+    ): LinkGoogleDriveDocumentPayload!
+    syncGoogleDriveDocument(
+        input: SyncGoogleDriveDocumentInput!
+    ): SyncGoogleDriveDocumentPayload!
+    exportGoogleDriveDocumentPDF(
+        input: ExportGoogleDriveDocumentPDFInput!
+    ): ExportGoogleDriveDocumentPDFPayload!
+}
+
+input RestoreDocumentHistoryInput {
+    documentId: ID!
+    heads: [String!]!
+}
+
+type RestoreDocumentHistoryPayload {
+    document: Document!
 }
 
 input CreateDocumentInput {
@@ -626,10 +769,6 @@ input UpdateDocumentInput {
     classification: DocumentClassification
     documentType: DocumentType
     defaultApproverIds: [ID!]
-}
-
-input DeleteDocumentDraftInput {
-    documentId: ID!
 }
 
 input ArchiveDocumentInput {
@@ -723,17 +862,13 @@ input RejectDocumentVersionInput {
 
 type CreateDocumentPayload {
     documentEdge: DocumentEdge!
-    documentVersionEdge: DocumentVersionEdge!
+    documentVersionEdge: DocumentVersionEdge
 }
 
 type UpdateDocumentPayload {
     document: Document!
     documentVersion: DocumentVersion
     documentVersionEdge: DocumentVersionEdge
-}
-
-type DeleteDocumentDraftPayload {
-    document: Document!
 }
 
 type ArchiveDocumentPayload {
@@ -842,6 +977,9 @@ input LinkGoogleDriveDocumentInput {
     connectorId: ID!
     fileId: String!
     title: String
+    documentType: DocumentType
+    classification: DocumentClassification
+    defaultApproverIds: [ID!]
 }
 
 type LinkGoogleDriveDocumentPayload {
@@ -857,4 +995,12 @@ type SyncGoogleDriveDocumentPayload {
     document: Document!
     documentVersion: DocumentVersion
     documentVersionEdge: DocumentVersionEdge
+}
+
+input ExportGoogleDriveDocumentPDFInput {
+    documentId: ID!
+}
+
+type ExportGoogleDriveDocumentPDFPayload {
+    data: String!
 }

@@ -84,7 +84,7 @@ func windowsDiskEncryption(ctx context.Context) Result {
 }
 
 // windowsScreenLockMachineScript reads every machine-wide lock source in one
-// invocation. Three separate calls would cost up to 30s against a 25s
+// invocation. Three separate calls would cost up to 3m against a 150s
 // per-check budget. Each source applies to all users and needs no loaded user
 // hive.
 const windowsScreenLockMachineScript = `` +
@@ -387,11 +387,14 @@ func windowsPasswordPolicy(ctx context.Context) Result {
 	}
 
 	ev["min_password_length"] = minLen
-	if minLen > 0 {
+	switch windowsPasswordPolicyVerdict(minLen, true) {
+	case StatusUnknown:
+		return unknown(ev)
+	case StatusPass:
 		return pass(ev)
+	default:
+		return fail(ev)
 	}
-
-	return fail(ev)
 }
 
 func windowsMalwareProtection(ctx context.Context) Result {

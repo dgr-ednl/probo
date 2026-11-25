@@ -21,7 +21,6 @@
 package list
 
 import (
-	"encoding/json"
 	"fmt"
 	"strings"
 
@@ -31,7 +30,7 @@ import (
 )
 
 const listQuery = `
-query(
+query AccessReviewEntryList(
   $id: ID!,
   $first: Int,
   $after: CursorKey,
@@ -83,7 +82,7 @@ query(
 `
 
 const listBySourceQuery = `
-query(
+query AccessReviewEntryListBySource(
   $id: ID!,
   $first: Int,
   $after: CursorKey,
@@ -160,6 +159,7 @@ type entryNode struct {
 func NewCmdList(f *cmdutil.Factory) *cobra.Command {
 	var (
 		flagLimit            int
+		flagAfter            string
 		flagOrderBy          string
 		flagOrderDir         string
 		flagCampaignSourceID string
@@ -173,9 +173,10 @@ func NewCmdList(f *cmdutil.Factory) *cobra.Command {
 	)
 
 	cmd := &cobra.Command{
-		Use:   "list [<campaign-id>]",
-		Short: "List access entries for a campaign or campaign source",
-		Args:  cobra.MaximumNArgs(1),
+		Use:     "list [<campaign-id>]",
+		Short:   "List access entries for a campaign or campaign source",
+		Aliases: []string{"ls"},
+		Args:    cobra.MaximumNArgs(1),
 		Example: `  # List all entries for a campaign
   prb access-review entry list <campaign-id>
 
@@ -192,27 +193,18 @@ func NewCmdList(f *cmdutil.Factory) *cobra.Command {
 				return err
 			}
 
+			if err := cmdutil.ValidateLimit(flagLimit); err != nil {
+				return err
+			}
+
 			if flagCampaignSourceID == "" && len(args) == 0 {
 				return fmt.Errorf("campaign ID is required when --source-id is not set")
 			}
 
-			cfg, err := f.Config()
+			client, _, err := f.GraphQLClient(cmdutil.ConsoleEndpoint)
 			if err != nil {
 				return err
 			}
-
-			host, hc, err := cfg.DefaultHost()
-			if err != nil {
-				return err
-			}
-
-			client := api.NewClient(
-				host,
-				hc.Token,
-				"/api/console/v1/graphql",
-				cfg.HTTPTimeoutDuration(),
-				cmdutil.TokenRefreshOption(cfg, host, hc),
-			)
 
 			variables := map[string]any{}
 
@@ -222,10 +214,6 @@ func NewCmdList(f *cmdutil.Factory) *cobra.Command {
 
 			if flagCampaignSourceID != "" {
 				variables["id"] = flagCampaignSourceID
-			}
-
-			if err := cmdutil.ValidateEnum("order-direction", flagOrderDir, []string{"ASC", "DESC"}); err != nil {
-				return err
 			}
 
 			if flagOrderBy != "" {
@@ -316,104 +304,73 @@ func NewCmdList(f *cmdutil.Factory) *cobra.Command {
 				notFoundLabel = "campaign source"
 			}
 
-			entries, totalCount, err := api.Paginate(
+			entries, totalCount, nextCursor, err := api.Paginate(
 				client,
 				query,
 				variables,
 				flagLimit,
-				func(data json.RawMessage) (*api.Connection[entryNode], error) {
-					var resp struct {
-						Node *struct {
-							Typename string                    `json:"__typename"`
-							Entries  api.Connection[entryNode] `json:"entries"`
-						} `json:"node"`
-					}
-					if err := json.Unmarshal(data, &resp); err != nil {
-						return nil, err
-					}
-
-					if resp.Node == nil {
-						return nil, fmt.Errorf("%s %s not found", notFoundLabel, variables["id"])
-					}
-
-					if resp.Node.Typename != expectedTypename {
-						return nil, fmt.Errorf("expected %s node, got %s", expectedTypename, resp.Node.Typename)
-					}
-
-					return &resp.Node.Entries, nil
-				},
+				flagAfter,
+				api.NodeConnection[entryNode](
+					"entries",
+					expectedTypename,
+					fmt.Sprintf("%s %s not found", notFoundLabel, variables["id"]),
+				),
 			)
 			if err != nil {
 				return err
 			}
 
-			if *flagOutput == cmdutil.OutputJSON {
-				if entries == nil {
-					entries = []entryNode{}
-				}
+			return cmdutil.PrintList(
+				f.IOStreams,
+				*flagOutput,
+				entries,
+				totalCount,
+				cmdutil.ListView[entryNode]{
+					Empty:      "No access entries found.",
+					Noun:       "entries",
+					NextCursor: nextCursor,
+					Headers:    []string{"ID", "EMAIL", "NAME", "SOURCE", "DECISION", "FLAGS", "ADMIN", "ACTIVE"},
+					Row: func(e entryNode) ([]string, error) {
+						admin := "unknown"
 
-				return cmdutil.PrintJSON(f.IOStreams.Out, entries)
-			}
+						if e.IsAdmin != nil {
+							if *e.IsAdmin {
+								admin = "yes"
+							} else {
+								admin = "no"
+							}
+						}
 
-			if len(entries) == 0 {
-				_, _ = fmt.Fprintln(f.IOStreams.Out, "No access entries found.")
-				return nil
-			}
+						active := "unknown"
 
-			rows := make([][]string, 0, len(entries))
-			for _, e := range entries {
-				admin := "unknown"
+						if e.Active != nil {
+							if *e.Active {
+								active = "active"
+							} else {
+								active = "disabled"
+							}
+						}
 
-				if e.IsAdmin != nil {
-					if *e.IsAdmin {
-						admin = "yes"
-					} else {
-						admin = "no"
-					}
-				}
-
-				active := "unknown"
-
-				if e.Active != nil {
-					if *e.Active {
-						active = "active"
-					} else {
-						active = "disabled"
-					}
-				}
-
-				rows = append(rows, []string{
-					e.ID,
-					e.Email,
-					e.FullName,
-					e.CampaignSource.Name,
-					e.Decision,
-					strings.Join(e.Flags, ","),
-					admin,
-					active,
-				})
-			}
-
-			t := cmdutil.NewTable("ID", "EMAIL", "NAME", "SOURCE", "DECISION", "FLAGS", "ADMIN", "ACTIVE").Rows(rows...)
-
-			_, _ = fmt.Fprintln(f.IOStreams.Out, t)
-
-			if totalCount > len(entries) {
-				_, _ = fmt.Fprintf(
-					f.IOStreams.ErrOut,
-					"\nShowing %d of %d entries\n",
-					len(entries),
-					totalCount,
-				)
-			}
-
-			return nil
+						return []string{
+							e.ID,
+							e.Email,
+							e.FullName,
+							e.CampaignSource.Name,
+							e.Decision,
+							strings.Join(e.Flags, ","),
+							admin,
+							active,
+						}, nil
+					},
+				},
+			)
 		},
 	}
 
 	cmd.Flags().IntVarP(&flagLimit, "limit", "L", 30, "Maximum number of entries to list")
+	cmdutil.AddAfterFlag(cmd, &flagAfter)
 	cmd.Flags().StringVar(&flagOrderBy, "order-by", "", "Order by field (CREATED_AT)")
-	cmd.Flags().StringVar(&flagOrderDir, "order-direction", "DESC", "Sort direction (ASC, DESC)")
+	cmdutil.AddOrderDirectionFlag(cmd, &flagOrderDir, "DESC")
 	cmd.Flags().StringVar(&flagCampaignSourceID, "source-id", "", "Campaign source ID to list entries for")
 	cmd.Flags().StringVar(&flagDecision, "decision", "", "Filter by decision (PENDING, APPROVED, REVOKE, DEFER, ESCALATE)")
 	cmd.Flags().StringVar(&flagFlag, "flag", "", "Filter by flag (NONE, ORPHANED, INACTIVE, EXCESSIVE, ROLE_MISMATCH, NEW)")

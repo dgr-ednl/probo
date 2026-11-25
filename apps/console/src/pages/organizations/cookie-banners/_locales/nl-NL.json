@@ -68,9 +68,10 @@
     "errors": { "deleteTracker": "Tracker verwijderen mislukt", "moveCookie": "Cookie verplaatsen mislukt", "updateCookie": "Cookie bijwerken mislukt" },
     "deleteConfirmation": "Weet u zeker dat u \"{{name}}\" wilt verwijderen?",
     "dialogs": { "deleteTitle": "Tracker verwijderen" },
-    "actions": { "include": "Opnemen", "exclude": "Uitsluiten", "delete": "Verwijderen", "cancel": "Annuleren", "more": "Meer acties", "description": "Beschrijving tonen" },
+    "actions": { "include": "Opnemen", "exclude": "Uitsluiten", "delete": "Verwijderen", "cancel": "Annuleren", "more": "Meer acties", "description": "Beschrijving tonen", "sourceBanner": "Bronbanner tonen" },
     "types": { "cookie": "Cookie", "cookieShort": "C", "localStorage": "localStorage", "localStorageShort": "LS", "sessionStorage": "sessionStorage", "sessionStorageShort": "SS", "indexedDb": "IndexedDB", "indexedDbShort": "IDB", "cacheStorage": "Cache-opslag", "cacheStorageShort": "CS" },
     "sources": { "script": "Script", "preExisting": "Vooraf bestaand", "http": "HTTP", "extension": "Extensie" },
+    "sourceVia": "via {{origin}}",
     "duration": { "session": "Sessie", "persistent": "Permanent" }
   },
   "trackerProperties": {
@@ -89,40 +90,56 @@
   },
   "detectedTrackersSection": {
     "title": "Detecties",
-    "columns": { "identifier": "Identificatie", "domain": "Domein", "initiatorUrl": "Initiator-URL", "maxAge": "Maximale leeftijd (seconden)", "source": "Bron", "detectionTime": "Detectietijd" },
+    "columns": { "identifier": "Identificatie", "domain": "Domein", "initiatorUrl": "Initiator-URL", "maxAge": "Maximale leeftijd (seconden)", "source": "Bron", "seenBy": "Gezien door", "firstSeen": "Eerst gezien" },
     "empty": "Nog geen detecties voor deze tracker.",
-    "sort": { "initiatorUrl": "Sorteren op initiator-URL", "detectionTime": "Sorteren op detectietijd" },
+    "sort": { "initiatorUrl": "Sorteren op initiator-URL", "firstSeen": "Sorteren op eerst gezien" },
     "actions": { "showMore": "Meer weergeven" },
-    "summary_one": "{{count}} detectie · Laatst overeengekomen op {{date}}",
-    "summary_other": "{{count}} detecties · Laatst overeengekomen op {{date}}",
-    "summaryNever_one": "{{count}} detectie · Nog niet overeengekomen",
-    "summaryNever_other": "{{count}} detecties · Nog niet overeengekomen"
+    "promotedNote": "Deze detecties komen van deze banner. De bron {{source}} is waargenomen op {{origin}}.",
+    "summary_one": "{{count}} detectie",
+    "summary_other": "{{count}} detecties"
   },
   "moveToCategorySelect": { "empty": "Geen categorieën" },
+  "observers": { "sdk": "Bezoekers", "scanner": "Scan" },
   "detectedTrackerRow": {
     "hostOnly": "Alleen host",
-    "duration": { "second_one": "{{count}} seconde", "second_other": "{{count}} seconden" }
+    "duration": { "second_one": "{{count}} seconde", "second_other": "{{count}} seconden" },
+    "details": {
+      "label": "Cookiedetails",
+      "httpOnly": "HttpOnly",
+      "secure": "Secure",
+      "sameSite": "SameSite",
+      "sameSiteStrict": "Strict",
+      "sameSiteLax": "Lax",
+      "sameSiteNone": "Geen",
+      "partitioned": "Gepartitioneerd",
+      "setBy": "Gezet door",
+      "valueSize": "Waardegrootte",
+      "yes": "Ja",
+      "no": "Nee",
+      "bytes_one": "{{count}} byte",
+      "bytes_other": "{{count}} bytes"
+    }
   },
   "trackersPage": {
     "title": "Trackers",
     "description": "Trackers die door deze banner zijn gedetecteerd en de categorie van elke tracker.",
-    "filters": { "search": "Zoeken op naam of beschrijving...", "allThirdParties": "Alle derde partijen", "allCategories": "Alle categorieën", "source": "Bron", "type": "Type", "category": "Categorie", "thirdParty": "Derde partij" },
+    "filters": { "search": "Zoeken op naam of beschrijving...", "allThirdParties": "Alle derde partijen", "allCategories": "Alle categorieën", "allObservers": "Alle waarnemers", "source": "Bron", "type": "Type", "category": "Categorie", "thirdParty": "Derde partij", "observedBy": "Gezien door", "selectedCount": "{{count}} geselecteerd" },
     "types": { "all": "Alle typen", "cookie": "Cookie", "localStorage": "localStorage", "sessionStorage": "sessionStorage", "indexedDb": "IndexedDB", "cacheStorage": "Cache-opslag" },
     "sources": { "all": "Alle bronnen", "script": "Script", "preExisting": "Vooraf bestaand", "http": "HTTP", "extension": "Extensie" },
-    "columns": { "name": "Naam", "attribution": "Attributie", "source": "Bron", "category": "Categorie", "maxAge": "Maximale leeftijd", "lastMatched": "Laatst overeengekomen" },
-    "sort": { "name": "Sorteren op naam", "source": "Sorteren op bron", "lastMatched": "Sorteren op laatst overeengekomen" },
-    "actions": { "previous": "Vorige", "next": "Volgende" },
-    "views": { "onBanner": "Op banner", "allDetected": "Alle gedetecteerde", "ariaLabel": "Trackerlijstweergave" },
-    "empty": { "title": "Geen trackers", "description": "Er zijn nog geen trackers gedetecteerd. Ze verschijnen hier zodra ze worden gedetecteerd.", "onBanner": "Er worden geen gecategoriseerde trackers op de banner getoond." },
+    "columns": { "name": "Naam", "attribution": "Attributie", "source": "Bron", "seenBy": "Gezien door", "category": "Categorie", "hits": "Hits", "hitsHint": "Hits in de afgelopen 30 dagen" },
+    "sort": { "name": "Sorteren op naam", "source": "Sorteren op bron" },
+    "actions": { "previous": "Vorige", "next": "Volgende", "new": "Nieuwe tracker" },
+    "views": { "categorised": "Gecategoriseerd", "uncategorised": "Niet gecategoriseerd", "sdk": "Van bezoekers", "scan": "Van de scan", "all": "Alle trackers", "ariaLabel": "Trackerlijstweergave" },
+    "empty": { "title": "Geen trackers", "description": "Er zijn nog geen trackers gedetecteerd. Ze verschijnen hier zodra ze worden gedetecteerd.", "categorised": "Er worden geen gecategoriseerde trackers op de banner getoond.", "uncategorised": "Geen ongecategoriseerde trackers.", "sdk": "Er zijn nog geen trackers door bezoekers gemeld.", "scan": "Er zijn nog geen trackers door een scan gevonden." },
     "emptyFiltered": "Geen overeenkomende trackers"
   },
   "installPage": {
     "title": "Installeren",
     "description": "Voeg deze snippet toe aan je site zodat de banner kan laden en toestemming kan vastleggen."
   },
-  "configurePage": {
-    "title": "Configureren",
-    "description": "Instellingen, categorieën en thema voor deze cookiebanner."
+  "settingsPage": {
+    "title": "Instellingen",
+    "description": "Instellingen en categorieën voor deze cookiebanner."
   },
   "bannerLifecycleSection": {
     "title": "Bannerstatus",
@@ -148,6 +165,8 @@
       "defaultLanguage": "Standaardtaal",
       "publisherCountryCode": "Uitgeversland",
       "publisherCountryCodeHelp": "IAB TCF-vestigingsland (ISO 3166-1 alpha-2). Gebruik AA als het onbekend is.",
+      "forceOptIn": "Opt-in afdwingen",
+      "forceOptInHelp": "Toon de opt-inbanner aan elke bezoeker, ook in opt-out- en kennisgevingsjurisdicties.",
       "resourceReportingEnabled": "Resource-rapportage",
       "resourceReportingEnabledHelp": "Indien ingeschakeld detecteert en rapporteert de banner-SDK scripts van derden, iframes en andere resources."
     },
@@ -167,11 +186,54 @@
     "description": "Scripts, iframes en andere resources die door deze banner zijn gedetecteerd.",
     "filters": { "search": "Zoeken op origin of pad...", "type": "Type" },
     "types": { "all": "Alle typen", "script": "Script", "iframe": "Iframe", "image": "Afbeelding", "stylesheet": "Stylesheet", "font": "Lettertype", "beacon": "Beacon", "fetch": "Fetch", "media": "Media", "serviceWorker": "Service worker" },
-    "columns": { "type": "Type", "origin": "Origin", "path": "Pad", "category": "Categorie", "lastDetected": "Laatst gedetecteerd" },
-    "sort": { "origin": "Sorteren op origin", "lastDetected": "Sorteren op laatst gedetecteerd" },
+    "columns": { "type": "Type", "origin": "Origin", "path": "Pad", "category": "Categorie" },
+    "sort": { "origin": "Sorteren op origin" },
     "actions": { "previous": "Vorige", "next": "Volgende" },
     "empty": { "title": "Geen ongecategoriseerde resources", "description": "Alle gedetecteerde resources zijn gecategoriseerd. Nieuwe resources verschijnen hier zodra ze worden gedetecteerd." },
     "emptyFiltered": "Geen overeenkomende resources"
+  },
+  "scansPage": {
+    "title": "Scans",
+    "description": "Crawls die voor deze banner in de wachtrij staan. Er kan één scan tegelijk actief zijn.",
+    "filters": { "state": "Status" },
+    "states": { "any": "Elke status", "pending": "In wachtrij", "running": "Bezig", "paused": "Gepauzeerd", "completed": "Voltooid", "failed": "Mislukt" },
+    "columns": { "requested": "Aangevraagd", "state": "Status", "started": "Gestart", "finished": "Afgerond", "pages": "Pagina's", "cookies": "Cookies", "storage": "Opslag", "resources": "Resources" },
+    "sort": { "requested": "Sorteren op aanvraagdatum" },
+    "badges": { "truncated": "Afgekapt", "truncatedHint": "Deze scan is eerder gestopt. Een scan bezoekt maximaal {{count}} pagina's en stopt ook als de tijd op is of als er genoeg items zijn vastgelegd. De pagina's worden zorgvuldig gekozen zodat de steekproef de site toch dekt." },
+    "actions": { "scan": "Scannen", "previous": "Vorige", "next": "Volgende" },
+    "empty": { "title": "Geen scans", "description": "Start een scan om de site te doorlopen en trackers te detecteren." },
+    "emptyFiltered": "Geen overeenkomende scans",
+    "messages": { "requested": "Scan in de wachtrij geplaatst" },
+    "errors": { "request": "De scan kon niet worden gestart" }
+  },
+  "scanPage": {
+    "actions": { "back": "Scans" },
+    "counts": { "ariaLabel": "Scanresultaten", "pages": "Pagina's", "cookies": "Cookies", "storage": "Opslag", "resources": "Resources" },
+    "timeline": { "title": "Levenscyclus", "queued": "In wachtrij", "started": "Gestart", "finished": "Afgerond", "totalElapsed": "Totale duur", "queueTime": "Wachttijd", "runningTime": "Looptijd" },
+    "findings": { "truncated": "Deze scan is eerder gestopt. Een scan bezoekt maximaal {{count}} pagina's en stopt ook als de tijd op is of als er genoeg items zijn vastgelegd. De pagina's worden zorgvuldig gekozen zodat de steekproef de site toch dekt.", "page": "Pagina", "scanned": "Gescand", "showMore": "Meer tonen", "pagesEmpty": "Geen pagina's vastgelegd", "pagesNoCheckpoint": "Nog geen pagina's vastgelegd", "pagesFilteredEmpty": "Geen overeenkomende pagina's", "pagesFilter": { "ariaLabel": "Pagina's", "all": "Alle", "scanned": "Gescand", "notScanned": "Niet gescand" }, "cookiesEmpty": "Geen cookies vastgelegd", "storageEmpty": "Geen opslag vastgelegd", "resourcesEmpty": "Geen resources vastgelegd" },
+    "checkpoint": {
+      "title": "Laatste controlepunt",
+      "elapsed": "Verstreken tijd",
+      "elapsedValue": "{{seconds}} s",
+      "pagesScanned": "Gescande pagina's",
+      "visited": "Bezochte pagina's",
+      "queue": "Resterende wachtrij",
+      "hosts": "Gedekte hosts",
+      "truncated": "Afgekapt",
+      "yes": "Ja",
+      "no": "Nee",
+      "empty": "Geen"
+    },
+    "failure": {
+      "unknown": "De scan is mislukt.",
+      "unreachable": "De site was onbereikbaar.",
+      "blocked": "De site heeft de scan geblokkeerd.",
+      "noPagesLoaded": "Er zijn geen pagina's geladen.",
+      "interrupted": "De scan is onderbroken.",
+      "internal": "De scan is mislukt door een interne fout.",
+      "bannerNotInstalled": "De banner is niet op de site geïnstalleerd.",
+      "differentBanner": "De site gebruikt een andere banner."
+    }
   },
   "categoryList": {
     "title": "Categorieën",
@@ -275,7 +337,7 @@
       "deactivatedDraft": "Deze banner is gedeactiveerd en wordt niet getoond aan bezoekers. Deze versie heeft ongepubliceerde wijzigingen.",
       "draft": "Deze versie heeft ongepubliceerde wijzigingen.",
       "published": "Deze versie is gepubliceerd en live.",
-      "publishedUnknown": "Deze banner is gepubliceerd en live."
+      "unpublished": "Deze banner is nog niet gepubliceerd."
     },
     "messages": { "copiedTitle": "Gekopieerd", "activated": "Banner geactiveerd", "deactivated": "Banner gedeactiveerd", "published": "Versie gepubliceerd", "idCopied": "Banner-ID gekopieerd naar klembord", "deleted": "Cookiebanner succesvol verwijderd" },
     "errors": { "title": "Fout", "activate": "Activeren mislukt", "deactivate": "Deactiveren mislukt", "publish": "Publiceren mislukt", "delete": "Cookiebanner verwijderen mislukt", "copy": "Banner-ID kopiëren mislukt" },
@@ -283,6 +345,34 @@
     "dialogs": { "deleteTitle": "Cookiebanner verwijderen" },
     "status": { "active": "Actief", "inactive": "Inactief" },
     "actions": { "publish": "Wijzigingen publiceren", "activate": "Activeren", "deactivate": "Deactiveren", "delete": "Verwijderen", "cancel": "Annuleren", "copyId": "Banner-ID kopiëren" }
+  },
+  "overview": {
+    "title": "Overzicht",
+    "description": "Paginaladingen van de laatste 30 dagen.",
+    "chart": {
+      "title": "Paginaladingen",
+      "total": "Totaal",
+      "empty": {
+        "title": "Nog geen paginaladingen",
+        "description": "Bezoeken van de afgelopen 30 dagen verschijnen hier."
+      }
+    }
+  },
+  "trackerHits": {
+    "chart": "Hits",
+    "empty": {
+      "title": "Nog geen hits",
+      "description": "Hits van de afgelopen 30 dagen verschijnen hier."
+    }
+  },
+  "trackerDiscovery": {
+    "families": {
+      "chrome": "Chrome",
+      "edge": "Edge",
+      "firefox": "Firefox",
+      "safari": "Safari",
+      "other": "Overig"
+    }
   },
   "cookieBannersIndex": {
     "empty": {
@@ -304,6 +394,30 @@
       "consentExpiryDays": "Vervaltermijn toestemming (dagen)"
     },
     "actions": { "creating": "Bezig met aanmaken...", "create": "Banner aanmaken" }
+  },
+  "newTrackerPatternPage": {
+    "pageTitle": "Nieuwe tracker",
+    "title": "Tracker aanmaken",
+    "description": "Voeg een trackerpatroon toe en wijs het toe aan een categorie van deze banner.",
+    "messages": { "created": "Tracker aangemaakt" },
+    "errors": {
+      "title": "Fout",
+      "create": "Tracker aanmaken mislukt",
+      "patternStars": "Een patroon mag hoogstens één * bevatten.",
+      "category": "Selecteer een categorie",
+      "maxAge": "Voer een geldige duur in die groter is dan nul."
+    },
+    "fields": {
+      "pattern": "Patroon",
+      "patternPlaceholder": "_ga*",
+      "patternHelp": "Eén * komt overeen met willekeurige tekst op die positie.",
+      "trackerType": "Type",
+      "category": "Categorie",
+      "categoryPlaceholder": "Selecteer een categorie",
+      "description": "Beschrijving",
+      "descriptionPlaceholder": "Beschrijving"
+    },
+    "actions": { "create": "Tracker aanmaken", "cancel": "Annuleren" }
   },
   "tcfPage": {
     "title": "TCF-leveranciers",

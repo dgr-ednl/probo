@@ -21,6 +21,7 @@
 package console_test
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/url"
@@ -616,4 +617,198 @@ func TestCookieConsent_PublicValidationAndSecurity(t *testing.T) {
 			assert.Contains(t, resp.Header.Get("Access-Control-Allow-Headers"), "X-SDK-Version")
 		},
 	)
+}
+
+func TestCookieConsent_ForceOptIn(t *testing.T) {
+	// Loopback geolocation is shared by every dial in this process, so this
+	// test stays sequential with the other cookie-banner tests.
+	fixture := setupPublishedCookieBanner(t)
+
+	const update = `
+		mutation UpdateCookieBanner($input: UpdateCookieBannerInput!) {
+			updateCookieBanner(input: $input) {
+				cookieBanner { forceOptIn }
+			}
+		}
+	`
+
+	var updated struct {
+		UpdateCookieBanner struct {
+			CookieBanner struct {
+				ForceOptIn bool `json:"forceOptIn"`
+			} `json:"cookieBanner"`
+		} `json:"updateCookieBanner"`
+	}
+
+	require.NoError(t, fixture.Owner.Execute(update, map[string]any{
+		"input": map[string]any{
+			"cookieBannerId": fixture.BannerID,
+			"forceOptIn":     true,
+		},
+	}, &updated))
+	assert.True(t, updated.UpdateCookieBanner.CookieBanner.ForceOptIn)
+
+	tests := []struct {
+		name         string
+		country      string
+		subdivision  *string
+		regulation   string
+		settingsLink string
+		reopenState  string
+	}{
+		{
+			name:         "Japan stays APPI under opt-in",
+			country:      "JP",
+			regulation:   "APPI",
+			settingsLink: "default",
+			reopenState:  "panel",
+		},
+		{
+			name:         "Mexico stays LFPDPPP under opt-in",
+			country:      "MX",
+			regulation:   "LFPDPPP",
+			settingsLink: "default",
+			reopenState:  "panel",
+		},
+		{
+			name:         "California keeps the privacy choices link",
+			country:      "US",
+			subdivision:  new("US-CA"),
+			regulation:   "CCPA",
+			settingsLink: "ccpa_privacy_choices",
+			reopenState:  "privacy_choices",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			// Sequential: every case maps the same loopback addresses.
+			seedLoopbackLocation(t, tt.country, tt.subdivision)
+
+			configResp := doCookieBannerHTTP(
+				t,
+				fixture.Owner,
+				cookieBannerHTTPOptions{
+					Method:     http.MethodGet,
+					BannerID:   fixture.BannerID,
+					Path:       []string{"config"},
+					Origin:     fixture.Origin,
+					SDKVersion: cookieBannerE2ESDKVersion,
+				},
+			)
+			require.Equal(t, http.StatusOK, configResp.StatusCode, "config body: %s", string(configResp.Body))
+
+			var config struct {
+				ConsentMode string `json:"consent_mode"`
+				Regulation  string `json:"regulation"`
+				Layout      struct {
+					Presentation string `json:"presentation"`
+					ReopenState  string `json:"reopen_state"`
+					SettingsLink string `json:"settings_link"`
+				} `json:"layout"`
+			}
+			require.NoError(t, json.Unmarshal(configResp.Body, &config))
+			assert.Equal(t, tt.regulation, config.Regulation)
+			assert.Equal(t, "OPT_IN", config.ConsentMode)
+			assert.Equal(t, "OPT_IN", config.Layout.Presentation)
+			assert.Equal(t, tt.settingsLink, config.Layout.SettingsLink)
+			assert.Equal(t, tt.reopenState, config.Layout.ReopenState)
+
+			created := postCookieConsent(
+				t,
+				fixture.Owner,
+				fixture,
+				uniqueCookieBannerVisitorID(),
+				"ACCEPT_ALL",
+				json.RawMessage(`{"necessary":true,"analytics":true}`),
+			)
+
+			ctx := context.Background()
+			conn := dialTestPg(t, ctx)
+
+			defer func() { _ = conn.Close(ctx) }()
+
+			var (
+				consentMode      string
+				regulation       string
+				regulationSource string
+			)
+
+			err := conn.QueryRow(
+				ctx,
+				`SELECT consent_mode, regulation, regulation_source FROM cookie_consent_records WHERE id = $1`,
+				created.ID,
+			).Scan(&consentMode, &regulation, &regulationSource)
+			require.NoError(t, err)
+			assert.Equal(t, "OPT_IN", consentMode)
+			assert.Equal(t, tt.regulation, regulation)
+			assert.Equal(t, "DETECTED", regulationSource)
+		})
+	}
+}
+
+// seedLoopbackLocation maps the addresses the e2e client actually connects
+// from. Forwarded headers are dropped unless the peer is a trusted proxy, and
+// this suite dials probod directly.
+func seedLoopbackLocation(t *testing.T, country string, subdivision *string) {
+	t.Helper()
+
+	blocks := []struct {
+		family int
+		ip     string
+	}{
+		{4, "127.0.0.1"},
+		{6, "::1"},
+		{6, "::ffff:127.0.0.1"},
+	}
+
+	ctx := context.Background()
+	conn := dialTestPg(t, ctx)
+	t.Cleanup(func() {
+		for _, block := range blocks {
+			_, err := conn.Exec(
+				ctx,
+				`DELETE FROM common_ip_location_blocks WHERE address_family = $1 AND ip_start = $2::inet AND ip_end = $2::inet`,
+				block.family,
+				block.ip,
+			)
+			assert.NoError(t, err)
+		}
+
+		_ = conn.Close(ctx)
+	})
+
+	for _, block := range blocks {
+		_, err := conn.Exec(
+			ctx,
+			`DELETE FROM common_ip_location_blocks WHERE address_family = $1 AND ip_start = $2::inet AND ip_end = $2::inet`,
+			block.family,
+			block.ip,
+		)
+		require.NoError(t, err)
+
+		_, err = conn.Exec(
+			ctx,
+			`
+INSERT INTO common_ip_location_blocks (
+	address_family,
+	ip_start,
+	ip_end,
+	country_code,
+	subdivision_code
+) VALUES (
+	$1,
+	$2::inet,
+	$2::inet,
+	$3,
+	$4
+)
+`,
+			block.family,
+			block.ip,
+			country,
+			subdivision,
+		)
+		require.NoError(t, err)
+	}
 }

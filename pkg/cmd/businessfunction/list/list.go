@@ -21,7 +21,6 @@
 package list
 
 import (
-	"encoding/json"
 	"fmt"
 
 	"github.com/spf13/cobra"
@@ -30,7 +29,7 @@ import (
 )
 
 const listQuery = `
-query($id: ID!, $first: Int, $after: CursorKey, $orderBy: BusinessFunctionOrder, $filter: BusinessFunctionFilter) {
+query BusinessFunctionList($id: ID!, $first: Int, $after: CursorKey, $orderBy: BusinessFunctionOrder, $filter: BusinessFunctionFilter) {
   node(id: $id) {
     __typename
     ... on Organization {
@@ -71,6 +70,7 @@ func NewCmdList(f *cmdutil.Factory) *cobra.Command {
 	var (
 		flagOrg            string
 		flagLimit          int
+		flagAfter          string
 		flagOrderBy        string
 		flagOrderDir       string
 		flagClassification string
@@ -96,42 +96,18 @@ func NewCmdList(f *cmdutil.Factory) *cobra.Command {
 				return err
 			}
 
-			cfg, err := f.Config()
+			client, hc, err := f.GraphQLClient(cmdutil.ConsoleEndpoint)
 			if err != nil {
 				return err
 			}
 
-			host, hc, err := cfg.DefaultHost()
+			flagOrg, err = cmdutil.ResolveOrganization(flagOrg, hc.Organization)
 			if err != nil {
 				return err
-			}
-
-			client := api.NewClient(
-				host,
-				hc.Token,
-				"/api/console/v1/graphql",
-				cfg.HTTPTimeoutDuration(),
-				cmdutil.TokenRefreshOption(cfg, host, hc),
-			)
-
-			if flagOrg == "" {
-				flagOrg = hc.Organization
-			}
-
-			if flagOrg == "" {
-				return fmt.Errorf("organization is required; pass --org or set a default with 'prb auth login'")
 			}
 
 			variables := map[string]any{
 				"id": flagOrg,
-			}
-
-			if err := cmdutil.ValidateEnum(
-				"order-direction",
-				flagOrderDir,
-				[]string{"ASC", "DESC"},
-			); err != nil {
-				return err
 			}
 
 			if flagOrderBy != "" {
@@ -167,96 +143,62 @@ func NewCmdList(f *cmdutil.Factory) *cobra.Command {
 				variables["filter"] = filter
 			}
 
-			businessFunctions, totalCount, err := api.Paginate(
+			businessFunctions, totalCount, nextCursor, err := api.Paginate(
 				client,
 				listQuery,
 				variables,
 				flagLimit,
-				func(data json.RawMessage) (*api.Connection[businessFunction], error) {
-					var resp struct {
-						Node *struct {
-							Typename          string                           `json:"__typename"`
-							BusinessFunctions api.Connection[businessFunction] `json:"businessFunctions"`
-						} `json:"node"`
-					}
-					if err := json.Unmarshal(data, &resp); err != nil {
-						return nil, err
-					}
-
-					if resp.Node == nil {
-						return nil, fmt.Errorf("organization %s not found", flagOrg)
-					}
-
-					if resp.Node.Typename != "Organization" {
-						return nil, fmt.Errorf("expected Organization node, got %s", resp.Node.Typename)
-					}
-
-					return &resp.Node.BusinessFunctions, nil
-				},
+				flagAfter,
+				api.NodeConnection[businessFunction]("businessFunctions", "Organization", fmt.Sprintf("organization %s not found", flagOrg)),
 			)
 			if err != nil {
 				return err
 			}
 
-			if *flagOutput == cmdutil.OutputJSON {
-				return cmdutil.PrintJSON(f.IOStreams.Out, businessFunctions)
-			}
-
-			if len(businessFunctions) == 0 {
-				_, _ = fmt.Fprintln(f.IOStreams.Out, "No business functions found.")
-				return nil
-			}
-
-			rows := make([][]string, 0, len(businessFunctions))
-			for _, bf := range businessFunctions {
-				rows = append(
-					rows,
-					[]string{
-						bf.ID,
-						bf.ReferenceID,
-						bf.Name,
-						bf.Classification,
-						fmt.Sprintf("%d", bf.MTDMinutes),
-						fmt.Sprintf("%d", bf.RTOMinutes),
-						fmt.Sprintf("%d", bf.RPOMinutes),
+			return cmdutil.PrintList(
+				f.IOStreams,
+				*flagOutput,
+				businessFunctions,
+				totalCount,
+				cmdutil.ListView[businessFunction]{
+					Empty:      "No business functions found.",
+					Noun:       "business functions",
+					NextCursor: nextCursor,
+					Headers: []string{
+						"ID",
+						"REFERENCE ID",
+						"NAME",
+						"CLASSIFICATION",
+						"MTD",
+						"RTO",
+						"RPO",
 					},
-				)
-			}
-
-			t := cmdutil.NewTable(
-				"ID",
-				"REFERENCE ID",
-				"NAME",
-				"CLASSIFICATION",
-				"MTD",
-				"RTO",
-				"RPO",
-			).Rows(rows...)
-
-			_, _ = fmt.Fprintln(f.IOStreams.Out, t)
-
-			if totalCount > len(businessFunctions) {
-				_, _ = fmt.Fprintf(
-					f.IOStreams.ErrOut,
-					"\nShowing %d of %d business functions\n",
-					len(businessFunctions),
-					totalCount,
-				)
-			}
-
-			return nil
+					Row: func(bf businessFunction) ([]string, error) {
+						return []string{
+							bf.ID,
+							bf.ReferenceID,
+							bf.Name,
+							bf.Classification,
+							fmt.Sprintf("%d", bf.MTDMinutes),
+							fmt.Sprintf("%d", bf.RTOMinutes),
+							fmt.Sprintf("%d", bf.RPOMinutes),
+						}, nil
+					},
+				},
+			)
 		},
 	}
 
-	cmd.Flags().StringVar(&flagOrg, "org", "", "Organization ID")
+	cmdutil.AddOrganizationFlag(cmd, &flagOrg, "Organization ID")
 	cmd.Flags().IntVarP(&flagLimit, "limit", "L", 30, "Maximum number of business functions to list")
+	cmdutil.AddAfterFlag(cmd, &flagAfter)
 	cmd.Flags().StringVar(
 		&flagOrderBy,
 		"order-by",
 		"",
 		"Order by field (CREATED_AT, REFERENCE_ID, NAME, CLASSIFICATION, MTD_MINUTES, RTO_MINUTES, RPO_MINUTES)",
 	)
-	cmd.Flags().StringVar(&flagOrderDir, "order-direction", "DESC", "Sort direction (ASC, DESC)")
+	cmdutil.AddOrderDirectionFlag(cmd, &flagOrderDir, "DESC")
 	cmd.Flags().StringVar(&flagClassification, "classification", "", "Filter by classification (CRITICAL, IMPORTANT, SECONDARY, STANDARD)")
 	flagOutput = cmdutil.AddOutputFlag(cmd)
 

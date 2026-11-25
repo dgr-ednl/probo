@@ -83,6 +83,9 @@ const requiredPaths = [
   "skills/missing-signatures/references/notes-format.md",
   "skills/compliance-portal-commitments/references/voice.md",
   "skills/compliance-portal-commitments/references/portal-mechanics.md",
+  "skills/using-prb/SKILL.md",
+  "skills/using-prb/references/commands.md",
+  "skills/using-prb/references/create.md",
   "COMPATIBILITY.md",
 ];
 

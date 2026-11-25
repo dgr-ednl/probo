@@ -30,7 +30,7 @@ import (
 )
 
 const linkMutation = `
-mutation($input: LinkGoogleDriveDocumentInput!) {
+mutation DocumentLinkGoogleDrive($input: LinkGoogleDriveDocumentInput!) {
   linkGoogleDriveDocument(input: $input) {
     document {
       id
@@ -49,10 +49,12 @@ type linkResponse struct {
 
 func NewCmdLinkGoogleDrive(f *cmdutil.Factory) *cobra.Command {
 	var (
-		flagOrg         string
-		flagConnectorID string
-		flagFileID      string
-		flagTitle       string
+		flagOrg            string
+		flagConnectorID    string
+		flagFileID         string
+		flagTitle          string
+		flagDocumentType   string
+		flagClassification string
 	)
 
 	cmd := &cobra.Command{
@@ -80,14 +82,12 @@ func NewCmdLinkGoogleDrive(f *cmdutil.Factory) *cobra.Command {
 				hc.Token,
 				"/api/console/v1/graphql",
 				cfg.HTTPTimeoutDuration(),
+				cmdutil.TokenRefreshOption(cfg, host, hc),
 			)
 
-			if flagOrg == "" {
-				flagOrg = hc.Organization
-			}
-
-			if flagOrg == "" {
-				return fmt.Errorf("organization is required; pass --org or set a default with 'prb auth login'")
+			flagOrg, err = cmdutil.ResolveOrganization(flagOrg, hc.Organization)
+			if err != nil {
+				return err
 			}
 
 			if flagConnectorID == "" {
@@ -106,6 +106,14 @@ func NewCmdLinkGoogleDrive(f *cmdutil.Factory) *cobra.Command {
 
 			if flagTitle != "" {
 				input["title"] = flagTitle
+			}
+
+			if flagDocumentType != "" {
+				input["documentType"] = flagDocumentType
+			}
+
+			if flagClassification != "" {
+				input["classification"] = flagClassification
 			}
 
 			data, err := client.Do(
@@ -131,10 +139,12 @@ func NewCmdLinkGoogleDrive(f *cmdutil.Factory) *cobra.Command {
 		},
 	}
 
-	cmd.Flags().StringVar(&flagOrg, "org", "", "Organization ID")
+	cmdutil.AddOrganizationFlag(cmd, &flagOrg, "Organization ID")
 	cmd.Flags().StringVar(&flagConnectorID, "connector-id", "", "Google Drive connector ID")
 	cmd.Flags().StringVar(&flagFileID, "file-id", "", "Google Drive file ID")
 	cmd.Flags().StringVar(&flagTitle, "title", "", "Optional override document title")
+	cmd.Flags().StringVar(&flagDocumentType, "document-type", "", "Optional document type")
+	cmd.Flags().StringVar(&flagClassification, "classification", "", "Optional document classification")
 
 	return cmd
 }

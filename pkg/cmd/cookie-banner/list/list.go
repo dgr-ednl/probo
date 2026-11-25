@@ -21,7 +21,6 @@
 package list
 
 import (
-	"encoding/json"
 	"fmt"
 
 	"github.com/spf13/cobra"
@@ -30,7 +29,7 @@ import (
 )
 
 const listQuery = `
-query($id: ID!, $first: Int, $after: CursorKey) {
+query CookieBannerList($id: ID!, $first: Int, $after: CursorKey) {
   node(id: $id) {
     __typename
     ... on Organization {
@@ -65,6 +64,7 @@ func NewCmdList(f *cmdutil.Factory) *cobra.Command {
 	var (
 		flagOrg    string
 		flagLimit  int
+		flagAfter  string
 		flagOutput *string
 	)
 
@@ -78,92 +78,55 @@ func NewCmdList(f *cmdutil.Factory) *cobra.Command {
 				return err
 			}
 
-			cfg, err := f.Config()
+			if err := cmdutil.ValidateLimit(flagLimit); err != nil {
+				return err
+			}
+
+			client, hc, err := f.GraphQLClient(cmdutil.ConsoleEndpoint)
 			if err != nil {
 				return err
 			}
 
-			host, hc, err := cfg.DefaultHost()
+			flagOrg, err = cmdutil.ResolveOrganization(flagOrg, hc.Organization)
 			if err != nil {
 				return err
-			}
-
-			client := api.NewClient(
-				host,
-				hc.Token,
-				"/api/console/v1/graphql",
-				cfg.HTTPTimeoutDuration(),
-				cmdutil.TokenRefreshOption(cfg, host, hc),
-			)
-
-			if flagOrg == "" {
-				flagOrg = hc.Organization
-			}
-
-			if flagOrg == "" {
-				return fmt.Errorf("organization is required; pass --org or set a default with 'prb auth login'")
 			}
 
 			variables := map[string]any{"id": flagOrg}
 
-			banners, totalCount, err := api.Paginate(
+			banners, totalCount, nextCursor, err := api.Paginate(
 				client,
 				listQuery,
 				variables,
 				flagLimit,
-				func(data json.RawMessage) (*api.Connection[banner], error) {
-					var resp struct {
-						Node *struct {
-							Typename      string                 `json:"__typename"`
-							CookieBanners api.Connection[banner] `json:"cookieBanners"`
-						} `json:"node"`
-					}
-					if err := json.Unmarshal(data, &resp); err != nil {
-						return nil, err
-					}
-
-					if resp.Node == nil {
-						return nil, fmt.Errorf("organization %s not found", flagOrg)
-					}
-
-					if resp.Node.Typename != "Organization" {
-						return nil, fmt.Errorf("expected Organization node, got %s", resp.Node.Typename)
-					}
-
-					return &resp.Node.CookieBanners, nil
-				},
+				flagAfter,
+				api.NodeConnection[banner]("cookieBanners", "Organization", fmt.Sprintf("organization %s not found", flagOrg)),
 			)
 			if err != nil {
 				return err
 			}
 
-			if *flagOutput == cmdutil.OutputJSON {
-				return cmdutil.PrintJSON(f.IOStreams.Out, banners)
-			}
-
-			if len(banners) == 0 {
-				_, _ = fmt.Fprintln(f.IOStreams.Out, "No cookie banners found.")
-				return nil
-			}
-
-			rows := make([][]string, 0, len(banners))
-			for _, b := range banners {
-				rows = append(rows, []string{b.ID, b.Name, b.Origin, b.State})
-			}
-
-			t := cmdutil.NewTable("ID", "NAME", "ORIGIN", "STATE").Rows(rows...)
-			_, _ = fmt.Fprintln(f.IOStreams.Out, t)
-
-			if totalCount > len(banners) {
-				_, _ = fmt.Fprintf(f.IOStreams.ErrOut, "\nShowing %d of %d cookie banners\n", len(banners), totalCount)
-			}
-
-			return nil
+			return cmdutil.PrintList(
+				f.IOStreams,
+				*flagOutput,
+				banners,
+				totalCount,
+				cmdutil.ListView[banner]{
+					Empty:      "No cookie banners found.",
+					Noun:       "cookie banners",
+					NextCursor: nextCursor,
+					Headers:    []string{"ID", "NAME", "ORIGIN", "STATE"},
+					Row: func(b banner) ([]string, error) {
+						return []string{b.ID, b.Name, b.Origin, b.State}, nil
+					},
+				},
+			)
 		},
 	}
 
-	cmd.Flags().StringVar(&flagOrg, "org", "", "Organization ID")
+	cmdutil.AddOrganizationFlag(cmd, &flagOrg, "Organization ID")
 	cmd.Flags().IntVarP(&flagLimit, "limit", "L", 30, "Maximum number of items")
+	cmdutil.AddAfterFlag(cmd, &flagAfter)
 	flagOutput = cmdutil.AddOutputFlag(cmd)
 
 	return cmd

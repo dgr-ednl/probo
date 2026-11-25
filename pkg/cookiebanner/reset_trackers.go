@@ -273,7 +273,7 @@ func decomposeLockedGlob(
 	err := page.WalkAll(
 		ctx,
 		page.OrderBy[coredata.DetectedTrackerOrderField]{
-			Field:     coredata.DetectedTrackerOrderFieldLastDetectedAt,
+			Field:     coredata.DetectedTrackerOrderFieldCreatedAt,
 			Direction: page.OrderDirectionAsc,
 		},
 		func(ctx context.Context, cursor *page.Cursor[coredata.DetectedTrackerOrderField]) ([]*coredata.DetectedTracker, error) {
@@ -356,7 +356,6 @@ func ensureExactPattern(
 		TrackerType:        detection.TrackerType,
 		Pattern:            detection.Identifier,
 		MatchType:          coredata.TrackerPatternMatchTypeExact,
-		DisplayName:        detection.Identifier,
 		MaxAgeSeconds:      detection.MaxAgeSeconds,
 		Source:             detection.Source,
 		MappingRequestedAt: &now,

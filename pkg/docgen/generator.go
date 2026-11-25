@@ -32,6 +32,7 @@ import (
 
 	"go.probo.inc/probo/pkg/coredata"
 	"go.probo.inc/probo/pkg/prosemirror"
+	"go.probo.inc/probo/pkg/richtext"
 )
 
 var (
@@ -204,6 +205,7 @@ type (
 		CompanyHorizontalLogoBase64 string
 		MermaidJS                   template.JS
 		Landscape                   bool
+		BaseURL                     string
 	}
 
 	SignatureData struct {
@@ -281,21 +283,13 @@ type (
 	}
 
 	RiskListRow struct {
-		Name               string
-		Description        string
-		Category           string
-		Treatment          string
-		Availability       string
-		Integrity          string
-		Confidentiality    string
-		Owner              string
-		InherentLikelihood string
-		InherentImpact     string
-		InherentRiskScore  string
-		ResidualLikelihood string
-		ResidualImpact     string
-		ResidualRiskScore  string
-		Note               string
+		Name            string
+		Description     string
+		Category        string
+		Availability    string
+		Integrity       string
+		Confidentiality string
+		Note            string
 	}
 
 	RiskAnalysisData struct {
@@ -305,6 +299,8 @@ type (
 		Period           string
 		Description      string
 		Matrix           RiskAnalysisMatrix
+		MaxScore         int
+		ScoreBands       string
 		TotalPlans       int
 		Rows             []RiskAnalysisRow
 		Diagrams         []RiskAnalysisDiagram
@@ -364,6 +360,7 @@ type (
 
 	FindingListRow struct {
 		ReferenceID        string
+		Title              string
 		Kind               string
 		Description        string
 		Source             string
@@ -660,7 +657,7 @@ func ProseMirrorJSONToHTML(content json.RawMessage) template.HTML {
 		return template.HTML(fmt.Sprintf("<p>%s</p>", html.EscapeString(s)))
 	}
 
-	htmlStr, err := prosemirror.RenderHTML(node)
+	htmlStr, err := richtext.DocumentHTML.Render(node)
 	if err != nil {
 		return template.HTML(fmt.Sprintf("<p>%s</p>", html.EscapeString(s)))
 	}

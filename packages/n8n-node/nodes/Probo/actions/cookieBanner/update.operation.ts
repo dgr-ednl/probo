@@ -20,22 +20,19 @@
 
 import type { INodeProperties, IExecuteFunctions, INodeExecutionData } from 'n8n-workflow';
 import { proboApiRequest } from '../../GenericFunctions';
+import { cookieBannerLocator, organizationLocator } from '../../locators';
 
 export const description: INodeProperties[] = [
-	{
-		displayName: 'Cookie Banner ID',
-		name: 'cookieBannerId',
-		type: 'string',
-		displayOptions: {
-			show: {
-				resource: ['cookieBanner'],
-				operation: ['update'],
-			},
-		},
-		default: '',
-		description: 'The ID of the cookie banner to update',
-		required: true,
-	},
+	organizationLocator({
+		resource: ['cookieBanner'],
+		operation: ['update'],
+		required: false,
+		description: 'Organization to search in. Leave this empty when entering an ID.',
+	}),
+	cookieBannerLocator({
+		resource: ['cookieBanner'],
+		operation: ['update'],
+	}),
 	{
 		displayName: 'Name',
 		name: 'name',
@@ -129,6 +126,14 @@ export const description: INodeProperties[] = [
 				description:
 					'Whether the SDK reports detected resources. Only add this field when you intend to change the value; omit it to keep the banner\'s current setting.',
 			},
+			{
+				displayName: 'Force Opt-In',
+				name: 'forceOptIn',
+				type: 'boolean',
+				default: false,
+				description:
+					'Whether every visitor sees the opt-in banner regardless of regulation. Only add this field when you intend to change the value; omit it to keep the banner\'s current setting.',
+			},
 		],
 	},
 ];
@@ -137,7 +142,7 @@ export async function execute(
 	this: IExecuteFunctions,
 	itemIndex: number,
 ): Promise<INodeExecutionData> {
-	const cookieBannerId = this.getNodeParameter('cookieBannerId', itemIndex) as string;
+	const cookieBannerId = this.getNodeParameter('cookieBannerId', itemIndex, '', { extractValue: true }) as string;
 	const name = this.getNodeParameter('name', itemIndex, '') as string;
 	const cookiePolicyUrl = this.getNodeParameter('cookiePolicyUrl', itemIndex, '') as string;
 	const consentExpiryDays = this.getNodeParameter('consentExpiryDays', itemIndex, 0) as number;
@@ -146,6 +151,7 @@ export async function execute(
 	const additionalFields = this.getNodeParameter('additionalFields', itemIndex, {}) as {
 		privacyPolicyUrl?: string;
 		resourceReportingEnabled?: boolean;
+		forceOptIn?: boolean;
 	};
 
 	const query = `
@@ -160,6 +166,7 @@ export async function execute(
 					cookiePolicyUrl
 					consentExpiryDays
 					showBranding
+					forceOptIn
 					capabilities { resourceReporting corsless }
 					defaultLanguage
 					publisherCountryCode
@@ -182,6 +189,9 @@ export async function execute(
 	}
 	if (additionalFields.resourceReportingEnabled !== undefined) {
 		input.capabilities = { resourceReporting: additionalFields.resourceReportingEnabled };
+	}
+	if (additionalFields.forceOptIn !== undefined) {
+		input.forceOptIn = additionalFields.forceOptIn;
 	}
 
 	const responseData = await proboApiRequest.call(this, query, { input });

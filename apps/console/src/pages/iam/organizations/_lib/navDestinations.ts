@@ -28,7 +28,10 @@ interface NavDestination {
   group: NavGroupKey;
   labelKey: string;
   path: string;
-  isVisible: (permissions: NavPermissions, slackbotAvailable: boolean) => boolean;
+  isVisible: (
+    permissions: NavPermissions,
+    slackbotAvailable: boolean,
+  ) => boolean;
 }
 
 const NAV_DESTINATIONS = [
@@ -180,6 +183,20 @@ const NAV_DESTINATIONS = [
     isVisible: permissions => permissions.canGetCompliancePortal,
   },
   {
+    id: "employee-portal",
+    group: "employeePortal",
+    labelKey: "nav.employeePortalSettings",
+    path: "",
+    isVisible: permissions => permissions.canGetEmployeePortal,
+  },
+  {
+    id: "employee-portal-documents",
+    group: "employeePortal",
+    labelKey: "nav.employeePortalDocuments",
+    path: "documents",
+    isVisible: permissions => permissions.canGetEmployeePortal && permissions.canListDocuments,
+  },
+  {
     id: "campaigns",
     group: "accessReview",
     labelKey: "nav.campaigns",
@@ -187,10 +204,10 @@ const NAV_DESTINATIONS = [
     isVisible: permissions => permissions.canListAccessReviewCampaigns,
   },
   {
-    id: "connections",
+    id: "sources",
     group: "accessReview",
-    labelKey: "nav.connections",
-    path: "connections",
+    labelKey: "nav.sources",
+    path: "sources",
     isVisible: permissions => permissions.canListAccessReviewSources,
   },
   {
@@ -215,18 +232,10 @@ const NAV_DESTINATIONS = [
     isVisible: permissions => permissions.canListWebhookSubscriptions,
   },
   {
-    id: "slackbot",
-    group: "settings",
-    labelKey: "nav.slackBot",
-    path: "slackbot",
-    isVisible: (permissions, slackbotAvailable) =>
-      slackbotAvailable && (permissions.canConnectSlack || permissions.canUninstallSlack),
-  },
-  {
     id: "users",
     group: "settings",
     labelKey: "nav.users",
-    path: "people",
+    path: "users",
     isVisible: permissions => permissions.canListMembers,
   },
   {
@@ -256,6 +265,21 @@ const NAV_DESTINATIONS = [
     labelKey: "nav.connections",
     path: "integrations",
     isVisible: permissions => permissions.canListConnectors,
+  },
+  {
+    id: "slackbot",
+    group: "settings",
+    labelKey: "nav.slackBot",
+    path: "slackbot",
+    isVisible: (permissions, slackbotAvailable) =>
+      slackbotAvailable && (permissions.canConnectSlack || permissions.canUninstallSlack),
+  },
+  {
+    id: "task-synchronization",
+    group: "settings",
+    labelKey: "nav.taskSynchronization",
+    path: "task-synchronization",
+    isVisible: permissions => permissions.canListTasks,
   },
 ] as const satisfies readonly NavDestination[];
 

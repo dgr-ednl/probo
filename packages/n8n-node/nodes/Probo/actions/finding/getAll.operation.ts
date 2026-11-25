@@ -19,23 +19,14 @@
 // SOFTWARE.
 
 import type { INodeProperties, IExecuteFunctions, INodeExecutionData, IDataObject } from 'n8n-workflow';
-import { proboApiRequestAllItems } from '../../GenericFunctions';
+import { organizationLocator, auditLocator } from '../../locators';
+import { proboApiRequestAllItems, executionItems } from '../../GenericFunctions';
 
 export const description: INodeProperties[] = [
-	{
-		displayName: 'Organization ID',
-		name: 'organizationId',
-		type: 'string',
-		displayOptions: {
-			show: {
-				resource: ['finding'],
-				operation: ['getAll'],
-			},
-		},
-		default: '',
-		description: 'The ID of the organization',
-		required: true,
-	},
+	organizationLocator({
+		resource: ['finding'],
+		operation: ['getAll'],
+	}),
 	{
 		displayName: 'Return All',
 		name: 'returnAll',
@@ -79,12 +70,16 @@ export const description: INodeProperties[] = [
 			},
 		},
 		options: [
+			auditLocator({
+				required: false,
+				description: 'Only return findings linked to this audit',
+			}),
 			{
-				displayName: 'Audit ID',
-				name: 'auditId',
+				displayName: 'Query',
+				name: 'query',
 				type: 'string',
 				default: '',
-				description: 'Only return findings linked to this audit',
+				description: 'Search findings by title or reference ID',
 			},
 		],
 	},
@@ -93,13 +88,10 @@ export const description: INodeProperties[] = [
 export async function execute(
 	this: IExecuteFunctions,
 	itemIndex: number,
-): Promise<INodeExecutionData> {
-	const organizationId = this.getNodeParameter('organizationId', itemIndex) as string;
+): Promise<INodeExecutionData[]> {
+	const organizationId = this.getNodeParameter('organizationId', itemIndex, '', { extractValue: true }) as string;
 	const returnAll = this.getNodeParameter('returnAll', itemIndex) as boolean;
 	const limit = this.getNodeParameter('limit', itemIndex, 50) as number;
-	const filters = this.getNodeParameter('filters', itemIndex, {}) as {
-		auditId?: string;
-	};
 
 	const query = `
 		query GetFindings($organizationId: ID!, $first: Int, $after: CursorKey, $filter: FindingFilter) {
@@ -109,6 +101,7 @@ export async function execute(
 						edges {
 							node {
 								id
+								title
 								kind
 								description
 								source
@@ -136,8 +129,12 @@ export async function execute(
 	const variables: IDataObject = { organizationId };
 	const filter: IDataObject = {};
 
-	if (filters.auditId) {
-		filter.auditId = filters.auditId;
+	if (this.getNodeParameter('filters.auditId', itemIndex, '', { extractValue: true }) as string) {
+		filter.auditId = this.getNodeParameter('filters.auditId', itemIndex, '', { extractValue: true }) as string;
+	}
+
+	if (this.getNodeParameter('filters.query', itemIndex, '') as string) {
+		filter.query = this.getNodeParameter('filters.query', itemIndex, '') as string;
 	}
 
 	if (Object.keys(filter).length > 0) {
@@ -157,8 +154,5 @@ export async function execute(
 		limit,
 	);
 
-	return {
-		json: { findings },
-		pairedItem: { item: itemIndex },
-	};
+	return executionItems(findings, itemIndex);
 }

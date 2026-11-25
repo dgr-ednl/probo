@@ -21,7 +21,6 @@
 package list
 
 import (
-	"encoding/json"
 	"fmt"
 
 	"github.com/spf13/cobra"
@@ -30,7 +29,7 @@ import (
 )
 
 const listQuery = `
-query($id: ID!, $first: Int, $after: CursorKey, $orderBy: RiskAnalysisDiagramOrder) {
+query RiskAnalysisDiagramList($id: ID!, $first: Int, $after: CursorKey, $orderBy: RiskAnalysisDiagramOrder) {
   node(id: $id) {
     __typename
     ... on RiskAnalysis {
@@ -67,6 +66,7 @@ func NewCmdList(f *cmdutil.Factory) *cobra.Command {
 	var (
 		flagRiskAnalysis string
 		flagLimit        int
+		flagAfter        string
 		flagOrderBy      string
 		flagOrderDir     string
 		flagOutput       *string
@@ -87,23 +87,14 @@ func NewCmdList(f *cmdutil.Factory) *cobra.Command {
 				return err
 			}
 
-			cfg, err := f.Config()
-			if err != nil {
+			if err := cmdutil.ValidateLimit(flagLimit); err != nil {
 				return err
 			}
 
-			host, hc, err := cfg.DefaultHost()
+			client, _, err := f.GraphQLClient(cmdutil.ConsoleEndpoint)
 			if err != nil {
 				return err
 			}
-
-			client := api.NewClient(
-				host,
-				hc.Token,
-				"/api/console/v1/graphql",
-				cfg.HTTPTimeoutDuration(),
-				cmdutil.TokenRefreshOption(cfg, host, hc),
-			)
 
 			if flagRiskAnalysis == "" {
 				return fmt.Errorf("risk analysis is required; pass --risk-analysis")
@@ -124,76 +115,45 @@ func NewCmdList(f *cmdutil.Factory) *cobra.Command {
 				}
 			}
 
-			diagrams, totalCount, err := api.Paginate(
+			diagrams, totalCount, nextCursor, err := api.Paginate(
 				client,
 				listQuery,
 				variables,
 				flagLimit,
-				func(data json.RawMessage) (*api.Connection[riskAnalysisDiagram], error) {
-					var resp struct {
-						Node *struct {
-							Typename string                              `json:"__typename"`
-							Diagrams api.Connection[riskAnalysisDiagram] `json:"diagrams"`
-						} `json:"node"`
-					}
-					if err := json.Unmarshal(data, &resp); err != nil {
-						return nil, err
-					}
-
-					if resp.Node == nil {
-						return nil, fmt.Errorf("risk analysis %s not found", flagRiskAnalysis)
-					}
-
-					if resp.Node.Typename != "RiskAnalysis" {
-						return nil, fmt.Errorf("expected RiskAnalysis node, got %s", resp.Node.Typename)
-					}
-
-					return &resp.Node.Diagrams, nil
-				},
+				flagAfter,
+				api.NodeConnection[riskAnalysisDiagram]("diagrams", "RiskAnalysis", fmt.Sprintf("risk analysis %s not found", flagRiskAnalysis)),
 			)
 			if err != nil {
 				return err
 			}
 
-			if *flagOutput == cmdutil.OutputJSON {
-				return cmdutil.PrintJSON(f.IOStreams.Out, diagrams)
-			}
-
-			if len(diagrams) == 0 {
-				_, _ = fmt.Fprintln(f.IOStreams.Out, "No diagrams found.")
-				return nil
-			}
-
-			rows := make([][]string, 0, len(diagrams))
-			for _, s := range diagrams {
-				rows = append(rows, []string{
-					s.ID,
-					s.Name,
-					cmdutil.FormatTime(s.CreatedAt),
-				})
-			}
-
-			t := cmdutil.NewTable("ID", "NAME", "CREATED AT").Rows(rows...)
-
-			_, _ = fmt.Fprintln(f.IOStreams.Out, t)
-
-			if totalCount > len(diagrams) {
-				_, _ = fmt.Fprintf(
-					f.IOStreams.ErrOut,
-					"\nShowing %d of %d diagrams\n",
-					len(diagrams),
-					totalCount,
-				)
-			}
-
-			return nil
+			return cmdutil.PrintList(
+				f.IOStreams,
+				*flagOutput,
+				diagrams,
+				totalCount,
+				cmdutil.ListView[riskAnalysisDiagram]{
+					Empty:      "No diagrams found.",
+					Noun:       "diagrams",
+					NextCursor: nextCursor,
+					Headers:    []string{"ID", "NAME", "CREATED AT"},
+					Row: func(s riskAnalysisDiagram) ([]string, error) {
+						return []string{
+							s.ID,
+							s.Name,
+							cmdutil.FormatTime(s.CreatedAt),
+						}, nil
+					},
+				},
+			)
 		},
 	}
 
 	cmd.Flags().StringVar(&flagRiskAnalysis, "risk-analysis", "", "Risk analysis ID (required)")
 	cmd.Flags().IntVarP(&flagLimit, "limit", "L", 30, "Maximum number of diagrams to list")
+	cmdutil.AddAfterFlag(cmd, &flagAfter)
 	cmd.Flags().StringVar(&flagOrderBy, "order-by", "", "Order by field (CREATED_AT, NAME)")
-	cmd.Flags().StringVar(&flagOrderDir, "order-direction", "DESC", "Sort direction (ASC, DESC)")
+	cmdutil.AddOrderDirectionFlag(cmd, &flagOrderDir, "DESC")
 	flagOutput = cmdutil.AddOutputFlag(cmd)
 
 	_ = cmd.MarkFlagRequired("risk-analysis")

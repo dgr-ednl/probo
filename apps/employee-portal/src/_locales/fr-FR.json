@@ -1,14 +1,76 @@
 {
+  "notifications": {
+    "label": "Notifications",
+    "unread_one": "{{count}} notification non lue",
+    "unread_other": "{{count}} notifications non lues",
+    "empty": "Aucune notification",
+    "documentSignatureRequested": "{{title}} est prêt pour votre signature",
+    "documentApprovalRequested": "{{title}} attend votre approbation",
+    "taskAssigned": "Vous avez été assigné(e) à {{title}}",
+    "taskMentioned": "Vous avez été mentionné(e) dans {{title}}",
+    "settings": "Paramètres de notification",
+    "markAllRead": "Tout marquer comme lu"
+  },
+  "size": {
+    "B": "o",
+    "KB": "Ko",
+    "MB": "Mo",
+    "GB": "Go",
+    "TB": "To"
+  },
+  "ui": {
+    "richEditor": {
+      "file": "Fichier",
+      "imageUnavailable": "Image indisponible",
+      "resizeImage": "Redimensionner l'image",
+      "enlargeImage": "Agrandir l'image",
+      "enlargeImageNamed": "Agrandir {{name}}",
+      "closeImage": "Fermer l'image",
+      "uploading": "Envoi de {{fileName}}…",
+      "uploadFailed": "Échec de l’envoi",
+      "couldNotUpload": "Impossible d’envoyer {{fileName}}",
+      "tooLarge": "{{fileName}} est trop volumineux",
+      "unsupported": "{{fileName}} n’est pas un fichier pris en charge",
+      "attachFiles": "Joindre des fichiers",
+      "mentionMembers": "Mentionner un membre",
+      "mentionLoading": "Recherche…",
+      "mentionNoResults": "Aucun membre trouvé"
+    }
+  },
   "topBar": {
     "tagline": "Portail employé"
   },
+  "consoleFooter": {
+    "proboConsole": "Console Probo"
+  },
   "userMenu": {
+    "notifications": "Notifications",
     "oauthTokens": "Jetons OAuth",
     "switchToDarkMode": "Passer en mode sombre",
     "switchToLightMode": "Passer en mode clair",
     "help": "Aide",
     "signOut": "Se déconnecter",
     "signOutFailed": "Impossible de se déconnecter"
+  },
+  "editAvatar": {
+    "title": "Photo de profil",
+    "description": "Ajoutez une photo publique.",
+    "messages": {
+      "updated": "Photo de profil mise à jour.",
+      "removed": "Photo de profil supprimée."
+    },
+    "errors": {
+      "update": "Échec de la mise à jour de la photo de profil",
+      "remove": "Échec de la suppression de la photo de profil",
+      "invalidFile": "Utilisez un JPEG ou un PNG de 5 Mo maximum."
+    },
+    "actions": {
+      "upload": "Téléverser une photo",
+      "replace": "Remplacer la photo",
+      "remove": "Supprimer la photo",
+      "close": "Fermer",
+      "change": "Changer la photo de profil"
+    }
   },
   "organizationsPage": {
     "title": "Vos organisations",
@@ -51,6 +113,22 @@
     "dashboard": {
       "view": "Voir",
       "allDone": "Vous avez tout terminé",
+      "documents": {
+        "title": "Documents",
+        "description": "Signez et approuvez les documents attribués.",
+        "empty": "Rien à examiner pour le moment",
+        "pendingCount_one": "{{count}} revue en attente",
+        "pendingCount_other": "{{count}} revues en attente",
+        "action": "Examiner les documents"
+      },
+      "tasks": {
+        "title": "Mes tâches",
+        "description": "Consultez et terminez les tâches attribuées.",
+        "empty": "Rien à faire pour le moment",
+        "pendingCount_one": "{{count}} tâche à faire",
+        "pendingCount_other": "{{count}} tâches à faire",
+        "action": "Aller aux tâches"
+      },
       "signatures": {
         "title": "Signatures",
         "description": "Signez les documents attribués.",
@@ -168,6 +246,10 @@
       "tryAgain": "Réessayer",
       "backToOrganizations": "Retour aux organisations",
       "contactSupport": "Contacter le support"
+    },
+    "inline": {
+      "message": "Impossible de charger le contenu",
+      "retry": "Réessayer"
     }
   }
 }

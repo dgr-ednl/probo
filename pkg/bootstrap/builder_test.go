@@ -21,6 +21,7 @@
 package bootstrap
 
 import (
+	"maps"
 	"os"
 	"path/filepath"
 	"strings"
@@ -32,7 +33,7 @@ import (
 	cloudaws "go.probo.inc/probo/pkg/cloud/aws"
 	cloudazure "go.probo.inc/probo/pkg/cloud/azure"
 	cloudgcp "go.probo.inc/probo/pkg/cloud/gcp"
-	"go.probo.inc/probo/pkg/connector"
+	"go.probo.inc/probo/pkg/connectorprotocol"
 	"go.probo.inc/probo/pkg/crypto/keys"
 	"go.probo.inc/probo/pkg/crypto/pem"
 	"go.probo.inc/probo/pkg/probodconfig"
@@ -151,6 +152,20 @@ func TestBuilder_Build_MissingRequiredEnvVars(t *testing.T) {
 			wantMissing: []string{"PROBOD_CONNECTOR_SLACK_CLIENT_SECRET", "PROBOD_CONNECTOR_SLACK_SIGNING_SECRET"},
 		},
 		{
+			name: "enabled faro missing required fields",
+			env: map[string]string{
+				"PROBOD_ENCRYPTION_KEY":            "key",
+				"PROBOD_AUTH_COOKIE_SECRET":        "secret",
+				"PROBOD_AUTH_PASSWORD_PEPPER":      "pepper",
+				"PROBOD_FARO_ENABLED":              "true",
+				"PROBOD_OAUTH2_SERVER_SIGNING_KEY": "signing-key",
+			},
+			wantMissing: []string{
+				"PROBOD_FARO_COLLECTOR_URL",
+				"PROBOD_FARO_API_KEY",
+			},
+		},
+		{
 			name: "enabled slackbot missing required fields",
 			env: map[string]string{
 				"PROBOD_ENCRYPTION_KEY":            "key",
@@ -229,6 +244,42 @@ func TestBuilder_Build_MissingRequiredEnvVars(t *testing.T) {
 			for _, missing := range tt.wantMissing {
 				assert.Contains(t, err.Error(), missing)
 			}
+		})
+	}
+}
+
+func TestBuilder_Build_InvalidWeeklyNotificationSchedule(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name string
+		env  map[string]string
+		want string
+	}{
+		{
+			name: "weekday",
+			env:  map[string]string{"PROBOD_NOTIFICATION_WEEKLY_WEEKDAY": "8"},
+			want: "PROBOD_NOTIFICATION_WEEKLY_WEEKDAY must be between 0 and 6",
+		},
+		{
+			name: "hour",
+			env:  map[string]string{"PROBOD_NOTIFICATION_WEEKLY_HOUR": "25"},
+			want: "PROBOD_NOTIFICATION_WEEKLY_HOUR must be between 0 and 23",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			env := requiredEnv()
+			maps.Copy(env, tt.env)
+
+			b := NewBuilder(NewResolver(mockEnv(env)))
+			_, err := b.Build()
+
+			require.Error(t, err)
+			assert.Contains(t, err.Error(), tt.want)
 		})
 	}
 }
@@ -359,9 +410,11 @@ func TestBuilder_Build_Defaults(t *testing.T) {
 	assert.Equal(t, 30, cfg.Probod.Notifications.Webhook.RetryBase)
 	assert.Equal(t, 14400, cfg.Probod.Notifications.Webhook.RetryMax)
 	assert.Equal(t, 5, cfg.Probod.Notifications.Webhook.MaxConcurrency)
-	assert.Equal(t, 300, cfg.Probod.Notifications.Document.Interval)
-	assert.Equal(t, 900, cfg.Probod.Notifications.Document.DebounceDelay)
-	assert.Equal(t, 86400, cfg.Probod.Notifications.Document.ReminderInterval)
+	assert.Equal(t, 300, cfg.Probod.Notifications.Email.Interval)
+	assert.Equal(t, 900, cfg.Probod.Notifications.Email.DebounceDelay)
+	assert.Equal(t, 86400, cfg.Probod.Notifications.Email.ReminderInterval)
+	assert.Equal(t, 1, cfg.Probod.Notifications.Weekly.Weekday)
+	assert.Equal(t, 16, cfg.Probod.Notifications.Weekly.Hour)
 	assert.Equal(t, 300, cfg.Probod.TaskRecurrence.Interval)
 
 	// Agents tools — Firecrawl empty by default
@@ -439,6 +492,11 @@ func TestBuilder_Build_Defaults(t *testing.T) {
 	// Cookie banner
 	assert.Equal(t, 4095, cfg.Probod.CookieBanner.TCFCMPID)
 
+	// Faro stays off unless the operator turns it on.
+	assert.False(t, cfg.Probod.Faro.Enabled)
+	assert.Empty(t, cfg.Probod.Faro.CollectorURL)
+	assert.Empty(t, cfg.Probod.Faro.APIKey)
+
 	// No connectors by default
 	assert.Empty(t, cfg.Probod.Connectors)
 }
@@ -506,15 +564,19 @@ func TestBuilder_Build_CustomValues(t *testing.T) {
 	env["PROBOD_WEBHOOK_RETRY_MAX"] = "7200"
 	env["PROBOD_WEBHOOK_MAX_CONCURRENCY"] = "8"
 	env["PROBOD_CONNECTOR_SLACK_SIGNING_SECRET"] = "slack-signing-secret"
-	env["PROBOD_DOCUMENT_NOTIFICATION_INTERVAL"] = "120"
+	env["PROBOD_NOTIFICATION_EMAIL_INTERVAL"] = "120"
 	env["PROBOD_TASK_RECURRENCE_INTERVAL"] = "600"
-	env["PROBOD_DOCUMENT_NOTIFICATION_DEBOUNCE_DELAY"] = "60"
-	env["PROBOD_DOCUMENT_NOTIFICATION_REMINDER_INTERVAL"] = "43200"
+	env["PROBOD_NOTIFICATION_EMAIL_DEBOUNCE_DELAY"] = "60"
+	env["PROBOD_NOTIFICATION_EMAIL_REMINDER_INTERVAL"] = "43200"
+	env["PROBOD_NOTIFICATION_WEEKLY_WEEKDAY"] = "3"
+	env["PROBOD_NOTIFICATION_WEEKLY_HOUR"] = "9"
 	// Firecrawl
 	env["PROBOD_FIRECRAWL_API_KEY"] = "fc-test-key"
 	// Agents — providers
 	env["PROBOD_OPENAI_API_KEY"] = "sk-test-key"
 	env["PROBOD_ANTHROPIC_API_KEY"] = "sk-ant-test-key"
+	env["PROBOD_OPENAI_BASE_URL"] = "https://example.openai.azure.com/openai/v1/"
+	env["PROBOD_ANTHROPIC_BASE_URL"] = "https://llm-gateway.example.com/anthropic"
 	// Agents — default
 	env["PROBOD_AGENT_DEFAULT_PROVIDER"] = "openai"
 	env["PROBOD_AGENT_DEFAULT_MODEL_NAME"] = "gpt-4-turbo"
@@ -577,6 +639,10 @@ func TestBuilder_Build_CustomValues(t *testing.T) {
 	env["PROBOD_BRANDING"] = "false"
 	// Cookie banner
 	env["PROBOD_COOKIE_BANNER_TCF_CMP_ID"] = "123"
+	// Faro
+	env["PROBOD_FARO_ENABLED"] = "true"
+	env["PROBOD_FARO_COLLECTOR_URL"] = "https://collector.example.com/collect"
+	env["PROBOD_FARO_API_KEY"] = "faro-api-key"
 	// Slackbot
 	env["PROBOD_SLACKBOT_ENABLED"] = "true"
 	env["PROBOD_SLACKBOT_SIGNING_SECRET"] = "slackbot-signing-secret"
@@ -655,10 +721,12 @@ func TestBuilder_Build_CustomValues(t *testing.T) {
 	assert.Equal(t, 60, cfg.Probod.Notifications.Webhook.RetryBase)
 	assert.Equal(t, 7200, cfg.Probod.Notifications.Webhook.RetryMax)
 	assert.Equal(t, 8, cfg.Probod.Notifications.Webhook.MaxConcurrency)
-	assert.Equal(t, 120, cfg.Probod.Notifications.Document.Interval)
+	assert.Equal(t, 120, cfg.Probod.Notifications.Email.Interval)
 	assert.Equal(t, 600, cfg.Probod.TaskRecurrence.Interval)
-	assert.Equal(t, 60, cfg.Probod.Notifications.Document.DebounceDelay)
-	assert.Equal(t, 43200, cfg.Probod.Notifications.Document.ReminderInterval)
+	assert.Equal(t, 60, cfg.Probod.Notifications.Email.DebounceDelay)
+	assert.Equal(t, 43200, cfg.Probod.Notifications.Email.ReminderInterval)
+	assert.Equal(t, 3, cfg.Probod.Notifications.Weekly.Weekday)
+	assert.Equal(t, 9, cfg.Probod.Notifications.Weekly.Hour)
 	// Agents tools — Firecrawl
 	assert.Equal(t, "fc-test-key", cfg.Probod.Agents.Tools.FirecrawlAPIKey)
 	// Agents — providers
@@ -666,6 +734,8 @@ func TestBuilder_Build_CustomValues(t *testing.T) {
 	assert.Equal(t, "sk-test-key", cfg.Probod.Agents.Providers["openai"].APIKey)
 	assert.Equal(t, "anthropic", cfg.Probod.Agents.Providers["anthropic"].Type)
 	assert.Equal(t, "sk-ant-test-key", cfg.Probod.Agents.Providers["anthropic"].APIKey)
+	assert.Equal(t, "https://example.openai.azure.com/openai/v1/", cfg.Probod.Agents.Providers["openai"].BaseURL)
+	assert.Equal(t, "https://llm-gateway.example.com/anthropic", cfg.Probod.Agents.Providers["anthropic"].BaseURL)
 	// Agents — default
 	assert.Equal(t, "openai", cfg.Probod.Agents.Default.Provider)
 	assert.Equal(t, "gpt-4-turbo", cfg.Probod.Agents.Default.ModelName)
@@ -732,6 +802,9 @@ func TestBuilder_Build_CustomValues(t *testing.T) {
 	// Cookie banner
 	assert.Equal(t, 123, cfg.Probod.CookieBanner.TCFCMPID)
 	// Slackbot
+	assert.True(t, cfg.Probod.Faro.Enabled)
+	assert.Equal(t, "https://collector.example.com/collect", cfg.Probod.Faro.CollectorURL)
+	assert.Equal(t, "faro-api-key", cfg.Probod.Faro.APIKey)
 	assert.True(t, cfg.Probod.Slackbot.Enabled)
 	assert.Equal(t, "slackbot-signing-secret", cfg.Probod.Slackbot.SigningSecret)
 	assert.Equal(t, "slackbot-client-id", cfg.Probod.Slackbot.ClientID)
@@ -807,7 +880,7 @@ func TestBuilder_Build_GoogleDriveServiceAccountConnector_JSON(t *testing.T) {
 func TestBuilder_Build_GoogleDriveServiceAccountConnector_File(t *testing.T) {
 	dir := t.TempDir()
 	saFile := filepath.Join(dir, "sa.json")
-	require.NoError(t, os.WriteFile(saFile, []byte(`{"type": "service_account_from_file"}`), 0600))
+	require.NoError(t, os.WriteFile(saFile, []byte(`{"type": "service_account_from_file"}`), 0o600))
 
 	env := requiredEnv()
 	env["PROBOD_CONNECTOR_GOOGLE_DRIVE_SERVICE_ACCOUNT_FILE"] = saFile
@@ -849,7 +922,7 @@ func TestBuilder_Build_GitHubAppConnector(t *testing.T) {
 	require.Len(t, cfg.Probod.Connectors, 1)
 	c := cfg.Probod.Connectors[0]
 	assert.Equal(t, "GITHUB", c.Provider)
-	assert.Equal(t, connector.ProtocolGitHubApp, c.Protocol)
+	assert.Equal(t, connectorprotocol.ProtocolGitHubApp, c.Protocol)
 
 	raw := c.RawConfig.(probodconfig.ConnectorConfigGitHubApp)
 	assert.Equal(t, "123456", raw.AppID)
@@ -887,9 +960,10 @@ func TestBuilder_Build_AccessReviewConnectors(t *testing.T) {
 	providers := []string{
 		"GITLAB", "BITBUCKET", "HEROKU", "PAGERDUTY",
 		"ASANA", "NETLIFY", "CLICKUP", "MONDAY", "DATADOG",
-		"ZENDESK", "LINEAR", "GOOGLE_ANALYTICS", "SQUARE",
+		"ZENDESK", "LINEAR", "GOOGLE_ANALYTICS", "SQUARE", "FRONT",
 		"CAL_COM", "CALENDLY", "ATTIO",
-		"OVHCLOUD",
+		"OVHCLOUD", "OVHCLOUD_US",
+		"PLANETSCALE",
 	}
 
 	env := requiredEnv()
@@ -921,6 +995,58 @@ func TestBuilder_Build_AccessReviewConnectors(t *testing.T) {
 		assert.NotEmpty(t, raw.ClientSecret, "%s client-secret", provider)
 		assert.Empty(t, raw.IntegrationSlug, "%s should not carry integration-slug", provider)
 	}
+}
+
+func TestBuilder_Build_OVHcloudConnector(t *testing.T) {
+	t.Run("one connector per configured region", func(t *testing.T) {
+		env := requiredEnv()
+		env["PROBOD_CONNECTOR_OVHCLOUD_CLIENT_ID"] = "eu-id"
+		env["PROBOD_CONNECTOR_OVHCLOUD_CLIENT_SECRET"] = "eu-secret"
+		env["PROBOD_CONNECTOR_OVHCLOUD_US_CLIENT_ID"] = "us-id"
+		env["PROBOD_CONNECTOR_OVHCLOUD_US_CLIENT_SECRET"] = "us-secret"
+
+		b := NewBuilder(NewResolver(mockEnv(env)))
+		b.samlCertificate = "test-cert"
+		b.samlPrivateKey = testSigningKeyPEM()
+
+		cfg, err := b.Build()
+		require.NoError(t, err)
+
+		require.Len(t, cfg.Probod.Connectors, 2)
+
+		byProvider := map[string]probodconfig.ConnectorConfig{}
+		for _, c := range cfg.Probod.Connectors {
+			byProvider[c.Provider] = c
+		}
+
+		for _, tc := range []struct {
+			provider string
+			clientID string
+			secret   string
+		}{
+			{"OVHCLOUD", "eu-id", "eu-secret"},
+			{"OVHCLOUD_US", "us-id", "us-secret"},
+		} {
+			c := byProvider[tc.provider]
+			assert.Equal(t, "oauth2", string(c.Protocol))
+			raw := c.RawConfig.(probodconfig.ConnectorConfigOAuth2)
+			assert.Equal(t, tc.clientID, raw.ClientID)
+			assert.Equal(t, tc.secret, raw.ClientSecret)
+		}
+	})
+
+	t.Run("a region without its secret fails validation", func(t *testing.T) {
+		env := requiredEnv()
+		env["PROBOD_CONNECTOR_OVHCLOUD_US_CLIENT_ID"] = "us-id"
+
+		b := NewBuilder(NewResolver(mockEnv(env)))
+		b.samlCertificate = "test-cert"
+		b.samlPrivateKey = testSigningKeyPEM()
+
+		_, err := b.Build()
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "PROBOD_CONNECTOR_OVHCLOUD_US_CLIENT_SECRET")
+	})
 }
 
 func TestBuilder_Build_VercelConnector(t *testing.T) {

@@ -1,5 +1,7 @@
 # End-to-End Testing
 
+Prefer an end-to-end test over a unit test. Behavior that creates objects in the database, or depends on them, belongs here rather than in a unit test that inserts rows directly. See [`go-testing.md`](go-testing.md).
+
 E2E tests live in `e2e/console/` (package `console_test`) and run against a live `bin/probod` instance. The test infrastructure handles server lifecycle, authentication, and test data creation.
 
 See [`e2e-refactor.md`](e2e-refactor.md) for the suite migration plan,
@@ -180,6 +182,12 @@ naming follows `TestEntity_Operation`.
 Keep all console tests in the shared `console_test` package. Splitting domains
 into Go subdirectories would create independent packages and `TestMain`
 processes that contend for the same probod ports and database migrations.
+
+CLI coverage lives in that same package (`cli_test.go`). It builds or reuses
+`bin/prb` (`PROBO_E2E_PRB`), authenticates with `PROBO_HOST` and `PROBO_TOKEN`,
+and drives the binary through create, list, view, update, and delete. The same
+test lists and prints the agent skills embedded in the binary. `make
+test-e2e` builds `bin/prb` and passes it to the suite.
 
 Organize large resources by concern:
 

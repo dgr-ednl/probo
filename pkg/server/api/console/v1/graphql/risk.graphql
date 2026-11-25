@@ -15,9 +15,13 @@ enum RiskTreatment
 enum RiskClassification
     @goModel(model: "go.probo.inc/probo/pkg/coredata.RiskClassification") {
     PRIMARY
-        @goEnum(value: "go.probo.inc/probo/pkg/coredata.RiskClassificationPrimary")
+        @goEnum(
+            value: "go.probo.inc/probo/pkg/coredata.RiskClassificationPrimary"
+        )
     SECONDARY
-        @goEnum(value: "go.probo.inc/probo/pkg/coredata.RiskClassificationSecondary")
+        @goEnum(
+            value: "go.probo.inc/probo/pkg/coredata.RiskClassificationSecondary"
+        )
     NOT_APPLICABLE
         @goEnum(
             value: "go.probo.inc/probo/pkg/coredata.RiskClassificationNotApplicable"
@@ -209,15 +213,9 @@ input CreateRiskInput {
     name: String!
     description: String
     category: String!
-    ownerId: ID
-    treatment: RiskTreatment
     availability: RiskClassification
     integrity: RiskClassification
     confidentiality: RiskClassification
-    inherentLikelihood: Int
-    inherentImpact: Int
-    residualLikelihood: Int
-    residualImpact: Int
     note: String
 }
 
@@ -226,15 +224,9 @@ input UpdateRiskInput {
     name: String
     description: String @goField(omittable: true)
     category: String
-    ownerId: ID @goField(omittable: true)
-    treatment: RiskTreatment
     availability: RiskClassification @goField(omittable: true)
     integrity: RiskClassification @goField(omittable: true)
     confidentiality: RiskClassification @goField(omittable: true)
-    inherentLikelihood: Int
-    inherentImpact: Int
-    residualLikelihood: Int
-    residualImpact: Int
     note: String
 }
 

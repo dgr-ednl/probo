@@ -21,7 +21,6 @@
 package list
 
 import (
-	"encoding/json"
 	"fmt"
 
 	"github.com/spf13/cobra"
@@ -30,7 +29,7 @@ import (
 )
 
 const listQuery = `
-query($id: ID!, $first: Int, $after: CursorKey, $orderBy: AccessReviewSourceOrder) {
+query AccessReviewSourceList($id: ID!, $first: Int, $after: CursorKey, $orderBy: AccessReviewSourceOrder) {
   node(id: $id) {
     __typename
     ... on Organization {
@@ -41,6 +40,9 @@ query($id: ID!, $first: Int, $after: CursorKey, $orderBy: AccessReviewSourceOrde
             id
             name
             createdAt
+            connectorAccount {
+              name
+            }
           }
         }
         pageInfo {
@@ -54,15 +56,19 @@ query($id: ID!, $first: Int, $after: CursorKey, $orderBy: AccessReviewSourceOrde
 `
 
 type sourceNode struct {
-	ID        string `json:"id"`
-	Name      string `json:"name"`
-	CreatedAt string `json:"createdAt"`
+	ID               string `json:"id"`
+	Name             string `json:"name"`
+	CreatedAt        string `json:"createdAt"`
+	ConnectorAccount *struct {
+		Name string `json:"name"`
+	} `json:"connectorAccount"`
 }
 
 func NewCmdList(f *cmdutil.Factory) *cobra.Command {
 	var (
 		flagOrg      string
 		flagLimit    int
+		flagAfter    string
 		flagOrderBy  string
 		flagOrderDir string
 		flagOutput   *string
@@ -78,23 +84,14 @@ func NewCmdList(f *cmdutil.Factory) *cobra.Command {
 				return err
 			}
 
-			cfg, err := f.Config()
-			if err != nil {
+			if err := cmdutil.ValidateLimit(flagLimit); err != nil {
 				return err
 			}
 
-			host, hc, err := cfg.DefaultHost()
+			client, hc, err := f.GraphQLClient(cmdutil.ConsoleEndpoint)
 			if err != nil {
 				return err
 			}
-
-			client := api.NewClient(
-				host,
-				hc.Token,
-				"/api/console/v1/graphql",
-				cfg.HTTPTimeoutDuration(),
-				cmdutil.TokenRefreshOption(cfg, host, hc),
-			)
 
 			if flagOrg == "" {
 				flagOrg = hc.Organization
@@ -108,10 +105,6 @@ func NewCmdList(f *cmdutil.Factory) *cobra.Command {
 				"id": flagOrg,
 			}
 
-			if err := cmdutil.ValidateEnum("order-direction", flagOrderDir, []string{"ASC", "DESC"}); err != nil {
-				return err
-			}
-
 			if flagOrderBy != "" {
 				if err := cmdutil.ValidateEnum("order-by", flagOrderBy, []string{"CREATED_AT"}); err != nil {
 					return err
@@ -123,81 +116,54 @@ func NewCmdList(f *cmdutil.Factory) *cobra.Command {
 				}
 			}
 
-			sources, totalCount, err := api.Paginate(
+			sources, totalCount, nextCursor, err := api.Paginate(
 				client,
 				listQuery,
 				variables,
 				flagLimit,
-				func(data json.RawMessage) (*api.Connection[sourceNode], error) {
-					var resp struct {
-						Node *struct {
-							Typename            string                     `json:"__typename"`
-							AccessReviewSources api.Connection[sourceNode] `json:"accessReviewSources"`
-						} `json:"node"`
-					}
-					if err := json.Unmarshal(data, &resp); err != nil {
-						return nil, err
-					}
-
-					if resp.Node == nil {
-						return nil, fmt.Errorf("organization %s not found", flagOrg)
-					}
-
-					if resp.Node.Typename != "Organization" {
-						return nil, fmt.Errorf("expected Organization node, got %s", resp.Node.Typename)
-					}
-
-					return &resp.Node.AccessReviewSources, nil
-				},
+				flagAfter,
+				api.NodeConnection[sourceNode]("accessReviewSources", "Organization", fmt.Sprintf("organization %s not found", flagOrg)),
 			)
 			if err != nil {
 				return err
 			}
 
-			if *flagOutput == cmdutil.OutputJSON {
-				if sources == nil {
-					sources = []sourceNode{}
-				}
-
-				return cmdutil.PrintJSON(f.IOStreams.Out, sources)
-			}
-
-			if len(sources) == 0 {
-				_, _ = fmt.Fprintln(f.IOStreams.Out, "No access sources found.")
-				return nil
-			}
-
-			rows := make([][]string, 0, len(sources))
-			for _, s := range sources {
-				rows = append(rows, []string{
-					s.ID,
-					s.Name,
-					cmdutil.FormatTime(s.CreatedAt),
-				})
-			}
-
-			t := cmdutil.NewTable("ID", "NAME", "CREATED").Rows(rows...)
-
-			_, _ = fmt.Fprintln(f.IOStreams.Out, t)
-
-			if totalCount > len(sources) {
-				_, _ = fmt.Fprintf(
-					f.IOStreams.ErrOut,
-					"\nShowing %d of %d access sources\n",
-					len(sources),
-					totalCount,
-				)
-			}
-
-			return nil
+			return cmdutil.PrintList(
+				f.IOStreams,
+				*flagOutput,
+				sources,
+				totalCount,
+				cmdutil.ListView[sourceNode]{
+					Empty:      "No access sources found.",
+					Noun:       "access sources",
+					NextCursor: nextCursor,
+					Headers:    []string{"ID", "NAME", "CREATED"},
+					Row: func(s sourceNode) ([]string, error) {
+						return []string{
+							s.ID,
+							s.label(),
+							cmdutil.FormatTime(s.CreatedAt),
+						}, nil
+					},
+				},
+			)
 		},
 	}
 
-	cmd.Flags().StringVar(&flagOrg, "org", "", "Organization ID")
+	cmdutil.AddOrganizationFlag(cmd, &flagOrg, "Organization ID")
 	cmd.Flags().IntVarP(&flagLimit, "limit", "L", 30, "Maximum number of access sources to list")
+	cmdutil.AddAfterFlag(cmd, &flagAfter)
 	cmd.Flags().StringVar(&flagOrderBy, "order-by", "", "Order by field (CREATED_AT)")
-	cmd.Flags().StringVar(&flagOrderDir, "order-direction", "DESC", "Sort direction (ASC, DESC)")
+	cmdutil.AddOrderDirectionFlag(cmd, &flagOrderDir, "DESC")
 	flagOutput = cmdutil.AddOutputFlag(cmd)
 
 	return cmd
+}
+
+func (s sourceNode) label() string {
+	if s.ConnectorAccount != nil {
+		return s.ConnectorAccount.Name
+	}
+
+	return s.Name
 }

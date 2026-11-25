@@ -124,14 +124,23 @@ const (
 	ActionEvidenceDelete = "core:evidence:delete"
 
 	// Document actions
-	ActionDocumentGet         = "core:document:get"
-	ActionDocumentList        = "core:document:list"
-	ActionDocumentCreate      = "core:document:create"
-	ActionDocumentUpdate      = "core:document:update"
-	ActionDocumentDelete      = "core:document:delete"
-	ActionDocumentArchive     = "core:document:archive"
-	ActionDocumentUnarchive   = "core:document:unarchive"
-	ActionDocumentDeleteDraft = "core:document:delete-draft"
+	ActionDocumentGet       = "core:document:get"
+	ActionDocumentList      = "core:document:list"
+	ActionDocumentCreate    = "core:document:create"
+	ActionDocumentUpdate    = "core:document:update"
+	ActionDocumentDelete    = "core:document:delete"
+	ActionDocumentArchive   = "core:document:archive"
+	ActionDocumentUnarchive = "core:document:unarchive"
+	// Document comment actions
+	ActionDocumentComment        = "core:document:comment"
+	ActionDocumentCommentUpdate  = "core:document:comment-update"
+	ActionDocumentCommentDelete  = "core:document:comment-delete"
+	ActionDocumentCommentResolve = "core:document:comment-resolve"
+
+	// Document suggestion actions
+	ActionDocumentSuggest       = "core:document:suggest"
+	ActionDocumentSuggestAccept = "core:document:suggest-accept"
+	ActionDocumentSuggestReject = "core:document:suggest-reject"
 
 	// DocumentVersion actions
 	ActionDocumentVersionGet             = "core:document-version:get"
@@ -145,6 +154,10 @@ const (
 	ActionDocumentVersionApprovalList    = "core:document-version:approval-list"
 	ActionDocumentVersionPublish         = "core:document-version:publish"
 	ActionDocumentVersionExport          = "core:document-version:export"
+
+	// DocumentRevision actions
+	ActionDocumentRevisionGet  = "core:document-revision:get"
+	ActionDocumentRevisionList = "core:document-revision:list"
 
 	// EmployeeDocument actions
 	ActionEmployeeDocumentGet              = "core:employee-document:get"
@@ -188,13 +201,15 @@ const (
 	ActionDatumPublish = "core:datum:publish"
 
 	// Audit actions
-	ActionAuditGet          = "core:audit:get"
-	ActionAuditList         = "core:audit:list"
-	ActionAuditCreate       = "core:audit:create"
-	ActionAuditUpdate       = "core:audit:update"
-	ActionAuditDelete       = "core:audit:delete"
-	ActionAuditReportUpload = "core:audit:upload-report"
-	ActionAuditReportDelete = "core:audit:delete-report"
+	ActionAuditGet                    = "core:audit:get"
+	ActionAuditList                   = "core:audit:list"
+	ActionAuditCreate                 = "core:audit:create"
+	ActionAuditUpdate                 = "core:audit:update"
+	ActionAuditDelete                 = "core:audit:delete"
+	ActionAuditReportUpload           = "core:audit:upload-report"
+	ActionAuditReportDelete           = "core:audit:delete-report"
+	ActionAuditFrameworkMappingCreate = "core:audit:create-framework-mapping"
+	ActionAuditFrameworkMappingDelete = "core:audit:delete-framework-mapping"
 
 	// Report actions
 	ActionReportGet            = "core:report:get"
@@ -209,6 +224,8 @@ const (
 	ActionFindingDelete             = "core:finding:delete"
 	ActionFindingAuditMappingCreate = "core:finding:create-audit-mapping"
 	ActionFindingAuditMappingDelete = "core:finding:delete-audit-mapping"
+	ActionFindingTaskMappingCreate  = "core:finding:create-task-mapping"
+	ActionFindingTaskMappingDelete  = "core:finding:delete-task-mapping"
 	ActionFindingPublish            = "core:finding:publish"
 
 	// Obligation actions
@@ -244,7 +261,8 @@ const (
 	ActionProcessingActivityPublish = "core:processing-activity:publish"
 
 	// File actions
-	ActionFileGet = "core:file:get"
+	ActionFileGet    = "core:file:get"
+	ActionFileUpload = "core:file:upload"
 
 	// Connector actions
 	ActionConnectorInitiate = "core:connector:initiate"
@@ -254,6 +272,7 @@ const (
 
 	// Connector actions (generic)
 	ActionConnectorCreate   = "core:connector:create"
+	ActionConnectorUpdate   = "core:connector:update"
 	ActionConnectorGet      = "core:connector:get"
 	ActionConnectorList     = "core:connector:list"
 	ActionConnectorDelete   = "core:connector:delete"

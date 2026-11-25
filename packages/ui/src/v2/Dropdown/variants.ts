@@ -48,8 +48,10 @@ export const dropdownItem = tv({
     },
     color: {
       accent: "text-sand-12",
+      neutral: "text-sand-12",
       error: "text-red-11",
       success: "text-green-11",
+      linear: "text-linear",
     },
     highContrast: {
       true: "",
@@ -61,12 +63,18 @@ export const dropdownItem = tv({
     { variant: "solid", color: "accent", class: "data-highlighted:bg-gold-9 data-highlighted:text-white" },
     { variant: "soft", color: "accent", class: "data-highlighted:bg-gold-4 data-highlighted:text-gold-12" },
     { color: "accent", highContrast: true, class: "text-sand-12" },
+    // neutral
+    { variant: "solid", color: "neutral", class: "data-highlighted:bg-sand-4 data-highlighted:text-sand-12" },
+    { variant: "soft", color: "neutral", class: "data-highlighted:bg-sand-4 data-highlighted:text-sand-12" },
     // error
     { variant: "solid", color: "error", class: "data-highlighted:bg-red-9 data-highlighted:text-white" },
     { variant: "soft", color: "error", class: "data-highlighted:bg-red-4 data-highlighted:text-red-12" },
     // success
     { variant: "solid", color: "success", class: "data-highlighted:bg-green-9 data-highlighted:text-white" },
     { variant: "soft", color: "success", class: "data-highlighted:bg-green-4 data-highlighted:text-green-12" },
+    // linear
+    { variant: "solid", color: "linear", class: "data-highlighted:bg-linear data-highlighted:text-white" },
+    { variant: "soft", color: "linear", class: "data-highlighted:bg-linear/16 data-highlighted:text-linear" },
   ],
   defaultVariants: {
     size: 2,
@@ -87,7 +95,10 @@ export const dropdownItemShortcut = tv({
 });
 
 export const dropdownItemIndicator = tv({
-  base: "flex size-4 shrink-0 items-center justify-center [&_svg]:size-4",
+  base: [
+    "flex shrink-0 items-center justify-center [&_svg]:size-[1em]",
+    "data-unchecked:hidden",
+  ],
 });
 
 export const dropdownSubmenuCaret = tv({

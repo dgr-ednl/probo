@@ -45,6 +45,11 @@ input TaskFilter {
     query: String
     state: TaskState
     assignedToId: ID
+    internalControlId: ID
+    deadlineOnOrBefore: Datetime
+    deadlineOnOrAfter: Datetime
+    hasDeadline: Boolean
+    hasAssignee: Boolean
 }
 
 type Task implements Node {
@@ -60,7 +65,23 @@ type Task implements Node {
     assignedTo: Profile @goField(forceResolver: true)
 
     organization: Organization! @goField(forceResolver: true)
-    internalControl: InternalControl @goField(forceResolver: true)
+    internalControls(
+        first: Int
+        after: CursorKey
+        last: Int
+        before: CursorKey
+        orderBy: InternalControlOrder
+        filter: InternalControlFilter
+    ): InternalControlConnection! @goField(forceResolver: true)
+
+    findings(
+        first: Int
+        after: CursorKey
+        last: Int
+        before: CursorKey
+        orderBy: FindingOrder
+        filter: FindingFilter
+    ): FindingConnection! @goField(forceResolver: true)
 
     evidences(
         first: Int
@@ -94,6 +115,16 @@ type Task implements Node {
     permission(action: String!): Boolean! @goField(forceResolver: true)
 }
 
+enum LinearIssueImport {
+    ACTIVE
+    INACTIVE
+}
+
+type LinearSettings {
+    defaultTeam: LinearTeam
+    issueImport: LinearIssueImport!
+}
+
 enum TaskExternalLinkOrigin
     @goModel(model: "go.probo.inc/probo/pkg/coredata.TaskExternalLinkOrigin") {
     PROBO
@@ -101,6 +132,10 @@ enum TaskExternalLinkOrigin
     LINEAR
         @goEnum(
             value: "go.probo.inc/probo/pkg/coredata.TaskExternalLinkOriginLinear"
+        )
+    ASANA
+        @goEnum(
+            value: "go.probo.inc/probo/pkg/coredata.TaskExternalLinkOriginAsana"
         )
 }
 
@@ -174,11 +209,20 @@ extend type Mutation {
     publishTaskToLinear(input: PublishTaskToLinearInput!): PublishTaskToLinearPayload!
     linkTaskToLinear(input: LinkTaskToLinearInput!): LinkTaskToLinearPayload!
     unlinkTaskExternal(input: UnlinkTaskExternalInput!): UnlinkTaskExternalPayload!
+    updateLinearSettings(
+        input: UpdateLinearSettingsInput!
+    ): UpdateLinearSettingsPayload!
+    publishTaskToAsana(input: PublishTaskToAsanaInput!): PublishTaskToAsanaPayload!
+    linkTaskToAsana(input: LinkTaskToAsanaInput!): LinkTaskToAsanaPayload!
+    updateAsanaSettings(input: UpdateAsanaSettingsInput!): UpdateAsanaSettingsPayload!
+    updateAsanaProjectMapping(
+        input: UpdateAsanaProjectMappingInput!
+    ): UpdateAsanaProjectMappingPayload!
 }
 
 input CreateTaskInput {
     organizationId: ID!
-    internalControlId: ID
+    internalControlIds: [ID!]
     name: String!
     content: String
     state: TaskState
@@ -187,6 +231,18 @@ input CreateTaskInput {
     assignedToId: ID
     deadline: Datetime
     recurrenceInterval: TimeSpan
+    linearTeamId: String @goField(omittable: true)
+    asanaProjectId: String @goField(omittable: true)
+}
+
+input UpdateLinearSettingsInput {
+    organizationId: ID!
+    defaultTeamId: String @goField(omittable: true)
+    issueImport: LinearIssueImport @goField(omittable: true)
+}
+
+type UpdateLinearSettingsPayload {
+    organization: Organization!
 }
 
 input UpdateTaskInput {
@@ -199,7 +255,7 @@ input UpdateTaskInput {
     timeEstimate: TimeSpan @goField(omittable: true)
     deadline: Datetime @goField(omittable: true)
     assignedToId: ID @goField(omittable: true)
-    internalControlId: ID @goField(omittable: true)
+    internalControlIds: [ID!] @goField(omittable: true)
     recurrenceInterval: TimeSpan @goField(omittable: true)
 }
 
@@ -244,4 +300,166 @@ input UnlinkTaskExternalInput {
 
 type UnlinkTaskExternalPayload {
     task: Task!
+}
+
+enum AsanaTaskImport {
+    ACTIVE
+    INACTIVE
+}
+
+type AsanaProject {
+    id: String!
+    name: String!
+}
+
+type AsanaSettings {
+    defaultProject: AsanaProject
+    taskImport: AsanaTaskImport!
+}
+
+type AsanaPageInfo {
+    hasNextPage: Boolean!
+    hasPreviousPage: Boolean!
+    startCursor: String
+    endCursor: String
+}
+
+type AsanaTeam {
+    id: String!
+    name: String!
+}
+
+type AsanaTeamEdge {
+    cursor: String!
+    node: AsanaTeam!
+}
+
+type AsanaTeamConnection {
+    edges: [AsanaTeamEdge!]!
+    pageInfo: AsanaPageInfo!
+}
+
+type AsanaProjectEdge {
+    cursor: String!
+    node: AsanaProject!
+}
+
+type AsanaProjectConnection {
+    edges: [AsanaProjectEdge!]!
+    pageInfo: AsanaPageInfo!
+}
+
+type AsanaTask {
+    id: String!
+    name: String!
+    completed: Boolean!
+}
+
+type AsanaTaskEdge {
+    cursor: String!
+    node: AsanaTask!
+}
+
+type AsanaTaskConnection {
+    edges: [AsanaTaskEdge!]!
+    pageInfo: AsanaPageInfo!
+}
+
+type AsanaSection {
+    id: String!
+    name: String!
+}
+
+type AsanaEnumOption {
+    id: String!
+    name: String!
+}
+
+type AsanaEnumField {
+    id: String!
+    name: String!
+    options: [AsanaEnumOption!]!
+}
+
+type AsanaStateMapping {
+    state: TaskState!
+    sectionId: String!
+    inbound: Boolean!
+}
+
+type AsanaPriorityMapping {
+    priority: TaskPriority!
+    optionId: String!
+    inbound: Boolean!
+}
+
+type AsanaProjectMapping {
+    states: [AsanaStateMapping!]!
+    priorityFieldId: String
+    priorities: [AsanaPriorityMapping!]!
+}
+
+type AsanaProjectSetup {
+    project: AsanaProject!
+    sections: [AsanaSection!]!
+    enumFields: [AsanaEnumField!]!
+    # False when the connected Asana workspace does not include custom fields.
+    customFieldsAvailable: Boolean!
+    mapping: AsanaProjectMapping
+}
+
+input PublishTaskToAsanaInput {
+    taskId: ID!
+    projectId: String!
+}
+
+type PublishTaskToAsanaPayload {
+    task: Task!
+}
+
+input LinkTaskToAsanaInput {
+    taskId: ID!
+    projectId: String!
+    taskGid: String!
+}
+
+type LinkTaskToAsanaPayload {
+    task: Task!
+}
+
+input UpdateAsanaSettingsInput {
+    organizationId: ID!
+    defaultProjectId: String @goField(omittable: true)
+    taskImport: AsanaTaskImport @goField(omittable: true)
+}
+
+type UpdateAsanaSettingsPayload {
+    organization: Organization!
+}
+
+input AsanaStateMappingInput {
+    state: TaskState!
+    sectionId: String!
+    # Ignored. A shared section uses the first mapped state.
+    inbound: Boolean!
+}
+
+input AsanaPriorityMappingInput {
+    priority: TaskPriority!
+    optionId: String!
+    # Ignored. A shared option uses the first mapped priority.
+    inbound: Boolean!
+}
+
+input UpdateAsanaProjectMappingInput {
+    organizationId: ID!
+    projectId: String!
+    clear: Boolean
+    states: [AsanaStateMappingInput!] @goField(omittable: true)
+    priorityFieldId: String @goField(omittable: true)
+    priorities: [AsanaPriorityMappingInput!] @goField(omittable: true)
+}
+
+type UpdateAsanaProjectMappingPayload {
+    setup: AsanaProjectSetup!
 }

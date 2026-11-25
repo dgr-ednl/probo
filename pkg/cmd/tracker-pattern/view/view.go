@@ -23,6 +23,7 @@ package view
 import (
 	"encoding/json"
 	"fmt"
+	"strings"
 
 	"github.com/charmbracelet/lipgloss"
 	"github.com/spf13/cobra"
@@ -31,7 +32,7 @@ import (
 )
 
 const viewQuery = `
-query($id: ID!) {
+query TrackerPatternView($id: ID!, $days: Int) {
   node(id: $id) {
     __typename
     ... on TrackerPattern {
@@ -39,14 +40,23 @@ query($id: ID!) {
       pattern
       matchType
       trackerType
-      displayName
       maxAgeSeconds
       description
       source
+      sourceCookieBanner {
+        id
+        origin
+      }
       excluded
-      lastMatchedAt
       commonTrackerPatternId
       attribution
+      dailyHits(days: $days) {
+        day
+        hits {
+          family
+          count
+        }
+      }
       createdAt
       updatedAt
     }
@@ -56,26 +66,38 @@ query($id: ID!) {
 
 type viewResponse struct {
 	Node *struct {
-		Typename               string  `json:"__typename"`
-		ID                     string  `json:"id"`
-		Pattern                string  `json:"pattern"`
-		MatchType              string  `json:"matchType"`
-		TrackerType            string  `json:"trackerType"`
-		DisplayName            string  `json:"displayName"`
-		MaxAgeSeconds          *int    `json:"maxAgeSeconds"`
-		Description            *string `json:"description"`
-		Source                 string  `json:"source"`
+		Typename           string  `json:"__typename"`
+		ID                 string  `json:"id"`
+		Pattern            string  `json:"pattern"`
+		MatchType          string  `json:"matchType"`
+		TrackerType        string  `json:"trackerType"`
+		MaxAgeSeconds      *int    `json:"maxAgeSeconds"`
+		Description        *string `json:"description"`
+		Source             *string `json:"source"`
+		SourceCookieBanner *struct {
+			ID     string `json:"id"`
+			Origin string `json:"origin"`
+		} `json:"sourceCookieBanner"`
 		Excluded               bool    `json:"excluded"`
-		LastMatchedAt          *string `json:"lastMatchedAt"`
 		CommonTrackerPatternID *string `json:"commonTrackerPatternId"`
 		Attribution            *string `json:"attribution"`
-		CreatedAt              string  `json:"createdAt"`
-		UpdatedAt              string  `json:"updatedAt"`
+		DailyHits              []struct {
+			Day  string `json:"day"`
+			Hits []struct {
+				Family string `json:"family"`
+				Count  int    `json:"count"`
+			} `json:"hits"`
+		} `json:"dailyHits"`
+		CreatedAt string `json:"createdAt"`
+		UpdatedAt string `json:"updatedAt"`
 	} `json:"node"`
 }
 
 func NewCmdView(f *cmdutil.Factory) *cobra.Command {
-	var flagOutput *string
+	var (
+		flagDays   int
+		flagOutput *string
+	)
 
 	cmd := &cobra.Command{
 		Use:   "view <id>",
@@ -84,6 +106,10 @@ func NewCmdView(f *cmdutil.Factory) *cobra.Command {
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if err := cmdutil.ValidateOutputFlag(flagOutput); err != nil {
 				return err
+			}
+
+			if flagDays < 1 || flagDays > 90 {
+				return fmt.Errorf("--days must be between 1 and 90")
 			}
 
 			cfg, err := f.Config()
@@ -104,7 +130,13 @@ func NewCmdView(f *cmdutil.Factory) *cobra.Command {
 				cmdutil.TokenRefreshOption(cfg, host, hc),
 			)
 
-			data, err := client.Do(viewQuery, map[string]any{"id": args[0]})
+			data, err := client.Do(
+				viewQuery,
+				map[string]any{
+					"id":   args[0],
+					"days": flagDays,
+				},
+			)
 			if err != nil {
 				return err
 			}
@@ -128,12 +160,19 @@ func NewCmdView(f *cmdutil.Factory) *cobra.Command {
 			bold := lipgloss.NewStyle().Bold(true)
 			label := lipgloss.NewStyle().Foreground(lipgloss.Color("242")).Width(22)
 
-			_, _ = fmt.Fprintf(out, "%s\n\n", bold.Render(v.DisplayName))
+			_, _ = fmt.Fprintf(out, "%s\n\n", bold.Render(v.Pattern))
 			_, _ = fmt.Fprintf(out, "%s%s\n", label.Render("ID:"), v.ID)
 			_, _ = fmt.Fprintf(out, "%s%s\n", label.Render("Pattern:"), v.Pattern)
 			_, _ = fmt.Fprintf(out, "%s%s\n", label.Render("Match Type:"), v.MatchType)
 			_, _ = fmt.Fprintf(out, "%s%s\n", label.Render("Tracker Type:"), v.TrackerType)
-			_, _ = fmt.Fprintf(out, "%s%s\n", label.Render("Source:"), v.Source)
+
+			if v.Source != nil && *v.Source != "" {
+				_, _ = fmt.Fprintf(out, "%s%s\n", label.Render("Source:"), *v.Source)
+			}
+
+			if v.SourceCookieBanner != nil && v.SourceCookieBanner.Origin != "" {
+				_, _ = fmt.Fprintf(out, "%s%s\n", label.Render("Source Banner:"), v.SourceCookieBanner.Origin)
+			}
 
 			_, _ = fmt.Fprintf(out, "%s%v\n", label.Render("Excluded:"), v.Excluded)
 			if v.MaxAgeSeconds != nil {
@@ -142,10 +181,6 @@ func NewCmdView(f *cmdutil.Factory) *cobra.Command {
 
 			if v.Description != nil && *v.Description != "" {
 				_, _ = fmt.Fprintf(out, "%s%s\n", label.Render("Description:"), *v.Description)
-			}
-
-			if v.LastMatchedAt != nil {
-				_, _ = fmt.Fprintf(out, "%s%s\n", label.Render("Last Matched:"), cmdutil.FormatTime(*v.LastMatchedAt))
 			}
 
 			if v.CommonTrackerPatternID != nil && *v.CommonTrackerPatternID != "" {
@@ -158,6 +193,25 @@ func NewCmdView(f *cmdutil.Factory) *cobra.Command {
 				_, _ = fmt.Fprintf(out, "%s%s\n", label.Render("Attribution:"), *v.Attribution)
 			}
 
+			_, _ = fmt.Fprintf(out, "%s\n", label.Render(fmt.Sprintf("Daily (%d days):", flagDays)))
+
+			for _, day := range v.DailyHits {
+				total := 0
+
+				parts := make([]string, 0, len(day.Hits))
+				for _, hit := range day.Hits {
+					total += hit.Count
+					parts = append(parts, fmt.Sprintf("%s %d", hit.Family, hit.Count))
+				}
+
+				detail := "none"
+				if total > 0 {
+					detail = fmt.Sprintf("%d  %s", total, strings.Join(parts, ", "))
+				}
+
+				_, _ = fmt.Fprintf(out, "%s%s  %s\n", label.Render(""), cmdutil.FormatUTCDay(day.Day), detail)
+			}
+
 			_, _ = fmt.Fprintln(out)
 			_, _ = fmt.Fprintf(out, "%s%s\n", label.Render("Created:"), cmdutil.FormatTime(v.CreatedAt))
 			_, _ = fmt.Fprintf(out, "%s%s\n", label.Render("Updated:"), cmdutil.FormatTime(v.UpdatedAt))
@@ -166,6 +220,7 @@ func NewCmdView(f *cmdutil.Factory) *cobra.Command {
 		},
 	}
 
+	cmd.Flags().IntVar(&flagDays, "days", 7, "Number of UTC days of hits, today included (at most 90)")
 	flagOutput = cmdutil.AddOutputFlag(cmd)
 
 	return cmd

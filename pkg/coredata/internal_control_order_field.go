@@ -34,6 +34,7 @@ type (
 const (
 	InternalControlOrderFieldCreatedAt InternalControlOrderField = "CREATED_AT"
 	InternalControlOrderFieldName      InternalControlOrderField = "NAME"
+	InternalControlOrderFieldNextDue   InternalControlOrderField = "NEXT_DUE"
 )
 
 var (
@@ -47,6 +48,7 @@ func InternalControlOrderFields() []InternalControlOrderField {
 	return []InternalControlOrderField{
 		InternalControlOrderFieldCreatedAt,
 		InternalControlOrderFieldName,
+		InternalControlOrderFieldNextDue,
 	}
 }
 
@@ -67,5 +69,9 @@ func (v *InternalControlOrderField) UnmarshalText(text []byte) error {
 }
 
 func (p InternalControlOrderField) Column() string {
+	if p == InternalControlOrderFieldNextDue {
+		return "LEAST(next_evidence_due, next_test_due)"
+	}
+
 	return string(p)
 }

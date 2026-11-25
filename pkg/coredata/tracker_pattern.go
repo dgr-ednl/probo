@@ -46,12 +46,11 @@ type (
 		TrackerType            TrackerType             `db:"tracker_type"`
 		Pattern                string                  `db:"pattern"`
 		MatchType              TrackerPatternMatchType `db:"match_type"`
-		DisplayName            string                  `db:"display_name"`
 		Description            string                  `db:"description"`
 		Excluded               bool                    `db:"excluded"`
 		MaxAgeSeconds          *int                    `db:"max_age_seconds"`
 		Source                 *CookieSource           `db:"source"`
-		LastMatchedAt          *time.Time              `db:"last_matched_at"`
+		SourceCookieBannerID   *gid.GID                `db:"source_cookie_banner_id"`
 		MappingRequestedAt     *time.Time              `db:"mapping_requested_at"`
 		CreatedAt              time.Time               `db:"created_at"`
 		UpdatedAt              time.Time               `db:"updated_at"`
@@ -65,13 +64,7 @@ func (tp *TrackerPattern) CursorKey(field TrackerPatternOrderField) page.CursorK
 	case TrackerPatternOrderFieldCreatedAt:
 		return page.NewCursorKey(tp.ID, tp.CreatedAt)
 	case TrackerPatternOrderFieldName:
-		return page.NewCursorKey(tp.ID, tp.DisplayName)
-	case TrackerPatternOrderFieldLastMatchedAt:
-		if tp.LastMatchedAt == nil {
-			return page.NewCursorKey(tp.ID, time.Time{})
-		}
-
-		return page.NewCursorKey(tp.ID, *tp.LastMatchedAt)
+		return page.NewCursorKey(tp.ID, tp.Pattern)
 	case TrackerPatternOrderFieldUpdatedAt:
 		return page.NewCursorKey(tp.ID, tp.UpdatedAt)
 	case TrackerPatternOrderFieldSource:
@@ -130,6 +123,30 @@ func (tp *TrackerPattern) LoadByID(
 	scope Scoper,
 	trackerPatternID gid.GID,
 ) error {
+	return tp.loadByID(ctx, conn, scope, trackerPatternID, false)
+}
+
+func (tp *TrackerPattern) LoadByIDForUpdate(
+	ctx context.Context,
+	tx pg.Tx,
+	scope Scoper,
+	trackerPatternID gid.GID,
+) error {
+	return tp.loadByID(ctx, tx, scope, trackerPatternID, true)
+}
+
+func (tp *TrackerPattern) loadByID(
+	ctx context.Context,
+	conn pg.Querier,
+	scope Scoper,
+	trackerPatternID gid.GID,
+	forUpdate bool,
+) error {
+	lock := ""
+	if forUpdate {
+		lock = "FOR UPDATE"
+	}
+
 	q := `
 SELECT
 	id,
@@ -140,12 +157,11 @@ SELECT
 	tracker_type,
 	pattern,
 	match_type,
-	display_name,
 	description,
 	excluded,
 	max_age_seconds,
 	source,
-	last_matched_at,
+	source_cookie_banner_id,
 	mapping_requested_at,
 	created_at,
 	updated_at
@@ -154,10 +170,11 @@ FROM
 WHERE
 	%s
 	AND id = @tracker_pattern_id
-LIMIT 1;
+LIMIT 1
+%s
 `
 
-	q = fmt.Sprintf(q, scope.SQLFragment())
+	q = fmt.Sprintf(q, scope.SQLFragment(), lock)
 
 	args := pgx.StrictNamedArgs{"tracker_pattern_id": trackerPatternID}
 	maps.Copy(args, scope.SQLArguments())
@@ -208,12 +225,11 @@ SELECT
 	tracker_type,
 	pattern,
 	match_type,
-	display_name,
 	description,
 	excluded,
 	max_age_seconds,
 	source,
-	last_matched_at,
+	source_cookie_banner_id,
 	mapping_requested_at,
 	created_at,
 	updated_at
@@ -271,12 +287,11 @@ SELECT
 	tracker_type,
 	pattern,
 	match_type,
-	display_name,
 	description,
 	excluded,
 	max_age_seconds,
 	source,
-	last_matched_at,
+	source_cookie_banner_id,
 	mapping_requested_at,
 	created_at,
 	updated_at
@@ -338,12 +353,11 @@ SELECT
 	tracker_type,
 	pattern,
 	match_type,
-	display_name,
 	description,
 	excluded,
 	max_age_seconds,
 	source,
-	last_matched_at,
+	source_cookie_banner_id,
 	mapping_requested_at,
 	created_at,
 	updated_at
@@ -415,12 +429,11 @@ INSERT INTO tracker_patterns (
 	tracker_type,
 	pattern,
 	match_type,
-	display_name,
 	description,
 	excluded,
 	max_age_seconds,
 	source,
-	last_matched_at,
+	source_cookie_banner_id,
 	mapping_requested_at,
 	created_at,
 	updated_at
@@ -434,12 +447,11 @@ INSERT INTO tracker_patterns (
 	@tracker_type,
 	@pattern,
 	@match_type,
-	@display_name,
 	@description,
 	@excluded,
 	@max_age_seconds,
 	@source,
-	@last_matched_at,
+	@source_cookie_banner_id,
 	@mapping_requested_at,
 	@created_at,
 	@updated_at
@@ -456,12 +468,11 @@ INSERT INTO tracker_patterns (
 		"tracker_type":              tp.TrackerType,
 		"pattern":                   tp.Pattern,
 		"match_type":                tp.MatchType,
-		"display_name":              tp.DisplayName,
 		"description":               tp.Description,
 		"excluded":                  tp.Excluded,
 		"max_age_seconds":           tp.MaxAgeSeconds,
 		"source":                    tp.Source,
-		"last_matched_at":           tp.LastMatchedAt,
+		"source_cookie_banner_id":   tp.SourceCookieBannerID,
 		"mapping_requested_at":      tp.MappingRequestedAt,
 		"created_at":                tp.CreatedAt,
 		"updated_at":                tp.UpdatedAt,
@@ -497,12 +508,11 @@ INSERT INTO tracker_patterns (
 	tracker_type,
 	pattern,
 	match_type,
-	display_name,
 	description,
 	excluded,
 	max_age_seconds,
 	source,
-	last_matched_at,
+	source_cookie_banner_id,
 	mapping_requested_at,
 	created_at,
 	updated_at
@@ -516,12 +526,11 @@ INSERT INTO tracker_patterns (
 	@tracker_type,
 	@pattern,
 	@match_type,
-	@display_name,
 	@description,
 	@excluded,
 	@max_age_seconds,
 	@source,
-	@last_matched_at,
+	@source_cookie_banner_id,
 	@mapping_requested_at,
 	@created_at,
 	@updated_at
@@ -539,12 +548,11 @@ ON CONFLICT (cookie_banner_id, tracker_type, pattern, COALESCE(max_age_seconds, 
 		"tracker_type":              tp.TrackerType,
 		"pattern":                   tp.Pattern,
 		"match_type":                tp.MatchType,
-		"display_name":              tp.DisplayName,
 		"description":               tp.Description,
 		"excluded":                  tp.Excluded,
 		"max_age_seconds":           tp.MaxAgeSeconds,
 		"source":                    tp.Source,
-		"last_matched_at":           tp.LastMatchedAt,
+		"source_cookie_banner_id":   tp.SourceCookieBannerID,
 		"mapping_requested_at":      tp.MappingRequestedAt,
 		"created_at":                tp.CreatedAt,
 		"updated_at":                tp.UpdatedAt,
@@ -574,12 +582,11 @@ UPDATE tracker_patterns
 SET
 	common_tracker_pattern_id = @common_tracker_pattern_id,
 	cookie_category_id = @cookie_category_id,
-	display_name = @display_name,
 	max_age_seconds = @max_age_seconds,
 	description = @description,
 	excluded = @excluded,
 	source = @source,
-	last_matched_at = @last_matched_at,
+	source_cookie_banner_id = @source_cookie_banner_id,
 	updated_at = @updated_at
 WHERE
 	%s
@@ -592,12 +599,11 @@ WHERE
 		"id":                        tp.ID,
 		"common_tracker_pattern_id": tp.CommonTrackerPatternID,
 		"cookie_category_id":        tp.CookieCategoryID,
-		"display_name":              tp.DisplayName,
 		"max_age_seconds":           tp.MaxAgeSeconds,
 		"description":               tp.Description,
 		"excluded":                  tp.Excluded,
 		"source":                    tp.Source,
-		"last_matched_at":           tp.LastMatchedAt,
+		"source_cookie_banner_id":   tp.SourceCookieBannerID,
 		"updated_at":                tp.UpdatedAt,
 	}
 	maps.Copy(args, scope.SQLArguments())
@@ -622,8 +628,8 @@ WHERE
 
 // UpdateMapping writes only the columns the tracker-mapping worker
 // resolves — common_tracker_pattern_id and an enriched description —
-// leaving the user-editable fields (display_name, excluded,
-// cookie_category_id, max_age_seconds, source, last_matched_at)
+// leaving the user-editable fields (excluded,
+// cookie_category_id, max_age_seconds, source)
 // untouched.
 //
 // The worker loads the pattern in its claim transaction and commits the
@@ -697,41 +703,6 @@ WHERE
 	return nil
 }
 
-func (tps *TrackerPatterns) RefreshLastMatchedAtByCookieBannerID(
-	ctx context.Context,
-	tx pg.Tx,
-	scope Scoper,
-	cookieBannerID gid.GID,
-) error {
-	q := `
-UPDATE tracker_patterns
-SET
-	last_matched_at = sub.max_detected
-FROM (
-	SELECT tracker_pattern_id, MAX(last_detected_at) AS max_detected
-	FROM detected_trackers
-	WHERE %[1]s AND cookie_banner_id = @cookie_banner_id
-	GROUP BY tracker_pattern_id
-) sub
-WHERE
-	tracker_patterns.id = sub.tracker_pattern_id
-	AND %[1]s
-	AND tracker_patterns.cookie_banner_id = @cookie_banner_id
-`
-
-	q = fmt.Sprintf(q, scope.SQLFragment())
-
-	args := pgx.StrictNamedArgs{"cookie_banner_id": cookieBannerID}
-	maps.Copy(args, scope.SQLArguments())
-
-	_, err := tx.Exec(ctx, q, args)
-	if err != nil {
-		return fmt.Errorf("cannot refresh last_matched_at for banner tracker patterns: %w", err)
-	}
-
-	return nil
-}
-
 func (tps *TrackerPatterns) LoadByCookieBannerID(
 	ctx context.Context,
 	conn pg.Querier,
@@ -750,12 +721,11 @@ SELECT
 	tracker_type,
 	pattern,
 	match_type,
-	display_name,
 	description,
 	excluded,
 	max_age_seconds,
 	source,
-	last_matched_at,
+	source_cookie_banner_id,
 	mapping_requested_at,
 	created_at,
 	updated_at
@@ -845,12 +815,11 @@ SELECT
 	tracker_type,
 	pattern,
 	match_type,
-	display_name,
 	description,
 	excluded,
 	max_age_seconds,
 	source,
-	last_matched_at,
+	source_cookie_banner_id,
 	mapping_requested_at,
 	created_at,
 	updated_at
@@ -989,44 +958,6 @@ WHERE
 	return commonPatternIDs, nil
 }
 
-func (tps *TrackerPatterns) UpdateLastMatchedAt(
-	ctx context.Context,
-	tx pg.Tx,
-	scope Scoper,
-	patternIDs []gid.GID,
-	matchedAt time.Time,
-) error {
-	if len(patternIDs) == 0 {
-		return nil
-	}
-
-	q := `
-UPDATE tracker_patterns
-SET
-	last_matched_at = @matched_at,
-	updated_at = @updated_at
-WHERE
-	%s
-	AND id = ANY(@pattern_ids)
-`
-
-	q = fmt.Sprintf(q, scope.SQLFragment())
-
-	args := pgx.StrictNamedArgs{
-		"pattern_ids": patternIDs,
-		"matched_at":  matchedAt,
-		"updated_at":  matchedAt,
-	}
-	maps.Copy(args, scope.SQLArguments())
-
-	_, err := tx.Exec(ctx, q, args)
-	if err != nil {
-		return fmt.Errorf("cannot update last_matched_at for tracker patterns: %w", err)
-	}
-
-	return nil
-}
-
 func (tps *TrackerPatterns) MoveToCategoryByCookieCategoryID(
 	ctx context.Context,
 	tx pg.Tx,
@@ -1074,12 +1005,11 @@ SELECT
 	tracker_type,
 	pattern,
 	match_type,
-	display_name,
 	description,
 	excluded,
 	max_age_seconds,
 	source,
-	last_matched_at,
+	source_cookie_banner_id,
 	mapping_requested_at,
 	created_at,
 	updated_at

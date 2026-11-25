@@ -36,18 +36,22 @@ import (
 
 	"github.com/aws/aws-sdk-go-v2/service/s3"
 	"go.gearno.de/crypto/uuid"
+	"go.gearno.de/kit/log"
 	"go.gearno.de/kit/pg"
 	"go.probo.inc/probo/packages/emails"
+	"go.probo.inc/probo/pkg/automerge"
 	"go.probo.inc/probo/pkg/awsconfig"
+	"go.probo.inc/probo/pkg/collaboration"
 	"go.probo.inc/probo/pkg/coredata"
 	"go.probo.inc/probo/pkg/docgen"
 	"go.probo.inc/probo/pkg/esign"
 	"go.probo.inc/probo/pkg/gid"
 	"go.probo.inc/probo/pkg/html2pdf"
 	"go.probo.inc/probo/pkg/mail"
+	"go.probo.inc/probo/pkg/notification"
 	"go.probo.inc/probo/pkg/page"
 	"go.probo.inc/probo/pkg/pdfutils"
-	"go.probo.inc/probo/pkg/prosemirror"
+	"go.probo.inc/probo/pkg/richtext"
 	"go.probo.inc/probo/pkg/validator"
 	"go.probo.inc/probo/pkg/webhook"
 	webhooktypes "go.probo.inc/probo/pkg/webhook/types"
@@ -57,18 +61,14 @@ const DocumentSignatureConsentText = "By clicking \"Review and sign\", I consent
 
 type (
 	DocumentService struct {
-		svc                     *Service
-		html2pdfConverter       *html2pdf.Converter
-		invitationTokenValidity time.Duration
-		tokenSecret             string
+		svc               *Service
+		collaboration     *collaboration.Service
+		html2pdfConverter *html2pdf.Converter
 	}
 
 	ErrSignatureNotCancellable struct {
 		currentState  coredata.DocumentVersionSignatureState
 		expectedState coredata.DocumentVersionSignatureState
-	}
-
-	ErrDocumentVersionNotDraft struct {
 	}
 
 	ErrDocumentVersionNotPublished struct {
@@ -80,19 +80,10 @@ type (
 	ErrDocumentVersionPendingApproval struct {
 	}
 
-	ErrDocumentArchived struct {
-	}
-
-	ErrDocumentDraftNotDeletable struct {
-	}
-
 	ErrDocumentNotArchived struct {
 	}
 
 	ErrDocumentGenerated struct {
-	}
-
-	ErrDocumentVersionGenerated struct {
 	}
 
 	ErrDocumentVersionSignatureAlreadySigned struct {
@@ -146,10 +137,11 @@ type (
 	}
 
 	PublishDocumentRequest struct {
-		DocumentID  gid.GID
-		Minor       bool
-		ApproverIDs []gid.GID
-		Changelog   string
+		DocumentID      gid.GID
+		Minor           bool
+		ApproverIDs     []gid.GID
+		Changelog       string
+		IgnoreUnchanged bool
 	}
 
 	PublishDocumentResult struct {
@@ -267,10 +259,6 @@ func (e ErrSignatureNotCancellable) Error() string {
 	)
 }
 
-func (e ErrDocumentVersionNotDraft) Error() string {
-	return "document version is not a draft"
-}
-
 func (e ErrDocumentVersionNotPublished) Error() string {
 	return "document version is not published"
 }
@@ -283,24 +271,12 @@ func (e ErrDocumentVersionPendingApproval) Error() string {
 	return "cannot publish a document version that is pending approval"
 }
 
-func (e ErrDocumentArchived) Error() string {
-	return "cannot modify an archived document"
-}
-
-func (e ErrDocumentDraftNotDeletable) Error() string {
-	return "latest version is not a deletable draft"
-}
-
 func (e ErrDocumentNotArchived) Error() string {
 	return "cannot unarchive a document that is not archived"
 }
 
 func (e ErrDocumentGenerated) Error() string {
 	return "cannot create draft for a generated document"
-}
-
-func (e ErrDocumentVersionGenerated) Error() string {
-	return "cannot edit content of a generated document version"
 }
 
 func (e ErrDocumentVersionSignatureAlreadySigned) Error() string {
@@ -328,6 +304,35 @@ func (s *DocumentService) Get(
 	}
 
 	return document, nil
+}
+
+func (s *DocumentService) LiveContent(
+	ctx context.Context,
+	scope coredata.Scoper,
+	documentID gid.GID,
+) (string, error) {
+	var content string
+
+	err := s.svc.pg.WithConn(
+		ctx,
+		func(ctx context.Context, conn pg.Querier) error {
+			document := &coredata.Document{}
+			if err := document.LoadByID(ctx, conn, scope, documentID); err != nil {
+				return err
+			}
+
+			var err error
+
+			content, err = s.collaboration.MaterializedContent(ctx, scope, conn, document.ID, document.Content)
+
+			return err
+		},
+	)
+	if err != nil {
+		return "", err
+	}
+
+	return content, nil
 }
 
 func (s *DocumentService) GetDefaultApprovers(
@@ -568,17 +573,25 @@ func (s *DocumentService) publish(
 
 	result := &PublishDocumentResult{}
 
-	dv := &coredata.DocumentVersion{}
-	if err := dv.LoadLatestVersion(ctx, tx, scope, req.DocumentID); err != nil {
-		return nil, fmt.Errorf("cannot load latest version: %w", err)
+	// Lock the collaboration document for the whole publish so the
+	// no-open-suggestions check and the snapshot materialization see one
+	// revision; a concurrent suggestion persist blocks on the same row.
+	collabDocument := &coredata.CollaborationDocument{}
+	if err := collabDocument.LoadByDocumentIDForUpdate(ctx, tx, scope, req.DocumentID); err != nil &&
+		!errors.Is(err, coredata.ErrResourceNotFound) {
+		return nil, fmt.Errorf("cannot lock collaboration document: %w", err)
 	}
 
-	if dv.Status == coredata.DocumentVersionStatusPendingApproval {
-		return nil, &ErrDocumentVersionPendingApproval{}
+	if err := s.ensureNoPendingApproval(ctx, scope, tx, req.DocumentID); err != nil {
+		return nil, err
+	}
+
+	if err := s.collaboration.EnsureNoOpenSuggestions(ctx, tx, scope, req.DocumentID); err != nil {
+		return nil, err
 	}
 
 	if req.Minor {
-		document, version, err := s.publishMinor(ctx, scope, tx, req.DocumentID, &req.Changelog, false)
+		document, version, err := s.publishMinor(ctx, scope, tx, req.DocumentID, &req.Changelog, req.IgnoreUnchanged)
 		if err != nil {
 			return nil, fmt.Errorf("cannot publish minor version: %w", err)
 		}
@@ -595,7 +608,7 @@ func (s *DocumentService) publish(
 	}
 
 	if document.ArchivedAt != nil {
-		return nil, &ErrDocumentArchived{}
+		return nil, &collaboration.ErrDocumentArchived{}
 	}
 
 	defaultApprovers := &coredata.DocumentDefaultApprovers{}
@@ -604,7 +617,7 @@ func (s *DocumentService) publish(
 	}
 
 	if len(req.ApproverIDs) == 0 {
-		publishedDocument, version, err := s.publishMajor(ctx, scope, tx, req.DocumentID, &req.Changelog, false)
+		publishedDocument, version, err := s.publishMajor(ctx, scope, tx, req.DocumentID, &req.Changelog, req.IgnoreUnchanged)
 		if err != nil {
 			return nil, fmt.Errorf("cannot publish major version: %w", err)
 		}
@@ -615,7 +628,28 @@ func (s *DocumentService) publish(
 		return result, nil
 	}
 
-	if err := s.requestMajorApproval(ctx, scope, tx, req, document, dv, result); err != nil {
+	if req.IgnoreUnchanged {
+		published := &coredata.DocumentVersion{}
+
+		err := published.LoadLatestPublishedVersion(ctx, tx, scope, req.DocumentID)
+		if err == nil {
+			changed, err := s.liveDocumentChanged(ctx, scope, tx, document, published)
+			if err != nil {
+				return nil, err
+			}
+
+			if !changed {
+				result.Document = document
+				result.Version = published
+
+				return result, nil
+			}
+		} else if !errors.Is(err, coredata.ErrResourceNotFound) {
+			return nil, fmt.Errorf("cannot load published version: %w", err)
+		}
+	}
+
+	if err := s.requestMajorApproval(ctx, scope, tx, req, document, result); err != nil {
 		return nil, fmt.Errorf("cannot request major approval: %w", err)
 	}
 
@@ -628,7 +662,6 @@ func (s *DocumentService) requestMajorApproval(
 	tx pg.Tx,
 	req PublishDocumentRequest,
 	document *coredata.Document,
-	dv *coredata.DocumentVersion,
 	result *PublishDocumentResult,
 ) error {
 	profiles := &coredata.MembershipProfiles{}
@@ -643,26 +676,35 @@ func (s *DocumentService) requestMajorApproval(
 		}
 	}
 
-	if dv.Status != coredata.DocumentVersionStatusDraft {
-		return &ErrDocumentVersionNotDraft{}
+	version, err := s.insertSnapshot(
+		ctx,
+		scope,
+		tx,
+		document,
+		false,
+		coredata.DocumentVersionStatusPendingApproval,
+		&req.Changelog,
+	)
+	if err != nil {
+		return err
 	}
 
-	quorum, err := s.svc.DocumentApprovals.RequestApproval(ctx, scope, tx, document, dv, req.ApproverIDs, &req.Changelog)
+	quorum, err := s.svc.DocumentApprovals.RequestApproval(ctx, scope, tx, document, version, req.ApproverIDs, &req.Changelog)
 	if err != nil {
 		return fmt.Errorf("cannot request approval: %w", err)
 	}
 
 	result.Document = document
-	result.Version = dv
+	result.Version = version
 	result.Quorum = quorum
 
 	if err := s.emitDocumentEvent(
 		ctx,
 		scope,
 		tx,
-		dv.DocumentID,
+		version.DocumentID,
 		coredata.WebhookEventTypeDocumentVersionApprovalQuorumRequested,
-		dv,
+		version,
 		nil,
 		&quorum.ID,
 		nil,
@@ -676,46 +718,35 @@ func (s *DocumentService) requestMajorApproval(
 func (s *DocumentService) Create(
 	ctx context.Context, scope coredata.Scoper,
 	req CreateDocumentRequest,
-) (*coredata.Document, *coredata.DocumentVersion, error) {
+) (*coredata.Document, error) {
 	if err := req.Validate(); err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 
 	now := time.Now()
 	documentID := gid.New(scope.GetTenantID(), coredata.DocumentEntityType)
-	documentVersionID := gid.New(scope.GetTenantID(), coredata.DocumentVersionEntityType)
 
 	organization := &coredata.Organization{}
-
-	document := &coredata.Document{
-		ID:        documentID,
-		WriteMode: coredata.DocumentWriteModeAuthored,
-		Status:    coredata.DocumentStatusActive,
-		CreatedAt: now,
-		UpdatedAt: now,
-	}
 
 	content := req.Content
 	if strings.TrimSpace(content) != "" {
 		var sanitizeErr error
 
-		content, sanitizeErr = prosemirror.SanitizeDocumentJSON(content)
+		content, sanitizeErr = richtext.DocumentSchema.Sanitize(content)
 		if sanitizeErr != nil {
-			return nil, nil, fmt.Errorf("cannot sanitize document content: %w", sanitizeErr)
+			return nil, fmt.Errorf("cannot sanitize document content: %w", sanitizeErr)
 		}
 	}
 
-	documentVersion := &coredata.DocumentVersion{
-		ID:             documentVersionID,
-		DocumentID:     documentID,
+	document := &coredata.Document{
+		ID:             documentID,
+		WriteMode:      coredata.DocumentWriteModeAuthored,
+		Status:         coredata.DocumentStatusActive,
 		Title:          req.Title,
-		Major:          0,
-		Minor:          1,
-		Content:        content,
-		Status:         coredata.DocumentVersionStatusDraft,
 		Classification: req.Classification,
 		DocumentType:   req.DocumentType,
 		Orientation:    coredata.DocumentVersionOrientationPortrait,
+		Content:        content,
 		CreatedAt:      now,
 		UpdatedAt:      now,
 	}
@@ -733,10 +764,14 @@ func (s *DocumentService) Create(
 				return fmt.Errorf("cannot insert document: %w", err)
 			}
 
-			documentVersion.OrganizationID = organization.ID
-
-			if err := documentVersion.Insert(ctx, conn, scope); err != nil {
-				return fmt.Errorf("cannot create document version: %w", err)
+			if err := s.collaboration.PutContent(
+				ctx,
+				conn,
+				scope,
+				document.ID,
+				content,
+			); err != nil {
+				return fmt.Errorf("cannot store document content: %w", err)
 			}
 
 			if len(req.DefaultApproverIDs) > 0 {
@@ -755,28 +790,14 @@ func (s *DocumentService) Create(
 				return fmt.Errorf("cannot emit document created webhook: %w", err)
 			}
 
-			if err := s.emitDocumentEvent(
-				ctx,
-				scope,
-				conn,
-				documentVersion.DocumentID,
-				coredata.WebhookEventTypeDocumentVersionCreated,
-				documentVersion,
-				nil,
-				nil,
-				nil,
-			); err != nil {
-				return fmt.Errorf("cannot emit document version created webhook: %w", err)
-			}
-
 			return nil
 		},
 	)
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 
-	return document, documentVersion, nil
+	return document, nil
 }
 
 func (s *DocumentService) SignDocumentVersionByIdentity(
@@ -807,7 +828,7 @@ func (s *DocumentService) SignDocumentVersionByIdentity(
 			}
 
 			if document.ArchivedAt != nil {
-				return &ErrDocumentArchived{}
+				return &collaboration.ErrDocumentArchived{}
 			}
 
 			profile := &coredata.MembershipProfile{}
@@ -886,7 +907,7 @@ func (s *DocumentService) SignDocumentVersionByIdentity(
 			}
 
 			if document.ArchivedAt != nil {
-				return &ErrDocumentArchived{}
+				return &collaboration.ErrDocumentArchived{}
 			}
 
 			documentVersionSignature = &coredata.DocumentVersionSignature{}
@@ -915,7 +936,6 @@ func (s *DocumentService) SignDocumentVersionByIdentity(
 					SignerIPAddr:   req.SignerIPAddr,
 					SignerUA:       req.SignerUA,
 					ConsentText:    DocumentSignatureConsentText,
-					EmailSubject:   fmt.Sprintf("Your signed %s - Certificate of Completion", document.Title),
 				},
 			)
 			if err != nil {
@@ -929,6 +949,18 @@ func (s *DocumentService) SignDocumentVersionByIdentity(
 
 			if err := documentVersionSignature.Update(ctx, tx, scope); err != nil {
 				return fmt.Errorf("cannot update document version signature: %w", err)
+			}
+
+			if err := notification.Resolve(
+				ctx,
+				tx,
+				scope,
+				document.OrganizationID,
+				documentVersionSignature.SignedBy,
+				coredata.NotificationTypeDocumentSignatureRequested,
+				document.ID,
+			); err != nil {
+				return fmt.Errorf("cannot resolve signature notification: %w", err)
 			}
 
 			if err := s.emitDocumentEvent(
@@ -953,45 +985,6 @@ func (s *DocumentService) SignDocumentVersionByIdentity(
 	}
 
 	return documentVersionSignature, nil
-}
-
-func (s *DocumentService) updateVersionInTx(
-	ctx context.Context, scope coredata.Scoper,
-	tx pg.Tx,
-	draftVersion *coredata.DocumentVersion,
-	content *string,
-	classification *coredata.DocumentClassification,
-	documentType *coredata.DocumentType,
-	title *string,
-) error {
-	if content != nil {
-		sanitized, err := prosemirror.SanitizeDocumentJSON(*content)
-		if err != nil {
-			return fmt.Errorf("cannot sanitize document content: %w", err)
-		}
-
-		draftVersion.Content = sanitized
-	}
-
-	if title != nil {
-		draftVersion.Title = *title
-	}
-
-	if classification != nil {
-		draftVersion.Classification = *classification
-	}
-
-	if documentType != nil {
-		draftVersion.DocumentType = *documentType
-	}
-
-	draftVersion.UpdatedAt = time.Now()
-
-	if err := draftVersion.Update(ctx, tx, scope); err != nil {
-		return fmt.Errorf("cannot update document version: %w", err)
-	}
-
-	return nil
 }
 
 func (s *DocumentService) GetVersionSignature(
@@ -1036,12 +1029,12 @@ func (s *DocumentService) BulkRequestSignatures(
 
 			for _, documentID := range req.DocumentIDs {
 				documentVersion := &coredata.DocumentVersion{}
-				if err := documentVersion.LoadLatestVersion(ctx, tx, scope, documentID); err != nil {
-					return fmt.Errorf("cannot load latest version for document %q: %w", documentID, err)
-				}
+				if err := documentVersion.LoadLatestPublishedVersion(ctx, tx, scope, documentID); err != nil {
+					if errors.Is(err, coredata.ErrResourceNotFound) {
+						return &ErrDocumentVersionNotPublished{}
+					}
 
-				if documentVersion.Status != coredata.DocumentVersionStatusPublished {
-					return &ErrDocumentVersionNotPublished{}
+					return fmt.Errorf("cannot load published version for document %q: %w", documentID, err)
 				}
 
 				document := &coredata.Document{}
@@ -1050,7 +1043,7 @@ func (s *DocumentService) BulkRequestSignatures(
 				}
 
 				for _, signatoryID := range req.SignatoryIDs {
-					signature, created, err := s.createSignatureRequestInTx(ctx, scope, tx, documentVersion.ID, signatoryID)
+					signature, created, err := s.createSignatureRequestInTx(ctx, scope, tx, document, documentVersion.ID, signatoryID)
 					if err != nil {
 						return fmt.Errorf("cannot create signature request for document %q and signatory %q: %w", documentID, signatoryID, err)
 					}
@@ -1090,6 +1083,7 @@ func (s *DocumentService) BulkRequestSignatures(
 func (s *DocumentService) createSignatureRequestInTx(
 	ctx context.Context, scope coredata.Scoper,
 	tx pg.Tx,
+	document *coredata.Document,
 	documentVersionID gid.GID,
 	signatoryID gid.GID,
 ) (*coredata.DocumentVersionSignature, bool, error) {
@@ -1138,6 +1132,21 @@ func (s *DocumentService) createSignatureRequestInTx(
 		return nil, false, fmt.Errorf("cannot insert document version signature: %w", err)
 	}
 
+	if err := notification.Insert(
+		ctx,
+		tx,
+		scope,
+		notification.InsertRequest{
+			OrganizationID:     document.OrganizationID,
+			RecipientProfileID: signatory.ID,
+			Type:               coredata.NotificationTypeDocumentSignatureRequested,
+			SubjectID:          document.ID,
+			Title:              document.Title,
+		},
+	); err != nil {
+		return nil, false, fmt.Errorf("cannot insert signature notification: %w", err)
+	}
+
 	return documentVersionSignature, true, nil
 }
 
@@ -1161,7 +1170,7 @@ func (s *DocumentService) RequestSignature(
 			}
 
 			if document.ArchivedAt != nil {
-				return &ErrDocumentArchived{}
+				return &collaboration.ErrDocumentArchived{}
 			}
 
 			if documentVersion.Status != coredata.DocumentVersionStatusPublished {
@@ -1189,7 +1198,7 @@ func (s *DocumentService) RequestSignature(
 				created bool
 			)
 
-			signature, created, err = s.createSignatureRequestInTx(ctx, scope, tx, req.DocumentVersionID, req.Signatory)
+			signature, created, err = s.createSignatureRequestInTx(ctx, scope, tx, document, req.DocumentVersionID, req.Signatory)
 			if err != nil {
 				return fmt.Errorf("cannot create signature request: %w", err)
 			}
@@ -1275,51 +1284,6 @@ func (s *DocumentService) IsVersionSignedByUserEmail(
 	return signed, nil
 }
 
-func (s *DocumentService) createDraftInTx(
-	ctx context.Context, scope coredata.Scoper,
-	tx pg.Tx,
-	document *coredata.Document,
-	latestVersion *coredata.DocumentVersion,
-) (*coredata.DocumentVersion, error) {
-	now := time.Now()
-
-	draftVersion := &coredata.DocumentVersion{
-		ID:             gid.New(scope.GetTenantID(), coredata.DocumentVersionEntityType),
-		OrganizationID: document.OrganizationID,
-		DocumentID:     document.ID,
-		Title:          latestVersion.Title,
-		Major:          latestVersion.Major,
-		Minor:          latestVersion.Minor + 1,
-		Classification: latestVersion.Classification,
-		DocumentType:   latestVersion.DocumentType,
-		Content:        latestVersion.Content,
-		Orientation:    latestVersion.Orientation,
-		Status:         coredata.DocumentVersionStatusDraft,
-		CreatedAt:      now,
-		UpdatedAt:      now,
-	}
-
-	if err := draftVersion.Insert(ctx, tx, scope); err != nil {
-		return nil, fmt.Errorf("cannot create draft: %w", err)
-	}
-
-	return draftVersion, nil
-}
-
-func (s *DocumentService) deleteDraftInTx(
-	ctx context.Context, scope coredata.Scoper,
-	tx pg.Tx,
-	draftVersion *coredata.DocumentVersion,
-) error {
-	if err := draftVersion.Delete(ctx, tx, scope); err != nil {
-		return fmt.Errorf("cannot delete document version: %w", err)
-	}
-
-	return nil
-}
-
-// For deletion events this must be called before the document is soft-deleted,
-// since Document.LoadByID filters out soft-deleted rows.
 func (s *DocumentService) emitDocumentEvent(
 	ctx context.Context, scope coredata.Scoper,
 	tx pg.Tx,
@@ -1494,6 +1458,11 @@ func (s *DocumentService) SoftDelete(
 				return err
 			}
 
+			externalLink := coredata.DocumentExternalLink{}
+			if err := externalLink.DeleteByDocumentIDs(ctx, tx, scope, []gid.GID{documentID}); err != nil {
+				return fmt.Errorf("cannot delete document external links: %w", err)
+			}
+
 			if err := s.clearDocumentReferences(ctx, scope, tx, []gid.GID{documentID}); err != nil {
 				return err
 			}
@@ -1522,6 +1491,11 @@ func (s *DocumentService) BulkSoftDelete(
 
 			if err := s.deleteDocumentEntityMappings(ctx, scope, tx, documentIDs); err != nil {
 				return err
+			}
+
+			externalLink := coredata.DocumentExternalLink{}
+			if err := externalLink.DeleteByDocumentIDs(ctx, tx, scope, documentIDs); err != nil {
+				return fmt.Errorf("cannot delete document external links: %w", err)
 			}
 
 			if err := s.clearDocumentReferences(ctx, scope, tx, documentIDs); err != nil {
@@ -1629,9 +1603,9 @@ func (s *DocumentService) deleteDocumentEntityMappings(
 		return fmt.Errorf("cannot delete internal control mappings: %w", err)
 	}
 
-	externalLink := coredata.DocumentExternalLink{}
-	if err := externalLink.DeleteByDocumentIDs(ctx, tx, scope, documentIDs); err != nil {
-		return fmt.Errorf("cannot delete document external links: %w", err)
+	employeePortalDocument := coredata.EmployeePortalDocument{}
+	if err := employeePortalDocument.DeleteByDocumentIDs(ctx, tx, scope, documentIDs); err != nil {
+		return fmt.Errorf("cannot delete employee portal document mappings: %w", err)
 	}
 
 	return nil
@@ -1836,6 +1810,26 @@ func (s *DocumentService) GetVersion(
 		ctx,
 		func(ctx context.Context, conn pg.Querier) error {
 			return documentVersion.LoadByID(ctx, conn, scope, documentVersionID)
+		},
+	)
+	if err != nil {
+		return nil, err
+	}
+
+	return documentVersion, nil
+}
+
+func (s *DocumentService) GetLatestVersion(
+	ctx context.Context,
+	scope coredata.Scoper,
+	documentID gid.GID,
+) (*coredata.DocumentVersion, error) {
+	documentVersion := &coredata.DocumentVersion{}
+
+	err := s.svc.pg.WithConn(
+		ctx,
+		func(ctx context.Context, conn pg.Querier) error {
+			return documentVersion.LoadLatestVersion(ctx, conn, scope, documentID)
 		},
 	)
 	if err != nil {
@@ -2115,18 +2109,12 @@ func (s *DocumentService) ListForInternalControlID(
 func (s *DocumentService) Update(
 	ctx context.Context, scope coredata.Scoper,
 	req UpdateDocumentRequest,
-) (*coredata.Document, *coredata.DocumentVersion, bool, error) {
+) (*coredata.Document, error) {
 	if err := req.Validate(); err != nil {
-		return nil, nil, false, err
+		return nil, err
 	}
 
 	document := &coredata.Document{}
-
-	var (
-		resultVersion *coredata.DocumentVersion
-		draftCreated  bool
-	)
-
 	now := time.Now()
 
 	err := s.svc.pg.WithTx(
@@ -2137,27 +2125,46 @@ func (s *DocumentService) Update(
 			}
 
 			if document.ArchivedAt != nil {
-				return &ErrDocumentArchived{}
+				return &collaboration.ErrDocumentArchived{}
+			}
+
+			if req.Content != nil && (document.WriteMode == coredata.DocumentWriteModeGenerated || document.WriteMode == coredata.DocumentWriteModeGoogleDrive) {
+				return &collaboration.ErrDocumentVersionGenerated{}
 			}
 
 			previousDocument := *document
+			changed := false
 
-			document.UpdatedAt = now
-
-			if err := document.Update(ctx, tx, scope); err != nil {
-				return fmt.Errorf("cannot update document: %w", err)
+			if req.Title != nil && *req.Title != document.Title {
+				document.Title = *req.Title
+				changed = true
 			}
 
-			latestVersion := &coredata.DocumentVersion{}
-			if err := latestVersion.LoadLatestVersion(ctx, tx, scope, req.DocumentID); err != nil {
-				return fmt.Errorf("cannot load latest version: %w", err)
+			if req.Classification != nil && *req.Classification != document.Classification {
+				document.Classification = *req.Classification
+				changed = true
 			}
 
-			hasVersionChanges := req.Title != nil || req.Content != nil || req.Classification != nil || req.DocumentType != nil
-			docLevelChanged := req.DefaultApproverIDs != nil
+			if req.DocumentType != nil && *req.DocumentType != document.DocumentType {
+				document.DocumentType = *req.DocumentType
+				changed = true
+			}
 
-			if req.Content != nil && document.WriteMode == coredata.DocumentWriteModeGenerated {
-				return &ErrDocumentVersionGenerated{}
+			var sanitizedContent string
+
+			if req.Content != nil {
+				content := *req.Content
+				if strings.TrimSpace(content) != "" {
+					sanitized, sanitizeErr := richtext.DocumentSchema.Sanitize(content)
+					if sanitizeErr != nil {
+						return fmt.Errorf("cannot sanitize document content: %w", sanitizeErr)
+					}
+
+					content = sanitized
+				}
+
+				sanitizedContent = content
+				changed = true
 			}
 
 			if req.DefaultApproverIDs != nil {
@@ -2172,153 +2179,57 @@ func (s *DocumentService) Update(
 				if err := defaultApprovers.MergeByDocumentID(ctx, tx, scope, req.DocumentID, document.OrganizationID, *req.DefaultApproverIDs); err != nil {
 					return fmt.Errorf("cannot update default approvers: %w", err)
 				}
+
+				changed = true
 			}
 
-			versionDeleted := false
+			if !changed {
+				return nil
+			}
 
-			var versionPrevious any
-
-			if hasVersionChanges {
-				if latestVersion.Status == coredata.DocumentVersionStatusDraft {
-					previousVersion := *latestVersion
-					versionPrevious = webhooktypes.NewDocumentVersion(&previousVersion, &previousDocument)
-
-					if err := s.updateVersionInTx(ctx, scope, tx, latestVersion, req.Content, req.Classification, req.DocumentType, req.Title); err != nil {
-						return err
-					}
-
-					if document.CurrentPublishedMajor != nil && (latestVersion.Major != 0 || latestVersion.Minor != 1) {
-						publishedVersion := &coredata.DocumentVersion{}
-						if err := publishedVersion.LoadByDocumentIDAndVersion(
-							ctx,
-							tx,
-							scope,
-							req.DocumentID,
-							*document.CurrentPublishedMajor,
-							*document.CurrentPublishedMinor,
-						); err != nil {
-							return fmt.Errorf("cannot load published version: %w", err)
-						}
-
-						if latestVersion.Title == publishedVersion.Title &&
-							latestVersion.Content == publishedVersion.Content &&
-							latestVersion.Classification == publishedVersion.Classification &&
-							latestVersion.DocumentType == publishedVersion.DocumentType {
-							if err := s.deleteDraftInTx(ctx, scope, tx, latestVersion); err != nil {
-								return err
-							}
-
-							resultVersion = nil
-							versionDeleted = true
-						}
-					}
-
-					if !versionDeleted {
-						resultVersion = latestVersion
-					}
-				} else {
-					draftVersion, err := s.createDraftInTx(ctx, scope, tx, document, latestVersion)
-					if err != nil {
-						return err
-					}
-
-					if err := s.updateVersionInTx(ctx, scope, tx, draftVersion, req.Content, req.Classification, req.DocumentType, req.Title); err != nil {
-						return err
-					}
-
-					resultVersion = draftVersion
-					draftCreated = true
+			if req.Content != nil {
+				if err := s.collaboration.PutContent(
+					ctx,
+					tx,
+					scope,
+					req.DocumentID,
+					sanitizedContent,
+				); err != nil {
+					return fmt.Errorf("cannot apply collaboration content: %w", err)
 				}
 
-				if versionDeleted {
-					if err := s.emitDocumentEvent(
-						ctx,
-						scope,
-						tx,
-						latestVersion.DocumentID,
-						coredata.WebhookEventTypeDocumentVersionDeleted,
-						latestVersion,
-						nil,
-						nil,
-						nil,
-					); err != nil {
-						return fmt.Errorf("cannot emit document version deleted webhook: %w", err)
-					}
-				} else {
-					versionEvent := coredata.WebhookEventTypeDocumentVersionUpdated
-					if draftCreated {
-						versionEvent = coredata.WebhookEventTypeDocumentVersionCreated
-						versionPrevious = nil
-					}
+				content, err := s.collaboration.MaterializedContent(
+					ctx,
+					scope,
+					tx,
+					req.DocumentID,
+					sanitizedContent,
+				)
+				if err != nil {
+					return fmt.Errorf("cannot read collaboration content: %w", err)
+				}
 
-					if err := s.emitDocumentEvent(ctx, scope, tx, resultVersion.DocumentID, versionEvent, resultVersion, nil, nil, versionPrevious); err != nil {
-						return fmt.Errorf("cannot emit document version webhook: %w", err)
-					}
+				document.Content = content
+
+				document.UpdatedAt = now
+				if err := document.UpdateContent(ctx, tx, scope); err != nil {
+					return fmt.Errorf("cannot update document content: %w", err)
 				}
 			}
 
-			if docLevelChanged {
-				if err := s.emitDocumentEvent(ctx, scope, tx, req.DocumentID, coredata.WebhookEventTypeDocumentUpdated, nil, nil, nil, webhooktypes.NewDocument(&previousDocument)); err != nil {
-					return fmt.Errorf("cannot emit document updated webhook: %w", err)
+			metadataChanged := req.Title != nil ||
+				req.Classification != nil ||
+				req.DocumentType != nil ||
+				req.DefaultApproverIDs != nil
+			if metadataChanged {
+				document.UpdatedAt = now
+				if err := document.Update(ctx, tx, scope); err != nil {
+					return fmt.Errorf("cannot update document: %w", err)
 				}
 			}
 
-			return nil
-		},
-	)
-	if err != nil {
-		return nil, nil, false, err
-	}
-
-	return document, resultVersion, draftCreated, nil
-}
-
-func (s *DocumentService) DeleteDraft(
-	ctx context.Context, scope coredata.Scoper,
-	documentID gid.GID,
-) (*coredata.Document, error) {
-	document := &coredata.Document{}
-
-	err := s.svc.pg.WithTx(
-		ctx,
-		func(ctx context.Context, tx pg.Tx) error {
-			if err := document.LoadByID(ctx, tx, scope, documentID); err != nil {
-				return fmt.Errorf("cannot load document %q: %w", documentID, err)
-			}
-
-			if document.ArchivedAt != nil {
-				return &ErrDocumentArchived{}
-			}
-
-			latestVersion := &coredata.DocumentVersion{}
-			if err := latestVersion.LoadLatestVersion(ctx, tx, scope, documentID); err != nil {
-				return fmt.Errorf("cannot load latest version: %w", err)
-			}
-
-			if latestVersion.Status != coredata.DocumentVersionStatusDraft {
-				return &ErrDocumentDraftNotDeletable{}
-			}
-
-			if latestVersion.Major == 0 && latestVersion.Minor == 1 {
-				return &ErrDocumentDraftNotDeletable{}
-			}
-
-			if err := s.deleteDraftInTx(ctx, scope, tx, latestVersion); err != nil {
-				return err
-			}
-
-			if err := s.emitDocumentEvent(
-				ctx,
-				scope,
-				tx,
-				latestVersion.DocumentID,
-				coredata.WebhookEventTypeDocumentVersionDeleted,
-				latestVersion,
-				nil,
-				nil,
-				nil,
-			); err != nil {
-				return fmt.Errorf("cannot emit document version deleted webhook: %w", err)
+			if err := s.emitDocumentEvent(ctx, scope, tx, req.DocumentID, coredata.WebhookEventTypeDocumentUpdated, nil, nil, nil, webhooktypes.NewDocument(&previousDocument)); err != nil {
+				return fmt.Errorf("cannot emit document updated webhook: %w", err)
 			}
 
 			return nil
@@ -2341,17 +2252,11 @@ func (s *DocumentService) teardownDocumentWorkflowsInTx(
 		return fmt.Errorf("cannot load document %q: %w", documentID, err)
 	}
 
-	documentVersion := &coredata.DocumentVersion{}
-	if err := documentVersion.LoadLatestVersion(ctx, tx, scope, documentID); err != nil {
-		return fmt.Errorf("cannot load latest document version: %w", err)
-	}
-
-	if err := s.svc.DocumentApprovals.voidPendingApprovalForLatestVersionInTx(
+	if err := s.svc.DocumentApprovals.voidPendingApprovalForDocumentInTx(
 		ctx,
 		scope,
 		tx,
 		document,
-		documentVersion,
 	); err != nil {
 		return err
 	}
@@ -2369,17 +2274,11 @@ func (s *DocumentService) ensureDraftReadyOnUnarchiveInTx(
 		return fmt.Errorf("cannot load document %q: %w", documentID, err)
 	}
 
-	documentVersion := &coredata.DocumentVersion{}
-	if err := documentVersion.LoadLatestVersion(ctx, tx, scope, documentID); err != nil {
-		return fmt.Errorf("cannot load latest document version: %w", err)
-	}
-
-	return s.svc.DocumentApprovals.voidPendingApprovalForLatestVersionInTx(
+	return s.svc.DocumentApprovals.voidPendingApprovalForDocumentInTx(
 		ctx,
 		scope,
 		tx,
 		document,
-		documentVersion,
 	)
 }
 
@@ -2398,7 +2297,7 @@ func (s *DocumentService) Archive(
 			}
 
 			if document.ArchivedAt != nil {
-				return &ErrDocumentArchived{}
+				return &collaboration.ErrDocumentArchived{}
 			}
 
 			if err := s.teardownDocumentWorkflowsInTx(ctx, scope, tx, documentID); err != nil {
@@ -2503,7 +2402,7 @@ func (s *DocumentService) CancelSignatureRequest(
 			}
 
 			if document.ArchivedAt != nil {
-				return &ErrDocumentArchived{}
+				return &collaboration.ErrDocumentArchived{}
 			}
 
 			if documentVersionSignature.State != coredata.DocumentVersionSignatureStateRequested {
@@ -2515,6 +2414,18 @@ func (s *DocumentService) CancelSignatureRequest(
 
 			if err := documentVersionSignature.Delete(ctx, tx, scope, documentVersionSignatureID); err != nil {
 				return fmt.Errorf("cannot delete document version signature: %w", err)
+			}
+
+			if err := notification.Resolve(
+				ctx,
+				tx,
+				scope,
+				documentVersionSignature.OrganizationID,
+				documentVersionSignature.SignedBy,
+				coredata.NotificationTypeDocumentSignatureRequested,
+				documentVersion.DocumentID,
+			); err != nil {
+				return fmt.Errorf("cannot resolve signature notification: %w", err)
 			}
 
 			if err := s.emitDocumentEvent(
@@ -2569,10 +2480,14 @@ func (s *DocumentService) ExportPDF(
 		return nil, fmt.Errorf("cannot validate PDF export options: %w", err)
 	}
 
+	var prepared *preparedDocumentExport
+
 	err := s.svc.pg.WithTx(
 		ctx,
-		func(ctx context.Context, conn pg.Tx) (err error) {
-			data, err = exportDocumentPDF(ctx, s.svc, s.html2pdfConverter, conn, scope, documentVersionID, options)
+		func(ctx context.Context, conn pg.Tx) error {
+			var err error
+
+			prepared, err = prepareDocumentExport(ctx, conn, scope, documentVersionID, options, s.svc.logger)
 			if err != nil {
 				return fmt.Errorf("cannot export document PDF: %w", err)
 			}
@@ -2581,7 +2496,12 @@ func (s *DocumentService) ExportPDF(
 		},
 	)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("cannot prepare document PDF: %w", err)
+	}
+
+	data, err = renderPreparedDocumentExport(ctx, s.svc, s.html2pdfConverter, prepared)
+	if err != nil {
+		return nil, fmt.Errorf("cannot export document PDF: %w", err)
 	}
 
 	return data, nil
@@ -2709,39 +2629,73 @@ func (s *DocumentService) BuildAndUploadExport(ctx context.Context, scope coreda
 	return exportJob, nil
 }
 
-func exportDocumentPDF(
+type preparedDocumentExport struct {
+	version    *coredata.DocumentVersion
+	input      *documentPDFInput
+	storedFile *coredata.File
+	signatures []docgen.SignatureData
+	options    ExportPDFOptions
+}
+
+func prepareDocumentExport(
 	ctx context.Context,
-	svc *Service,
-	html2pdfConverter *html2pdf.Converter,
 	conn pg.Querier,
 	scope coredata.Scoper,
 	documentVersionID gid.GID,
 	options ExportPDFOptions,
-) ([]byte, error) {
+	logger *log.Logger,
+) (*preparedDocumentExport, error) {
 	version := &coredata.DocumentVersion{}
 	if err := version.LoadByID(ctx, conn, scope, documentVersionID); err != nil {
 		return nil, fmt.Errorf("cannot load document version: %w", err)
 	}
 
-	// Published versions with a stored PDF: use the stored file,
-	// append signature page and watermark as needed.
+	prepared := &preparedDocumentExport{
+		version: version,
+		options: options,
+	}
+
 	if version.FileID != nil {
-		return exportStoredPDF(ctx, svc, html2pdfConverter, conn, scope, version, options)
-	}
+		fileRecord := &coredata.File{}
+		if err := fileRecord.LoadByID(ctx, conn, scope, *version.FileID); err != nil {
+			return nil, fmt.Errorf("cannot load document version file: %w", err)
+		}
 
-	// No stored PDF: generate on the fly without watermark — watermark is
-	// applied after merging the signature page so all pages are watermarked.
-	generateOptions := options
-	generateOptions.WithWatermark = false
-	generateOptions.WatermarkText = nil
+		prepared.storedFile = fileRecord
+	} else {
+		input, err := loadDocumentPDFInput(ctx, conn, scope, version, logger)
+		if err != nil {
+			return nil, fmt.Errorf("cannot load document PDF input: %w", err)
+		}
 
-	pdfData, err := generateDocumentPDF(ctx, svc, html2pdfConverter, conn, scope, version, generateOptions)
-	if err != nil {
-		return nil, err
+		prepared.input = input
 	}
 
 	if options.WithSignatures {
-		signaturePagePDF, err := generateSignaturePagePDF(ctx, svc, html2pdfConverter, conn, scope, version)
+		signatures, err := loadSignaturePageData(ctx, conn, scope, version)
+		if err != nil {
+			return nil, fmt.Errorf("cannot load signature page: %w", err)
+		}
+
+		prepared.signatures = signatures
+	}
+
+	return prepared, nil
+}
+
+func renderPreparedDocumentExport(
+	ctx context.Context,
+	svc *Service,
+	html2pdfConverter *html2pdf.Converter,
+	prepared *preparedDocumentExport,
+) ([]byte, error) {
+	pdfData, err := prepared.documentPDF(ctx, svc, html2pdfConverter)
+	if err != nil {
+		return nil, fmt.Errorf("cannot render document PDF: %w", err)
+	}
+
+	if len(prepared.signatures) > 0 {
+		signaturePagePDF, err := renderSignaturePagePDF(ctx, html2pdfConverter, prepared.version, prepared.signatures)
 		if err != nil {
 			return nil, fmt.Errorf("cannot generate signature page: %w", err)
 		}
@@ -2754,16 +2708,16 @@ func exportDocumentPDF(
 		}
 	}
 
-	if options.WithWatermark {
-		if options.WatermarkText == nil {
+	if prepared.options.WithWatermark {
+		if prepared.options.WatermarkText == nil {
 			return nil, fmt.Errorf("watermark text is required with watermark enabled")
 		}
 
 		pdfData, err = pdfutils.AddWatermarkWithTimestamp(
 			ctx,
 			pdfData,
-			version.Classification.String(),
-			*options.WatermarkText,
+			prepared.version.Classification.String(),
+			*prepared.options.WatermarkText,
 		)
 		if err != nil {
 			return nil, fmt.Errorf("cannot add watermark to PDF: %w", err)
@@ -2773,66 +2727,40 @@ func exportDocumentPDF(
 	return pdfData, nil
 }
 
-func exportStoredPDF(
+func (p *preparedDocumentExport) documentPDF(
 	ctx context.Context,
 	svc *Service,
 	html2pdfConverter *html2pdf.Converter,
-	conn pg.Querier,
-	scope coredata.Scoper,
-	version *coredata.DocumentVersion,
-	options ExportPDFOptions,
 ) ([]byte, error) {
-	fileRecord := &coredata.File{}
-	if err := fileRecord.LoadByID(ctx, conn, scope, *version.FileID); err != nil {
-		return nil, fmt.Errorf("cannot load document version file: %w", err)
+	if p.storedFile != nil {
+		pdfData, err := svc.fileManager.GetFileBytes(ctx, p.storedFile)
+		if err != nil {
+			return nil, fmt.Errorf("cannot download document version PDF: %w", err)
+		}
+
+		return pdfData, nil
 	}
 
-	pdfData, err := svc.fileManager.GetFileBytes(ctx, fileRecord)
+	p.input.content = docgen.EmbedContentImages(ctx, svc.logger, p.input.content, p.input.imageFiles, svc.fileManager)
+
+	options := p.options
+	options.WithWatermark = false
+	options.WatermarkText = nil
+
+	pdfData, err := renderDocumentPDF(ctx, svc, html2pdfConverter, p.input, options)
 	if err != nil {
-		return nil, fmt.Errorf("cannot download document version PDF: %w", err)
-	}
-
-	if options.WithSignatures {
-		signaturePagePDF, err := generateSignaturePagePDF(ctx, svc, html2pdfConverter, conn, scope, version)
-		if err != nil {
-			return nil, fmt.Errorf("cannot generate signature page: %w", err)
-		}
-
-		if signaturePagePDF != nil {
-			pdfData, err = pdfutils.MergePDFs(ctx, pdfData, signaturePagePDF)
-			if err != nil {
-				return nil, fmt.Errorf("cannot merge signature page: %w", err)
-			}
-		}
-	}
-
-	if options.WithWatermark {
-		if options.WatermarkText == nil {
-			return nil, fmt.Errorf("watermark text is required with watermark enabled")
-		}
-
-		pdfData, err = pdfutils.AddWatermarkWithTimestamp(
-			ctx,
-			pdfData,
-			version.Classification.String(),
-			*options.WatermarkText,
-		)
-		if err != nil {
-			return nil, fmt.Errorf("cannot add watermark to PDF: %w", err)
-		}
+		return nil, fmt.Errorf("cannot render document content: %w", err)
 	}
 
 	return pdfData, nil
 }
 
-func generateSignaturePagePDF(
+func loadSignaturePageData(
 	ctx context.Context,
-	svc *Service,
-	html2pdfConverter *html2pdf.Converter,
 	conn pg.Querier,
 	scope coredata.Scoper,
 	version *coredata.DocumentVersion,
-) ([]byte, error) {
+) ([]docgen.SignatureData, error) {
 	signaturesWithPeople := &coredata.DocumentVersionSignaturesWithPeople{}
 	if err := signaturesWithPeople.LoadByDocumentVersionIDWithPeople(ctx, conn, scope, version.ID, 1_000); err != nil {
 		return nil, fmt.Errorf("cannot load document version signatures: %w", err)
@@ -2852,10 +2780,23 @@ func generateSignaturePagePDF(
 		}
 	}
 
+	return signatureData, nil
+}
+
+func renderSignaturePagePDF(
+	ctx context.Context,
+	html2pdfConverter *html2pdf.Converter,
+	version *coredata.DocumentVersion,
+	signatures []docgen.SignatureData,
+) ([]byte, error) {
+	if len(signatures) == 0 {
+		return nil, nil
+	}
+
 	isLandscape := version.Orientation == coredata.DocumentVersionOrientationLandscape
 
 	htmlContent, err := docgen.RenderSignaturePageHTML(docgen.SignaturePageData{
-		Signatures: signatureData,
+		Signatures: signatures,
 		Landscape:  isLandscape,
 	})
 	if err != nil {
@@ -2893,25 +2834,10 @@ func generateSignaturePagePDF(
 
 type documentPDFInput struct {
 	version            *coredata.DocumentVersion
+	content            string
 	approverNames      []string
 	horizontalLogoFile *coredata.File
-}
-
-func generateDocumentPDF(
-	ctx context.Context,
-	svc *Service,
-	html2pdfConverter *html2pdf.Converter,
-	conn pg.Querier,
-	scope coredata.Scoper,
-	version *coredata.DocumentVersion,
-	options ExportPDFOptions,
-) ([]byte, error) {
-	input, err := loadDocumentPDFInput(ctx, conn, scope, version)
-	if err != nil {
-		return nil, err
-	}
-
-	return renderDocumentPDF(ctx, svc, html2pdfConverter, input, options)
+	imageFiles         []*coredata.File
 }
 
 func loadDocumentPDFInput(
@@ -2919,6 +2845,7 @@ func loadDocumentPDFInput(
 	conn pg.Querier,
 	scope coredata.Scoper,
 	version *coredata.DocumentVersion,
+	logger *log.Logger,
 ) (*documentPDFInput, error) {
 	document := &coredata.Document{}
 	organization := &coredata.Organization{}
@@ -2993,8 +2920,10 @@ func loadDocumentPDFInput(
 
 	return &documentPDFInput{
 		version:            version,
+		content:            version.Content,
 		approverNames:      approverNames,
 		horizontalLogoFile: horizontalLogoFile,
+		imageFiles:         docgen.ContentImageFiles(ctx, conn, scope, version.Content, logger),
 	}, nil
 }
 
@@ -3006,6 +2935,11 @@ func renderDocumentPDF(
 	options ExportPDFOptions,
 ) ([]byte, error) {
 	version := input.version
+
+	content := input.content
+	if content == "" {
+		content = version.Content
+	}
 
 	classification := docgen.ClassificationSecret
 
@@ -3031,7 +2965,7 @@ func renderDocumentPDF(
 
 	docData := docgen.DocumentData{
 		Title:                       version.Title,
-		Content:                     json.RawMessage([]byte(version.Content)),
+		Content:                     json.RawMessage([]byte(content)),
 		Major:                       version.Major,
 		Minor:                       version.Minor,
 		Classification:              classification,
@@ -3039,6 +2973,7 @@ func renderDocumentPDF(
 		PublishedAt:                 version.PublishedAt,
 		CompanyHorizontalLogoBase64: horizontalLogoBase64,
 		Landscape:                   isLandscape,
+		BaseURL:                     svc.baseURL,
 	}
 
 	htmlContent, err := docgen.RenderHTML(docData)
@@ -3112,7 +3047,14 @@ func (s *DocumentService) Export(
 		}
 	}()
 
-	return s.svc.pg.WithTx(
+	type archiveDocument struct {
+		filename string
+		prepared *preparedDocumentExport
+	}
+
+	var documents []archiveDocument
+
+	err = s.svc.pg.WithTx(
 		ctx,
 		func(ctx context.Context, conn pg.Tx) error {
 			for i, documentID := range documentIDs {
@@ -3122,39 +3064,49 @@ func (s *DocumentService) Export(
 				}
 
 				documentVersion := &coredata.DocumentVersion{}
-				if err := documentVersion.LoadLatestVersion(ctx, conn, scope, documentID); err != nil {
+				if err := documentVersion.LoadLatestPublishedVersion(ctx, conn, scope, documentID); err != nil {
+					if errors.Is(err, coredata.ErrResourceNotFound) {
+						return &ErrDocumentVersionNotPublished{}
+					}
+
 					return fmt.Errorf("cannot load document version for %q: %w", documentID, err)
 				}
 
-				exportedPDF, err := exportDocumentPDF(
-					ctx,
-					s.svc,
-					s.html2pdfConverter,
-					conn,
-					scope,
-					documentVersion.ID,
-					options,
-				)
+				prepared, err := prepareDocumentExport(ctx, conn, scope, documentVersion.ID, options, s.svc.logger)
 				if err != nil {
 					return fmt.Errorf("cannot export document PDF for %q: %w", documentID, err)
 				}
 
-				filename := fmt.Sprintf("%d_%s.pdf", i+1, sanitizeFilename(document.Title))
-
-				w, err := archive.Create(filename)
-				if err != nil {
-					return fmt.Errorf("cannot create document in archive: %w", err)
-				}
-
-				_, err = w.Write(exportedPDF)
-				if err != nil {
-					return fmt.Errorf("cannot write document to archive: %w", err)
-				}
+				documents = append(documents, archiveDocument{
+					filename: fmt.Sprintf("%d_%s.pdf", i+1, sanitizeFilename(document.Title)),
+					prepared: prepared,
+				})
 			}
 
 			return nil
 		},
 	)
+	if err != nil {
+		return fmt.Errorf("cannot prepare document export: %w", err)
+	}
+
+	for _, document := range documents {
+		exportedPDF, err := renderPreparedDocumentExport(ctx, s.svc, s.html2pdfConverter, document.prepared)
+		if err != nil {
+			return fmt.Errorf("cannot export document PDF: %w", err)
+		}
+
+		w, err := archive.Create(document.filename)
+		if err != nil {
+			return fmt.Errorf("cannot create document in archive: %w", err)
+		}
+
+		if _, err := w.Write(exportedPDF); err != nil {
+			return fmt.Errorf("cannot write document to archive: %w", err)
+		}
+	}
+
+	return nil
 }
 
 func (s *DocumentService) SendExportEmail(
@@ -3258,36 +3210,122 @@ func sanitizeFilename(title string) string {
 	return sanitized
 }
 
-func (s *DocumentService) loadDraftForPublish(
-	ctx context.Context, scope coredata.Scoper,
+func (s *DocumentService) ensureNoPendingApproval(
+	ctx context.Context,
+	scope coredata.Scoper,
 	tx pg.Tx,
 	documentID gid.GID,
-	ignoreExisting bool,
-) (*coredata.Document, *coredata.DocumentVersion, error) {
-	document := &coredata.Document{}
-	documentVersion := &coredata.DocumentVersion{}
+) error {
+	pending := &coredata.DocumentVersion{}
 
-	if err := document.LoadByID(ctx, tx, scope, documentID); err != nil {
-		return nil, nil, fmt.Errorf("cannot load document %q: %w", documentID, err)
+	err := pending.LoadPendingApprovalByDocumentID(ctx, tx, scope, documentID)
+	if errors.Is(err, coredata.ErrResourceNotFound) {
+		return nil
 	}
 
-	if document.ArchivedAt != nil {
-		return nil, nil, &ErrDocumentArchived{}
+	if err != nil {
+		return fmt.Errorf("cannot load pending approval: %w", err)
 	}
 
-	if err := documentVersion.LoadLatestVersion(ctx, tx, scope, documentID); err != nil {
-		return nil, nil, fmt.Errorf("cannot load current draft: %w", err)
+	return &ErrDocumentVersionPendingApproval{}
+}
+
+func snapshotNumber(document *coredata.Document, minor bool) (int, int) {
+	if minor {
+		if document.CurrentPublishedMajor != nil && document.CurrentPublishedMinor != nil {
+			return *document.CurrentPublishedMajor, *document.CurrentPublishedMinor + 1
+		}
+
+		return 0, 1
 	}
 
-	if ignoreExisting && documentVersion.Status == coredata.DocumentVersionStatusPublished {
-		return document, documentVersion, nil
+	if document.CurrentPublishedMajor != nil {
+		return *document.CurrentPublishedMajor + 1, 0
 	}
 
-	if documentVersion.Status != coredata.DocumentVersionStatusDraft && documentVersion.Status != coredata.DocumentVersionStatusPendingApproval {
-		return nil, nil, &ErrDocumentVersionNotDraft{}
+	return 1, 0
+}
+
+func (s *DocumentService) liveDocumentChanged(
+	ctx context.Context,
+	scope coredata.Scoper,
+	tx pg.Tx,
+	document *coredata.Document,
+	published *coredata.DocumentVersion,
+) (bool, error) {
+	content, err := s.collaboration.MaterializedContent(ctx, scope, tx, document.ID, document.Content)
+	if err != nil {
+		return false, err
 	}
 
-	return document, documentVersion, nil
+	changed := content != published.Content ||
+		document.Title != published.Title ||
+		document.Classification != published.Classification ||
+		document.DocumentType != published.DocumentType ||
+		document.Orientation != published.Orientation
+
+	return changed, nil
+}
+
+func (s *DocumentService) insertSnapshot(
+	ctx context.Context,
+	scope coredata.Scoper,
+	tx pg.Tx,
+	document *coredata.Document,
+	minor bool,
+	status coredata.DocumentVersionStatus,
+	changelog *string,
+) (*coredata.DocumentVersion, error) {
+	content, err := s.collaboration.MaterializedContent(ctx, scope, tx, document.ID, document.Content)
+	if err != nil {
+		return nil, fmt.Errorf("cannot read live document content: %w", err)
+	}
+
+	major, minorNumber := snapshotNumber(document, minor)
+	now := time.Now()
+	version := &coredata.DocumentVersion{
+		ID:             gid.New(scope.GetTenantID(), coredata.DocumentVersionEntityType),
+		OrganizationID: document.OrganizationID,
+		DocumentID:     document.ID,
+		Title:          document.Title,
+		Major:          major,
+		Minor:          minorNumber,
+		Classification: document.Classification,
+		DocumentType:   document.DocumentType,
+		Content:        content,
+		Orientation:    document.Orientation,
+		Status:         status,
+		CreatedAt:      now,
+		UpdatedAt:      now,
+	}
+
+	if changelog != nil {
+		version.Changelog = *changelog
+	}
+
+	if document.WriteMode == coredata.DocumentWriteModeGoogleDrive {
+		extLink := &coredata.DocumentExternalLink{}
+		if err := extLink.LoadByDocumentID(ctx, tx, scope, document.ID); err == nil && extLink.FileID != nil {
+			version.FileID = extLink.FileID
+		}
+	}
+
+	if status == coredata.DocumentVersionStatusPublished {
+		version.PublishedAt = &now
+		document.CurrentPublishedMajor = &major
+		document.CurrentPublishedMinor = &minorNumber
+		document.UpdatedAt = now
+
+		if err := document.Update(ctx, tx, scope); err != nil {
+			return nil, fmt.Errorf("cannot advance published version: %w", err)
+		}
+	}
+
+	if err := version.Insert(ctx, tx, scope); err != nil {
+		return nil, fmt.Errorf("cannot insert document snapshot: %w", err)
+	}
+
+	return version, nil
 }
 
 func (s *DocumentService) finalizePublish(
@@ -3331,35 +3369,51 @@ func (s *DocumentService) publishMajor(
 	changelog *string,
 	ignoreExisting bool,
 ) (*coredata.Document, *coredata.DocumentVersion, error) {
-	document, documentVersion, err := s.loadDraftForPublish(ctx, scope, tx, documentID, ignoreExisting)
+	document := &coredata.Document{}
+	if err := document.LoadByID(ctx, tx, scope, documentID); err != nil {
+		return nil, nil, fmt.Errorf("cannot load document %q: %w", documentID, err)
+	}
+
+	if document.ArchivedAt != nil {
+		return nil, nil, &collaboration.ErrDocumentArchived{}
+	}
+
+	if err := s.ensureNoPendingApproval(ctx, scope, tx, documentID); err != nil {
+		return nil, nil, err
+	}
+
+	if ignoreExisting {
+		published := &coredata.DocumentVersion{}
+
+		err := published.LoadLatestPublishedVersion(ctx, tx, scope, documentID)
+		if err == nil {
+			changed, err := s.liveDocumentChanged(ctx, scope, tx, document, published)
+			if err != nil {
+				return nil, nil, err
+			}
+
+			if !changed {
+				return document, published, nil
+			}
+		} else if !errors.Is(err, coredata.ErrResourceNotFound) {
+			return nil, nil, fmt.Errorf("cannot load published version: %w", err)
+		}
+	}
+
+	version, err := s.insertSnapshot(
+		ctx,
+		scope,
+		tx,
+		document,
+		false,
+		coredata.DocumentVersionStatusPublished,
+		changelog,
+	)
 	if err != nil {
 		return nil, nil, err
 	}
 
-	if ignoreExisting && documentVersion.Status == coredata.DocumentVersionStatusPublished {
-		return document, documentVersion, nil
-	}
-
-	if document.CurrentPublishedMajor != nil {
-		publishedVersion := &coredata.DocumentVersion{}
-		if err := publishedVersion.LoadByDocumentIDAndVersion(ctx, tx, scope, documentID, *document.CurrentPublishedMajor, *document.CurrentPublishedMinor); err != nil {
-			return nil, nil, fmt.Errorf("cannot load published version: %w", err)
-		}
-
-		documentVersion.Major = *document.CurrentPublishedMajor + 1
-	} else {
-		documentVersion.Major = 1
-	}
-
-	documentVersion.Minor = 0
-	document.CurrentPublishedMajor = &documentVersion.Major
-	document.CurrentPublishedMinor = &documentVersion.Minor
-
-	if err := s.finalizePublish(ctx, scope, tx, document, documentVersion, changelog); err != nil {
-		return nil, nil, err
-	}
-
-	if err := s.cancelPreviousMajorSignatureRequestsInTx(ctx, scope, tx, documentID, documentVersion.Major); err != nil {
+	if err := s.cancelPreviousMajorSignatureRequestsInTx(ctx, scope, tx, documentID, version.Major); err != nil {
 		return nil, nil, err
 	}
 
@@ -3367,9 +3421,9 @@ func (s *DocumentService) publishMajor(
 		ctx,
 		scope,
 		tx,
-		documentVersion.DocumentID,
+		version.DocumentID,
 		coredata.WebhookEventTypeDocumentVersionPublished,
-		documentVersion,
+		version,
 		nil,
 		nil,
 		nil,
@@ -3377,14 +3431,9 @@ func (s *DocumentService) publishMajor(
 		return nil, nil, fmt.Errorf("cannot emit document version published webhook: %w", err)
 	}
 
-	return document, documentVersion, nil
+	return document, version, nil
 }
 
-// cancelPreviousMajorSignatureRequestsInTx cancels every still-pending
-// signature request attached to a prior major version of the document. A new
-// major supersedes the signing obligations of older majors, so their
-// REQUESTED signatures must not linger. SIGNED signatures are left untouched
-// to preserve the audit trail.
 func (s *DocumentService) cancelRequestedSignaturesForDocumentInTx(
 	ctx context.Context, scope coredata.Scoper,
 	tx pg.Tx,
@@ -3439,6 +3488,26 @@ func (s *DocumentService) cancelRequestedSignaturesForDocumentInTx(
 		}
 	}
 
+	seen := make(map[gid.GID]struct{}, len(*signatures))
+	for _, signature := range *signatures {
+		if _, ok := seen[signature.SignedBy]; ok {
+			continue
+		}
+
+		seen[signature.SignedBy] = struct{}{}
+		if err := notification.Resolve(
+			ctx,
+			tx,
+			scope,
+			signature.OrganizationID,
+			signature.SignedBy,
+			coredata.NotificationTypeDocumentSignatureRequested,
+			documentID,
+		); err != nil {
+			return fmt.Errorf("cannot resolve signature notification: %w", err)
+		}
+	}
+
 	return nil
 }
 
@@ -3449,8 +3518,32 @@ func (s *DocumentService) cancelPreviousMajorSignatureRequestsInTx(
 	major int,
 ) error {
 	signatures := &coredata.DocumentVersionSignatures{}
-	if err := signatures.DeleteRequestedByDocumentIDBelowMajor(ctx, tx, scope, documentID, major); err != nil {
+
+	deleted, err := signatures.DeleteRequestedByDocumentIDBelowMajor(ctx, tx, scope, documentID, major)
+	if err != nil {
 		return fmt.Errorf("cannot cancel signature requests from previous major versions: %w", err)
+	}
+
+	// The inbox row is per document. A removed request stops reminders
+	// unless this recipient still has another open request.
+	seen := make(map[gid.GID]struct{}, len(deleted))
+	for _, signature := range deleted {
+		if _, ok := seen[signature.SignedBy]; ok {
+			continue
+		}
+
+		seen[signature.SignedBy] = struct{}{}
+		if err := notification.Resolve(
+			ctx,
+			tx,
+			scope,
+			signature.OrganizationID,
+			signature.SignedBy,
+			coredata.NotificationTypeDocumentSignatureRequested,
+			documentID,
+		); err != nil {
+			return fmt.Errorf("cannot resolve signature notification: %w", err)
+		}
 	}
 
 	return nil
@@ -3467,23 +3560,51 @@ func (s *DocumentService) publishMinor(
 	changelog *string,
 	ignoreExisting bool,
 ) (*coredata.Document, *coredata.DocumentVersion, error) {
-	document, documentVersion, err := s.loadDraftForPublish(ctx, scope, tx, documentID, ignoreExisting)
+	document := &coredata.Document{}
+	if err := document.LoadByID(ctx, tx, scope, documentID); err != nil {
+		return nil, nil, fmt.Errorf("cannot load document %q: %w", documentID, err)
+	}
+
+	if document.ArchivedAt != nil {
+		return nil, nil, &collaboration.ErrDocumentArchived{}
+	}
+
+	if err := s.ensureNoPendingApproval(ctx, scope, tx, documentID); err != nil {
+		return nil, nil, err
+	}
+
+	if ignoreExisting {
+		published := &coredata.DocumentVersion{}
+
+		err := published.LoadLatestPublishedVersion(ctx, tx, scope, documentID)
+		if err == nil {
+			changed, err := s.liveDocumentChanged(ctx, scope, tx, document, published)
+			if err != nil {
+				return nil, nil, err
+			}
+
+			if !changed {
+				return document, published, nil
+			}
+		} else if !errors.Is(err, coredata.ErrResourceNotFound) {
+			return nil, nil, fmt.Errorf("cannot load published version: %w", err)
+		}
+	}
+
+	version, err := s.insertSnapshot(
+		ctx,
+		scope,
+		tx,
+		document,
+		true,
+		coredata.DocumentVersionStatusPublished,
+		changelog,
+	)
 	if err != nil {
 		return nil, nil, err
 	}
 
-	if ignoreExisting && documentVersion.Status == coredata.DocumentVersionStatusPublished {
-		return document, documentVersion, nil
-	}
-
-	document.CurrentPublishedMajor = &documentVersion.Major
-	document.CurrentPublishedMinor = &documentVersion.Minor
-
-	if err := s.finalizePublish(ctx, scope, tx, document, documentVersion, changelog); err != nil {
-		return nil, nil, err
-	}
-
-	if err := s.moveRequestedSignaturesToVersionInTx(ctx, scope, tx, documentVersion.ID); err != nil {
+	if err := s.moveRequestedSignaturesToVersionInTx(ctx, scope, tx, version.ID); err != nil {
 		return nil, nil, err
 	}
 
@@ -3491,9 +3612,9 @@ func (s *DocumentService) publishMinor(
 		ctx,
 		scope,
 		tx,
-		documentVersion.DocumentID,
+		version.DocumentID,
 		coredata.WebhookEventTypeDocumentVersionPublished,
-		documentVersion,
+		version,
 		nil,
 		nil,
 		nil,
@@ -3501,14 +3622,9 @@ func (s *DocumentService) publishMinor(
 		return nil, nil, fmt.Errorf("cannot emit document version published webhook: %w", err)
 	}
 
-	return document, documentVersion, nil
+	return document, version, nil
 }
 
-// moveRequestedSignaturesToVersionInTx carries every still-pending signature
-// request from a prior minor of the same major onto the newly published minor
-// version. The new minor supersedes the previous one while keeping the same
-// signing obligations, so REQUESTED signatures follow along with their
-// notification schedule (time and count) intact. SIGNED signatures stay put.
 func (s *DocumentService) moveRequestedSignaturesToVersionInTx(
 	ctx context.Context, scope coredata.Scoper,
 	tx pg.Tx,
@@ -3526,26 +3642,23 @@ func (s *DocumentService) generateAndUploadPublicationPDF(
 	ctx context.Context, scope coredata.Scoper,
 	documentVersion *coredata.DocumentVersion,
 ) error {
-	var pdfData []byte
+	var prepared *preparedDocumentExport
 
 	err := s.svc.pg.WithConn(
 		ctx,
 		func(ctx context.Context, conn pg.Querier) error {
 			var err error
 
-			pdfData, err = exportDocumentPDF(
-				ctx,
-				s.svc,
-				s.html2pdfConverter,
-				conn,
-				scope,
-				documentVersion.ID,
-				ExportPDFOptions{},
-			)
+			prepared, err = prepareDocumentExport(ctx, conn, scope, documentVersion.ID, ExportPDFOptions{}, s.svc.logger)
 
 			return err
 		},
 	)
+	if err != nil {
+		return fmt.Errorf("cannot generate publication PDF: %w", err)
+	}
+
+	pdfData, err := renderPreparedDocumentExport(ctx, s.svc, s.html2pdfConverter, prepared)
 	if err != nil {
 		return fmt.Errorf("cannot generate publication PDF: %w", err)
 	}
@@ -3601,4 +3714,32 @@ func (s *DocumentService) generateAndUploadPublicationPDF(
 	}
 
 	return nil
+}
+
+func (s *DocumentService) CollaborationHeads(
+	ctx context.Context,
+	scope coredata.Scoper,
+	documentID gid.GID,
+) ([]automerge.Hash, error) {
+	return s.collaboration.Heads(ctx, scope, documentID)
+}
+
+func (s *DocumentService) LoadDocument(
+	ctx context.Context,
+	scope coredata.Scoper,
+	documentID gid.GID,
+) (*coredata.Document, error) {
+	document := &coredata.Document{}
+
+	err := s.svc.pg.WithConn(
+		ctx,
+		func(ctx context.Context, conn pg.Querier) error {
+			return document.LoadByID(ctx, conn, scope, documentID)
+		},
+	)
+	if err != nil {
+		return nil, fmt.Errorf("cannot load document: %w", err)
+	}
+
+	return document, nil
 }

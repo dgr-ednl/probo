@@ -1,14 +1,75 @@
 {
+  "notifications": {
+    "label": "Notificaciones",
+    "unread": "{{count}} sin leer",
+    "empty": "No hay notificaciones",
+    "documentSignatureRequested": "{{title}} está listo para su firma",
+    "documentApprovalRequested": "{{title}} espera su aprobación",
+    "taskAssigned": "Se le asignó {{title}}",
+    "taskMentioned": "Se le ha mencionado en {{title}}",
+    "settings": "Ajustes de notificaciones",
+    "markAllRead": "Marcar todo como leído"
+  },
+  "size": {
+    "B": "B",
+    "KB": "KB",
+    "MB": "MB",
+    "GB": "GB",
+    "TB": "TB"
+  },
+  "ui": {
+    "richEditor": {
+      "file": "Archivo",
+      "imageUnavailable": "Imagen no disponible",
+      "resizeImage": "Cambiar el tamaño de la imagen",
+      "enlargeImage": "Ampliar imagen",
+      "enlargeImageNamed": "Ampliar {{name}}",
+      "closeImage": "Cerrar imagen",
+      "uploading": "Subiendo {{fileName}}…",
+      "uploadFailed": "No se pudo subir el archivo",
+      "couldNotUpload": "No se pudo subir {{fileName}}",
+      "tooLarge": "{{fileName}} es demasiado grande",
+      "unsupported": "{{fileName}} no es un archivo compatible",
+      "attachFiles": "Adjuntar archivos",
+      "mentionMembers": "Mencionar a un miembro",
+      "mentionLoading": "Buscando…",
+      "mentionNoResults": "No se encontraron miembros"
+    }
+  },
   "topBar": {
     "tagline": "Portal del empleado"
   },
+  "consoleFooter": {
+    "proboConsole": "Consola Probo"
+  },
   "userMenu": {
+    "notifications": "Notificaciones",
     "oauthTokens": "Tokens de OAuth",
     "switchToDarkMode": "Cambiar al modo oscuro",
     "switchToLightMode": "Cambiar al modo claro",
     "help": "Ayuda",
     "signOut": "Cerrar sesión",
     "signOutFailed": "No se pudo cerrar la sesión"
+  },
+  "editAvatar": {
+    "title": "Foto de perfil",
+    "description": "Suba una foto pública.",
+    "messages": {
+      "updated": "Foto de perfil actualizada.",
+      "removed": "Foto de perfil eliminada."
+    },
+    "errors": {
+      "update": "No se pudo actualizar la foto de perfil",
+      "remove": "No se pudo eliminar la foto de perfil",
+      "invalidFile": "Use un JPEG o PNG de 5 MB o menos."
+    },
+    "actions": {
+      "upload": "Subir foto",
+      "replace": "Reemplazar foto",
+      "remove": "Eliminar foto",
+      "close": "Cerrar",
+      "change": "Cambiar la foto de perfil"
+    }
   },
   "organizationsPage": {
     "title": "Sus organizaciones",
@@ -51,6 +112,22 @@
     "dashboard": {
       "view": "Ver",
       "allDone": "Ya está todo listo",
+      "documents": {
+        "title": "Documentos",
+        "description": "Firme y apruebe los documentos asignados.",
+        "empty": "No hay nada que revisar por ahora",
+        "pendingCount_one": "{{count}} revisión pendiente",
+        "pendingCount_other": "{{count}} revisiones pendientes",
+        "action": "Revisar documentos"
+      },
+      "tasks": {
+        "title": "Mis tareas",
+        "description": "Revise y complete las tareas asignadas.",
+        "empty": "No hay nada que hacer por ahora",
+        "pendingCount_one": "{{count}} tarea por hacer",
+        "pendingCount_other": "{{count}} tareas por hacer",
+        "action": "Ir a las tareas"
+      },
       "signatures": {
         "title": "Firmas",
         "description": "Firme los documentos asignados.",
@@ -168,6 +245,10 @@
       "tryAgain": "Intentar de nuevo",
       "backToOrganizations": "Volver a las organizaciones",
       "contactSupport": "Contactar con soporte"
+    },
+    "inline": {
+      "message": "No se ha podido cargar el contenido",
+      "retry": "Reintentar"
     }
   }
 }

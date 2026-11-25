@@ -23,13 +23,16 @@ import type { AppRoute } from "@probo/routes";
 
 import { PageSkeleton } from "#/components/skeletons/PageSkeleton";
 
-import { CookieBannerConfigurePageSkeleton } from "./configuration/configure/CookieBannerConfigurePageSkeleton";
 import { CookieBannerConsentRecordsPageSkeleton } from "./configuration/consent-records/CookieBannerConsentRecordsPageSkeleton";
 import { CookieBannerConfigLayoutSkeleton } from "./configuration/CookieBannerConfigLayoutSkeleton";
 import { CookieBannerInstallPageSkeleton } from "./configuration/install/CookieBannerInstallPageSkeleton";
+import { CookieBannerOverviewPageSkeleton } from "./configuration/overview/CookieBannerOverviewPageSkeleton";
 import { CookieBannerResourcesPageSkeleton } from "./configuration/resources/CookieBannerResourcesPageSkeleton";
+import { CookieBannerScansPageSkeleton } from "./configuration/scans/CookieBannerScansPageSkeleton";
+import { CookieBannerSettingsPageSkeleton } from "./configuration/settings/CookieBannerSettingsPageSkeleton";
 import { CookieBannerTCFPageSkeleton } from "./configuration/tcf/CookieBannerTCFPageSkeleton";
 import { CookieBannerTrackersPageSkeleton } from "./configuration/trackers/CookieBannerTrackersPageSkeleton";
+import { NewTrackerPatternPageSkeleton } from "./configuration/trackers/NewTrackerPatternPageSkeleton";
 import { CookieBannerTranslationsPageSkeleton } from "./configuration/translations/CookieBannerTranslationsPageSkeleton";
 
 export const cookieBannerRoutes = [
@@ -49,14 +52,19 @@ export const cookieBannerRoutes = [
     Component: lazy(() => import("#/pages/organizations/cookie-banners/configuration/CookieBannerConfigLayoutLoader")),
     children: [
       {
+        index: true,
+        Fallback: CookieBannerOverviewPageSkeleton,
+        Component: lazy(() => import("#/pages/organizations/cookie-banners/configuration/overview/CookieBannerOverviewPageLoader")),
+      },
+      {
+        path: "settings",
+        Fallback: CookieBannerSettingsPageSkeleton,
+        Component: lazy(() => import("#/pages/organizations/cookie-banners/configuration/settings/CookieBannerSettingsPageLoader")),
+      },
+      {
         path: "install",
         Fallback: CookieBannerInstallPageSkeleton,
         Component: lazy(() => import("#/pages/organizations/cookie-banners/configuration/install/CookieBannerInstallPageLoader")),
-      },
-      {
-        path: "configure",
-        Fallback: CookieBannerConfigurePageSkeleton,
-        Component: lazy(() => import("#/pages/organizations/cookie-banners/configuration/configure/CookieBannerConfigurePageLoader")),
       },
       {
         path: "translations",
@@ -65,13 +73,28 @@ export const cookieBannerRoutes = [
       },
       {
         path: "trackers",
-        Fallback: CookieBannerTrackersPageSkeleton,
-        Component: lazy(() => import("#/pages/organizations/cookie-banners/configuration/trackers/CookieBannerTrackersPageLoader")),
+        children: [
+          {
+            index: true,
+            Fallback: CookieBannerTrackersPageSkeleton,
+            Component: lazy(() => import("#/pages/organizations/cookie-banners/configuration/trackers/CookieBannerTrackersPageLoader")),
+          },
+          {
+            path: "new",
+            Fallback: NewTrackerPatternPageSkeleton,
+            Component: lazy(() => import("#/pages/organizations/cookie-banners/configuration/trackers/NewTrackerPatternPageLoader")),
+          },
+        ],
       },
       {
         path: "resources",
         Fallback: CookieBannerResourcesPageSkeleton,
         Component: lazy(() => import("#/pages/organizations/cookie-banners/configuration/resources/CookieBannerResourcesPageLoader")),
+      },
+      {
+        path: "scans",
+        Fallback: CookieBannerScansPageSkeleton,
+        Component: lazy(() => import("#/pages/organizations/cookie-banners/configuration/scans/CookieBannerScansPageLoader")),
       },
       {
         path: "trail",
@@ -89,6 +112,11 @@ export const cookieBannerRoutes = [
     path: "cookie-banners/:cookieBannerId/consent-records/:consentRecordId",
     Fallback: PageSkeleton,
     Component: lazy(() => import("#/pages/organizations/cookie-banners/configuration/consent-records/CookieBannerConsentRecordPageLoader")),
+  },
+  {
+    path: "cookie-banners/:cookieBannerId/scans/:scanId",
+    Fallback: PageSkeleton,
+    Component: lazy(() => import("#/pages/organizations/cookie-banners/configuration/scans/CookieBannerScanPageLoader")),
   },
   {
     path: "cookie-banners/:cookieBannerId/trackers/:trackerPatternId",

@@ -21,26 +21,37 @@
 package console_v1
 
 import (
-	"go.probo.inc/probo/pkg/connector"
-	"go.probo.inc/probo/pkg/connector/provider"
+	"go.probo.inc/probo/pkg/connectorprotocol"
+	"go.probo.inc/probo/pkg/connectorprotocol/provider"
 	"go.probo.inc/probo/pkg/coredata"
 	"go.probo.inc/probo/pkg/server/api/console/v1/types"
 )
 
 // connectorProviderSettingInfos projects one connect path's settings list onto
 // the GraphQL type. A Registration declares one list per connect path, so
-// AccessReviewDrivers calls this once per path. The result is never nil: both
+// ConnectorProviders calls this once per path. The result is never nil: both
 // schema fields are non-null lists, and a provider with no settings on a path
 // returns an empty one.
 func connectorProviderSettingInfos(settings []provider.ExtraSetting) []*types.ConnectorProviderSettingInfo {
 	out := make([]*types.ConnectorProviderSettingInfo, 0, len(settings))
 
 	for _, s := range settings {
-		out = append(out, &types.ConnectorProviderSettingInfo{
+		control := s.Control
+		if control == "" {
+			control = provider.ExtraSettingControlText
+		}
+
+		info := &types.ConnectorProviderSettingInfo{
 			Key:      s.Key,
 			Label:    s.Label,
 			Required: s.Required,
-		})
+			Control:  control,
+		}
+		if s.Description != "" {
+			info.Description = new(s.Description)
+		}
+
+		out = append(out, info)
 	}
 
 	return out
@@ -60,7 +71,22 @@ func connectorAPIKeyFormat(reg *provider.Registration) *types.ConnectorAPIKeyFor
 	}
 }
 
-func connectorProtocols(protocols []connector.ProtocolType) []coredata.ConnectorProtocol {
+// connectorCredentialPage surfaces where the customer creates one connect
+// path's credential. Nil when the path declares no page.
+func connectorCredentialPage(page *provider.CredentialPage) *types.ConnectorCredentialPage {
+	if page == nil {
+		return nil
+	}
+
+	out := &types.ConnectorCredentialPage{URL: page.URL}
+	if page.BaseSetting != "" {
+		out.BaseSetting = new(page.BaseSetting)
+	}
+
+	return out
+}
+
+func connectorProtocols(protocols []connectorprotocol.ProtocolType) []coredata.ConnectorProtocol {
 	out := make([]coredata.ConnectorProtocol, 0, len(protocols))
 	for _, protocol := range protocols {
 		out = append(out, coredata.ConnectorProtocol(protocol))

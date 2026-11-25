@@ -18,30 +18,62 @@
 // OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 // SOFTWARE.
 
-import { PlusIcon } from "@phosphor-icons/react";
+import { GearSixIcon, PlusIcon } from "@phosphor-icons/react";
 import { usePageTitle } from "@probo/hooks";
-import { Button } from "@probo/ui/src/v2/Button/Button";
+import { ButtonLink } from "@probo/ui/src/v2/Button/ButtonLink";
+import { iconButton } from "@probo/ui/src/v2/IconButton/variants";
 import { Heading } from "@probo/ui/src/v2/typography/Heading";
 import { Text } from "@probo/ui/src/v2/typography/Text";
 import { useEffect } from "react";
 import { useTranslation } from "react-i18next";
 import { type PreloadedQuery, usePreloadedQuery } from "react-relay";
+import { Link, useLocation } from "react-router";
 import { graphql } from "relay-runtime";
 
 import type { TasksPageQuery } from "#/__generated__/core/TasksPageQuery.graphql";
-import { OrganizationTasksCard } from "#/components/tasks/TasksCard";
+import { useOrganizationId } from "#/hooks/useOrganizationId";
 
-import { CreateTaskDialog } from "./_components/CreateTaskDialog";
-import { TasksSettingsDialog } from "./_components/TasksSettingsDialog";
+import { TasksPageList } from "./_components/TasksPageList/TasksPageList";
+import { taskNewPath, taskSynchronizationPath } from "./_lib/taskPath";
 import { tasksPage } from "./variants";
 
 export const tasksPageQuery = graphql`
-  query TasksPageQuery($organizationId: ID!, $filter: TaskFilter) {
+  query TasksPageQuery(
+    $organizationId: ID!
+    $query: String
+    $assignedToId: ID
+    $internalControlId: ID
+    $deadlineOnOrBefore: Datetime
+    $deadlineOnOrAfter: Datetime
+    $hasDeadline: Boolean
+    $hasAssignee: Boolean
+    $includeInProgress: Boolean!
+    $includeTodo: Boolean!
+    $includeBacklog: Boolean!
+    $includeDone: Boolean!
+    $includeCanceled: Boolean!
+    $includeDuplicate: Boolean!
+  ) {
     organization: node(id: $organizationId) {
       __typename
       ... on Organization {
-        ...TasksCardOrganizationFragment @arguments(filter: $filter)
-        ...TasksSettingsDialog_organization
+        canCreateTask: permission(action: "core:task:create")
+        ...TasksPageList_organization
+          @arguments(
+            query: $query
+            assignedToId: $assignedToId
+            internalControlId: $internalControlId
+            deadlineOnOrBefore: $deadlineOnOrBefore
+            deadlineOnOrAfter: $deadlineOnOrAfter
+            hasDeadline: $hasDeadline
+            hasAssignee: $hasAssignee
+            includeInProgress: $includeInProgress
+            includeTodo: $includeTodo
+            includeBacklog: $includeBacklog
+            includeDone: $includeDone
+            includeCanceled: $includeCanceled
+            includeDuplicate: $includeDuplicate
+          )
       }
     }
   }
@@ -54,6 +86,9 @@ interface TasksPageProps {
 
 export function TasksPage({ queryRef, onReady }: TasksPageProps) {
   const { t } = useTranslation();
+  const { t: tTasks } = useTranslation("organizations/tasks");
+  const organizationId = useOrganizationId();
+  const location = useLocation();
   const query = usePreloadedQuery<TasksPageQuery>(tasksPageQuery, queryRef);
   usePageTitle(t("tasks.title"));
   useEffect(() => {
@@ -69,31 +104,35 @@ export function TasksPage({ queryRef, onReady }: TasksPageProps) {
 
   return (
     <div className={root()}>
-      <OrganizationTasksCard
-        organizationRef={organization}
-        header={({ connectionId, canCreateTask, refetch }) => (
-          <div className={header()}>
-            <div className={intro()}>
-              <Heading level={1} size={6} weight="medium" highContrast>
-                {t("tasks.title")}
-              </Heading>
-              <Text size={2} color="faint">
-                {t("tasks.description")}
-              </Text>
-            </div>
-            <div className={actions()}>
-              <TasksSettingsDialog organizationKey={organization} />
-              {canCreateTask && (
-                <CreateTaskDialog connectionId={connectionId} onCompleted={refetch}>
-                  <Button variant="solid" iconStart={<PlusIcon />}>
-                    {t("tasks.actions.create")}
-                  </Button>
-                </CreateTaskDialog>
-              )}
-            </div>
-          </div>
-        )}
-      />
+      <div className={header()}>
+        <div className={intro()}>
+          <Heading level={1} size={6} weight="medium" highContrast>
+            {t("tasks.title")}
+          </Heading>
+          <Text size={2} color="faint">
+            {t("tasks.description")}
+          </Text>
+        </div>
+        <div className={actions()}>
+          {organization.canCreateTask && (
+            <ButtonLink
+              to={{ pathname: taskNewPath(organizationId), search: location.search }}
+              variant="solid"
+              iconStart={<PlusIcon />}
+            >
+              {t("tasks.actions.create")}
+            </ButtonLink>
+          )}
+          <Link
+            to={taskSynchronizationPath(organizationId)}
+            aria-label={tTasks("settingsDialog.trigger")}
+            className={iconButton({ variant: "soft", color: "neutral" })}
+          >
+            <GearSixIcon />
+          </Link>
+        </div>
+      </div>
+      <TasksPageList organizationKey={organization} />
     </div>
   );
 }

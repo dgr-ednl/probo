@@ -57,17 +57,20 @@ import (
 	cloudaws "go.probo.inc/probo/pkg/cloud/aws"
 	cloudazure "go.probo.inc/probo/pkg/cloud/azure"
 	cloudgcp "go.probo.inc/probo/pkg/cloud/gcp"
+	"go.probo.inc/probo/pkg/collaboration"
 	portal "go.probo.inc/probo/pkg/complianceportal"
 	"go.probo.inc/probo/pkg/complianceportal/management"
 	"go.probo.inc/probo/pkg/complianceportal/visitor"
 	"go.probo.inc/probo/pkg/connector"
-	"go.probo.inc/probo/pkg/connector/provider"
+	"go.probo.inc/probo/pkg/connectorprotocol"
+	"go.probo.inc/probo/pkg/connectorprotocol/provider"
 	"go.probo.inc/probo/pkg/cookiebanner"
 	"go.probo.inc/probo/pkg/coredata"
 	"go.probo.inc/probo/pkg/crypto/cipher"
 	"go.probo.inc/probo/pkg/crypto/jose"
 	"go.probo.inc/probo/pkg/crypto/keys"
 	"go.probo.inc/probo/pkg/crypto/passwdhash"
+	employeeportalmgmt "go.probo.inc/probo/pkg/employeeportal/management"
 	"go.probo.inc/probo/pkg/esign"
 	"go.probo.inc/probo/pkg/evidencedescriber"
 	"go.probo.inc/probo/pkg/filemanager"
@@ -81,21 +84,25 @@ import (
 	"go.probo.inc/probo/pkg/itam"
 	"go.probo.inc/probo/pkg/mailer"
 	"go.probo.inc/probo/pkg/mailman"
+	"go.probo.inc/probo/pkg/notification"
 	"go.probo.inc/probo/pkg/probo"
 	"go.probo.inc/probo/pkg/probot"
 	compliancecapability "go.probo.inc/probo/pkg/probot/capability/complianceportal"
 	slackchannel "go.probo.inc/probo/pkg/probot/channel/slack"
 	"go.probo.inc/probo/pkg/probot/identitybinding"
+	"go.probo.inc/probo/pkg/realtime"
 	"go.probo.inc/probo/pkg/resourcealias"
 	"go.probo.inc/probo/pkg/riskmanagement"
 	"go.probo.inc/probo/pkg/securecookie"
 	"go.probo.inc/probo/pkg/server"
 	complianceportal_v1 "go.probo.inc/probo/pkg/server/api/complianceportal/v1"
-	"go.probo.inc/probo/pkg/server/gqlutils"
+	"go.probo.inc/probo/pkg/server/gqlx"
 	"go.probo.inc/probo/pkg/server/trustedproxy"
 	"go.probo.inc/probo/pkg/slack"
 	"go.probo.inc/probo/pkg/task"
 	tasksync "go.probo.inc/probo/pkg/task/sync"
+	asanasvc "go.probo.inc/probo/pkg/task/sync/asana"
+	linearsvc "go.probo.inc/probo/pkg/task/sync/linear"
 	"go.probo.inc/probo/pkg/thirdparty"
 	"go.probo.inc/probo/pkg/webhook"
 	"golang.org/x/sync/errgroup"
@@ -201,10 +208,14 @@ func New() *Implm {
 					RetryMax:       14400,
 					MaxConcurrency: 5,
 				},
-				Document: DocumentNotificationConfig{
+				Email: EmailNotificationConfig{
 					Interval:         300,   // 5 minutes
 					DebounceDelay:    900,   // 15 minutes
 					ReminderInterval: 86400, // 1 day base cadence (1x, 2x, 3x; weekend reminders → Monday)
+				},
+				Weekly: WeeklyNotificationConfig{
+					Weekday: int(time.Monday),
+					Hour:    16, // 16:00 UTC: late afternoon in Paris, morning in San Francisco
 				},
 			},
 			TaskRecurrence: TaskRecurrenceConfig{
@@ -228,6 +239,7 @@ func New() *Implm {
 				TSAURL: "http://timestamp.digicert.com",
 			},
 			Branding: true,
+			Faro:     FaroConfig{Enabled: false},
 			CookieBanner: CookieBannerConfig{
 				TCFCMPID: cookiebanner.DefaultTCFCmpID,
 			},
@@ -305,6 +317,8 @@ func (impl *Implm) Run(
 		return fmt.Errorf("cannot create pg client: %w", err)
 	}
 
+	collaborationEvents := realtime.NewEvents()
+
 	pepper, err := impl.cfg.Auth.GetPepperBytes()
 	if err != nil {
 		rootSpan.RecordError(err)
@@ -377,7 +391,7 @@ func (impl *Implm) Run(
 		return fmt.Errorf("cannot create hashing profile: %w", err)
 	}
 
-	redirectURI := baseURL.WithPath(connector.CallbackPath).MustString()
+	redirectURI := baseURL.WithPath(connectorprotocol.CallbackPath).MustString()
 
 	endpointOverrides := make(provider.EndpointOverrides, len(impl.cfg.ConnectorEndpoints))
 	for p, e := range impl.cfg.ConnectorEndpoints {
@@ -436,7 +450,14 @@ func (impl *Implm) Run(
 
 	linearAPIBaseURL := linearRegistration.Endpoints.APIBase
 
-	defaultConnectorRegistry := connector.NewConnectorRegistry()
+	asanaRegistration, ok := providerRegistry.Get(coredata.ConnectorProviderAsana)
+	if !ok {
+		return fmt.Errorf("cannot configure asana task sync: no asana connector provider registered")
+	}
+
+	asanaAPIBaseURL := asanaRegistration.Endpoints.APIBase
+
+	defaultConnectorRegistry := connectorprotocol.NewConnectorRegistry()
 
 	for _, connectorCfg := range impl.cfg.Connectors {
 		// ManagedAPIKey (Model B) connectors carry a Probo-held API key
@@ -445,7 +466,7 @@ func (impl *Implm) Run(
 		// provider that is not a managed-api-key connector (e.g. a typo)
 		// rather than silently swallowing the key, mirroring how the OAuth2
 		// path surfaces misconfiguration at startup.
-		if connectorCfg.Protocol == connector.ProtocolAPIKey {
+		if connectorCfg.Protocol == connectorprotocol.ProtocolAPIKey {
 			p := coredata.ConnectorProvider(connectorCfg.Provider)
 
 			reg, ok := providerRegistry.Get(p)
@@ -459,7 +480,7 @@ func (impl *Implm) Run(
 			continue
 		}
 
-		if gitHubApp, ok := connectorCfg.Config.(*connector.GitHubAppConnector); ok {
+		if gitHubApp, ok := connectorCfg.Config.(*connectorprotocol.GitHubAppConnector); ok {
 			if gitHubApp.AppID == "" ||
 				gitHubApp.ClientID == "" ||
 				gitHubApp.ClientSecret == "" ||
@@ -489,11 +510,11 @@ func (impl *Implm) Run(
 			}).String()
 			gitHubApp.TokenURL = reg.Endpoints.Token
 			gitHubApp.APIBase = reg.Endpoints.APIBase
-			gitHubApp.RedirectURI = baseURL.WithPath(connector.GitHubAppCallbackPath).MustString()
+			gitHubApp.RedirectURI = baseURL.WithPath(connectorprotocol.GitHubAppCallbackPath).MustString()
 
 			if err := defaultConnectorRegistry.RegisterProtocol(
 				connectorCfg.Provider,
-				connector.ProtocolGitHubApp,
+				connectorprotocol.ProtocolGitHubApp,
 				gitHubApp,
 			); err != nil {
 				return fmt.Errorf("cannot register github app connector: %w", err)
@@ -502,14 +523,14 @@ func (impl *Implm) Run(
 			continue
 		}
 
-		if saConn, ok := connectorCfg.Config.(*connector.ServiceAccountConnector); ok {
+		if saConn, ok := connectorCfg.Config.(*connectorprotocol.ServiceAccountConnector); ok {
 			if saConn.CredentialsJSON == "" {
 				return fmt.Errorf("cannot configure service account connector %q: credentials JSON is required", connectorCfg.Provider)
 			}
 
 			if err := defaultConnectorRegistry.RegisterProtocol(
 				connectorCfg.Provider,
-				connector.ProtocolServiceAccount,
+				connectorprotocol.ProtocolServiceAccount,
 				saConn,
 			); err != nil {
 				return fmt.Errorf("cannot register service account connector: %w", err)
@@ -518,7 +539,7 @@ func (impl *Implm) Run(
 			continue
 		}
 
-		if oauth2c, ok := connectorCfg.Config.(*connector.OAuth2Connector); ok {
+		if oauth2c, ok := connectorCfg.Config.(*connectorprotocol.OAuth2Connector); ok {
 			if err := providerRegistry.ApplyOAuth2Defaults(connectorCfg.Provider, redirectURI, oauth2c); err != nil {
 				return fmt.Errorf("cannot apply oauth2 defaults: %w", err)
 			}
@@ -614,16 +635,16 @@ func (impl *Implm) Run(
 	// active OAuth2 server signing key. Providers an operator configured
 	// explicitly (already registered from impl.cfg.Connectors above) are
 	// left untouched.
-	connectorStateKey := connector.DeriveConnectorStateKey(activeSigningKeyPEM)
-	installStateKey := connector.DeriveInstallStateKey(activeSigningKeyPEM)
-	cimdClientID := baseURL.WithPath(connector.CIMDMetadataPath).MustString()
+	connectorStateKey := connectorprotocol.DeriveConnectorStateKey(activeSigningKeyPEM)
+	installStateKey := connectorprotocol.DeriveInstallStateKey(activeSigningKeyPEM)
+	cimdClientID := baseURL.WithPath(connectorprotocol.CIMDMetadataPath).MustString()
 
 	for _, reg := range providerRegistry.PublicClients() {
 		if _, err := defaultConnectorRegistry.Get(string(reg.Provider)); err == nil {
 			continue
 		}
 
-		oauth2c := &connector.OAuth2Connector{
+		oauth2c := &connectorprotocol.OAuth2Connector{
 			ClientID:        cimdClientID,
 			StateSigningKey: connectorStateKey,
 		}
@@ -641,6 +662,7 @@ func (impl *Implm) Run(
 		Register(iam.IAMOAuth2ScopeMappings).
 		Register(probo.OAuth2ScopeMappings).
 		Register(management.OAuth2ScopeMappings).
+		Register(employeeportalmgmt.OAuth2ScopeMappings).
 		Register(agentexecution.OAuth2ScopeMappings).
 		Register(accessreview.OAuth2ScopeMappings).
 		Register(resourcealias.OAuth2ScopeMappings).
@@ -807,6 +829,27 @@ func (impl *Implm) Run(
 		impl.cfg.CookieBanner.TCFCMPID,
 	)
 
+	employeePortalService := employeeportalmgmt.NewService(
+		pgClient,
+		s3Client,
+		impl.cfg.AWS.Bucket,
+	)
+
+	connectorsService := connector.NewService(
+		pgClient,
+		encryptionKey,
+		defaultConnectorRegistry,
+		providerRegistry,
+		l.Named("connectors"),
+		connector.WithIdentityFederation(identityFederationIssuer),
+		connector.WithRegisterer(r),
+	)
+
+	collaborationService := collaboration.NewService(
+		pgClient,
+		l.Named("collaboration"),
+	)
+
 	proboService, err := probo.NewService(
 		ctx,
 		encryptionKey,
@@ -814,7 +857,6 @@ func (impl *Implm) Run(
 		s3Client,
 		impl.cfg.AWS.Bucket,
 		baseURL.String(),
-		impl.cfg.Auth.Cookie.Secret,
 		proboLLMClient,
 		probo.LLMConfig{
 			Model:       proboAgentCfg.ModelName,
@@ -826,9 +868,9 @@ func (impl *Implm) Run(
 		l.Named("probo"),
 		iamService,
 		esignService,
+		collaborationService,
+		connectorsService,
 		defaultConnectorRegistry,
-		providerRegistry,
-		time.Duration(impl.cfg.Auth.InvitationConfirmationTokenValidity)*time.Second,
 	)
 	if err != nil {
 		return fmt.Errorf("cannot create probo service: %w", err)
@@ -877,11 +919,24 @@ func (impl *Implm) Run(
 	iamService.Authorizer.RegisterPolicySet(accessreview.PolicySet())
 	iamService.Authorizer.RegisterPolicySet(resourcealias.PolicySet())
 	iamService.Authorizer.RegisterPolicySet(management.PolicySet())
+	iamService.Authorizer.RegisterPolicySet(employeeportalmgmt.PolicySet())
 	iamService.Authorizer.RegisterPolicySet(riskmanagement.PolicySet())
 	iamService.Authorizer.RegisterPolicySet(task.PolicySet())
+	iamService.Authorizer.RegisterPolicySet(notification.PolicySet())
 
 	thirdPartyService := thirdparty.NewService(pgClient, fileManagerService, thirdPartyVetter)
 	riskManagementService := riskmanagement.NewService(pgClient)
+
+	notificationService := notification.NewService(pgClient)
+
+	notificationMailer, err := notification.NewMailer(
+		baseURL.String(),
+		impl.cfg.Auth.Cookie.Secret,
+		time.Duration(impl.cfg.Auth.InvitationConfirmationTokenValidity)*time.Second,
+	)
+	if err != nil {
+		return fmt.Errorf("cannot create notification mailer: %w", err)
+	}
 
 	taskService := task.NewService(
 		pgClient,
@@ -889,14 +944,20 @@ func (impl *Implm) Run(
 		defaultConnectorRegistry,
 		baseURL.String(),
 		linearAPIBaseURL,
+		asanaAPIBaseURL,
 		l.Named("task"),
+		fileManagerService,
+		impl.cfg.AWS.Bucket,
 	)
-
 	itamService := itam.NewService(
 		pgClient,
 		iamService,
 		itam.ServiceConfig{
 			EnrollmentTokenValidity: time.Duration(impl.cfg.ITAM.DeviceEnrollmentTokenValidity) * time.Second,
+			PDF:                     html2pdfConverter,
+			FileManager:             fileManagerService,
+			Bucket:                  impl.cfg.AWS.Bucket,
+			BaseURL:                 baseURL,
 		},
 		l.Named("itam"),
 	)
@@ -993,11 +1054,16 @@ func (impl *Implm) Run(
 		}
 	}
 
+	apiServerCtx, stopApiServer := context.WithCancel(context.Background())
+	defer stopApiServer()
+
 	serverHandler, err := server.NewServer(
 		server.Config{
 			AllowedOrigins:          impl.cfg.Api.Cors.AllowedOrigins,
 			ExtraHeaderFields:       impl.cfg.Api.ExtraHeaderFields,
 			Probo:                   proboService,
+			CollaborationEvents:     collaborationEvents,
+			ShutdownContext:         apiServerCtx,
 			ResourceAlias:           resourceAliasService,
 			File:                    fileManagerService,
 			IAM:                     iamService,
@@ -1009,11 +1075,13 @@ func (impl *Implm) Run(
 			AgentExecution:          agentExecutionService,
 			Mailman:                 mailmanService,
 			CookieBanner:            cookieBannerService,
+			EmployeePortal:          employeePortalService,
 			Geoloc:                  geolocService,
 			ThirdParty:              thirdPartyService,
 			RiskManagement:          riskManagementService,
 			ITAM:                    itamService,
 			Task:                    taskService,
+			Notification:            notificationService,
 			Slack:                   slackService,
 			BotDeliveryDestinations: slackMessages,
 			ComplianceMessages:      complianceMessages,
@@ -1026,7 +1094,10 @@ func (impl *Implm) Run(
 			ProviderRegistry:        providerRegistry,
 			BaseURL:                 baseURL,
 			FileStorageOrigin:       fileStorageOrigin,
-			GraphQLLimits: gqlutils.Limits{
+			FaroEnabled:             impl.cfg.Faro.Enabled,
+			FaroCollectorURL:        impl.cfg.Faro.CollectorURL,
+			FaroAPIKey:              impl.cfg.Faro.APIKey,
+			GraphQLLimits: gqlx.Limits{
 				ParserTokenLimit:  impl.cfg.Api.GraphQL.ParserTokenLimit,
 				ComplexityLimit:   impl.cfg.Api.GraphQL.ComplexityLimit,
 				QueryCacheSize:    impl.cfg.Api.GraphQL.QueryCacheSize,
@@ -1059,6 +1130,9 @@ func (impl *Implm) Run(
 		complianceportal_v1.MuxConfig{
 			BaseURL:                 baseURL,
 			FileStorageOrigin:       fileStorageOrigin,
+			FaroEnabled:             impl.cfg.Faro.Enabled,
+			FaroCollectorURL:        impl.cfg.Faro.CollectorURL,
+			FaroAPIKey:              impl.cfg.Faro.APIKey,
 			ExtraHeaderFields:       impl.cfg.Api.ExtraHeaderFields,
 			AllowedOrigins:          impl.cfg.Api.Cors.AllowedOrigins,
 			Logger:                  l.Named("compliance-portal"),
@@ -1071,7 +1145,7 @@ func (impl *Implm) Run(
 			Cookie:                  authCookie,
 			TokenSecret:             impl.cfg.Auth.Cookie.Secret,
 			ExternallyTerminatedTLS: impl.cfg.CompliancePortal.TLSMode.IsExternal(),
-			GraphQLLimits: gqlutils.Limits{
+			GraphQLLimits: gqlx.Limits{
 				ParserTokenLimit:  impl.cfg.Api.GraphQL.ParserTokenLimit,
 				ComplexityLimit:   impl.cfg.Api.GraphQL.ComplexityLimit,
 				QueryCacheSize:    impl.cfg.Api.GraphQL.QueryCacheSize,
@@ -1083,8 +1157,21 @@ func (impl *Implm) Run(
 		return fmt.Errorf("cannot create compliance portal handler: %w", err)
 	}
 
-	apiServerCtx, stopApiServer := context.WithCancel(context.Background())
-	defer stopApiServer()
+	notificationCtx, stopNotifications := context.WithCancel(context.Background())
+	defer stopNotifications()
+
+	wg.Go(
+		func() {
+			if err := listenCollaboration(
+				notificationCtx,
+				pgClient,
+				l.Named("document-collaboration-listener"),
+				collaborationEvents.Publish,
+			); err != nil {
+				cancel(fmt.Errorf("document collaboration listener crashed: %w", err))
+			}
+		},
+	)
 
 	wg.Go(
 		func() {
@@ -1093,6 +1180,16 @@ func (impl *Implm) Run(
 			}
 		},
 	)
+
+	weeklyWeekday := time.Weekday(impl.cfg.Notifications.Weekly.Weekday)
+	if weeklyWeekday < time.Sunday || weeklyWeekday > time.Saturday {
+		return fmt.Errorf("notification weekly weekday must be between 0 and 6")
+	}
+
+	weeklyHour := impl.cfg.Notifications.Weekly.Hour
+	if weeklyHour < 0 || weeklyHour > 23 {
+		return fmt.Errorf("notification weekly hour must be between 0 and 23")
+	}
 
 	mailerCtx, stopMailer := context.WithCancel(context.Background())
 	sendingWorker := mailer.NewSendingWorker(
@@ -1372,8 +1469,19 @@ func (impl *Implm) Run(
 		},
 	)
 
-	linearWebhookWorker := tasksync.NewWebhookWorker(
-		taskService.Sync,
+	asanaWebhookWorker := asanasvc.NewAsanaWebhookWorker(
+		taskService.Sync.Asana,
+		l.Named("asana-webhook"),
+		worker.WithInterval(time.Second),
+		worker.WithRegisterer(r),
+		worker.WithTracerProvider(tp),
+	)
+	asanaWebhookWorkerCtx, stopAsanaWebhookWorker := context.WithCancel(
+		context.WithoutCancel(ctx),
+	)
+
+	linearWebhookWorker := linearsvc.NewWebhookWorker(
+		taskService.Sync.Linear,
 		l.Named("linear-webhook"),
 		worker.WithInterval(time.Second),
 		worker.WithRegisterer(r),
@@ -1397,6 +1505,14 @@ func (impl *Implm) Run(
 		func() {
 			if err := linearWebhookWorker.Run(linearWebhookWorkerCtx); err != nil {
 				cancel(fmt.Errorf("linear webhook worker crashed: %w", err))
+			}
+		},
+	)
+
+	wg.Go(
+		func() {
+			if err := asanaWebhookWorker.Run(asanaWebhookWorkerCtx); err != nil {
+				cancel(fmt.Errorf("asana webhook worker crashed: %w", err))
 			}
 		},
 	)
@@ -1447,36 +1563,49 @@ func (impl *Implm) Run(
 		},
 	)
 
-	documentNotificationInterval := time.Duration(impl.cfg.Notifications.Document.Interval) * time.Second
-	if documentNotificationInterval <= 0 {
-		documentNotificationInterval = 5 * time.Minute
+	notificationEmailInterval := time.Duration(impl.cfg.Notifications.Email.Interval) * time.Second
+	if notificationEmailInterval <= 0 {
+		notificationEmailInterval = 5 * time.Minute
 	}
 
-	documentNotificationDebounce := time.Duration(impl.cfg.Notifications.Document.DebounceDelay) * time.Second
-	if documentNotificationDebounce <= 0 {
-		documentNotificationDebounce = 15 * time.Minute
+	notificationEmailDebounce := time.Duration(impl.cfg.Notifications.Email.DebounceDelay) * time.Second
+	if notificationEmailDebounce <= 0 {
+		notificationEmailDebounce = 15 * time.Minute
 	}
 
-	documentNotificationReminder := time.Duration(impl.cfg.Notifications.Document.ReminderInterval) * time.Second
-	if documentNotificationReminder <= 0 {
-		documentNotificationReminder = 24 * time.Hour
+	notificationEmailReminder := time.Duration(impl.cfg.Notifications.Email.ReminderInterval) * time.Second
+	if notificationEmailReminder <= 0 {
+		notificationEmailReminder = 24 * time.Hour
 	}
 
-	documentNotificationWorker := probo.NewDocumentNotificationWorker(
+	notificationEmailWorker := probo.NewNotificationEmailWorker(
 		proboService,
-		l.Named("document-notification-worker"),
-		probo.DocumentNotificationWorkerConfig{
-			DebounceDelay:    documentNotificationDebounce,
-			ReminderInterval: documentNotificationReminder,
+		notificationMailer,
+		l.Named("notification-email-worker"),
+		probo.NotificationEmailWorkerConfig{
+			DebounceDelay:    notificationEmailDebounce,
+			ReminderInterval: notificationEmailReminder,
+			WeeklyWeekday:    weeklyWeekday,
+			WeeklyHour:       weeklyHour,
 		},
-		worker.WithInterval(documentNotificationInterval),
+		worker.WithInterval(notificationEmailInterval),
 	)
-	documentNotificationCtx, stopDocumentNotification := context.WithCancel(context.Background())
+	notificationEmailWorkerCtx, stopNotificationEmailWorker := context.WithCancel(context.Background())
 
 	wg.Go(
 		func() {
-			if err := documentNotificationWorker.Run(documentNotificationCtx); err != nil {
-				cancel(fmt.Errorf("document notification worker crashed: %w", err))
+			if err := notificationEmailWorker.Run(notificationEmailWorkerCtx); err != nil {
+				cancel(fmt.Errorf("notification email worker crashed: %w", err))
+			}
+		},
+	)
+
+	connectorsServiceCtx, stopConnectorsService := context.WithCancel(context.Background())
+
+	wg.Go(
+		func() {
+			if err := connectorsService.Run(connectorsServiceCtx); err != nil {
+				cancel(fmt.Errorf("connector account name worker crashed: %w", err))
 			}
 		},
 	)
@@ -1540,6 +1669,9 @@ func (impl *Implm) Run(
 	trackerPatternAnalysisWorker := cookiebanner.NewPatternAnalysisWorker(cookieBannerService, pgClient, l)
 	trackerPatternAnalysisWorkerCtx, stopTrackerPatternAnalysisWorker := context.WithCancel(context.Background())
 
+	bannerSourcePromotionWorker := cookiebanner.NewBannerSourcePromotionWorker(cookieBannerService, pgClient, l)
+	bannerSourcePromotionWorkerCtx, stopBannerSourcePromotionWorker := context.WithCancel(context.Background())
+
 	wg.Go(
 		func() {
 			if err := trackerPatternAnalysisWorker.Run(trackerPatternAnalysisWorkerCtx); err != nil {
@@ -1547,6 +1679,67 @@ func (impl *Implm) Run(
 			}
 		},
 	)
+
+	wg.Go(
+		func() {
+			if err := bannerSourcePromotionWorker.Run(bannerSourcePromotionWorkerCtx); err != nil {
+				cancel(fmt.Errorf("banner source promotion worker crashed: %w", err))
+			}
+		},
+	)
+
+	cookieBannerAnalyticsRetentionWorker := cookiebanner.NewAnalyticsRetentionWorker(
+		pgClient,
+		l.Named("cookie-banner-analytics-retention-worker"),
+		worker.WithRegisterer(r),
+		worker.WithTracerProvider(tp),
+	)
+	cookieBannerAnalyticsRetentionWorkerCtx, stopCookieBannerAnalyticsRetentionWorker := context.WithCancel(
+		context.WithoutCancel(ctx),
+	)
+
+	wg.Go(
+		func() {
+			if err := cookieBannerAnalyticsRetentionWorker.Run(cookieBannerAnalyticsRetentionWorkerCtx); err != nil {
+				cancel(fmt.Errorf("cookie banner analytics retention worker crashed: %w", err))
+			}
+		},
+	)
+
+	stopCookieBannerScanWorker := func() {}
+
+	if impl.cfg.ChromeDPAddr != "" {
+		cookieBannerScanWorker := cookiebanner.NewCookieBannerScanWorker(
+			cookieBannerService,
+			pgClient,
+			impl.cfg.ChromeDPAddr,
+			baseURL.WithPath("/api/cookie-banner/v1").MustString(),
+			l,
+		)
+
+		var cookieBannerScanWorkerCtx context.Context
+
+		cookieBannerScanWorkerCtx, stopCookieBannerScanWorker = context.WithCancel(context.WithoutCancel(ctx))
+
+		wg.Go(
+			func() {
+				if err := cookieBannerScanWorker.Run(cookieBannerScanWorkerCtx); err != nil {
+					cancel(fmt.Errorf("cookie banner scan worker crashed: %w", err))
+				}
+			},
+		)
+	}
+
+	analyticsFlusherCtx, stopAnalyticsFlusher := context.WithCancel(context.Background())
+	analyticsFlusherDone := make(chan struct{})
+
+	go func() {
+		defer close(analyticsFlusherDone)
+
+		if err := cookieBannerService.RunAnalyticsFlusher(analyticsFlusherCtx, l); err != nil {
+			cancel(fmt.Errorf("analytics flusher crashed: %w", err))
+		}
+	}()
 
 	trackerPolicyWorker := probo.NewTrackerPolicyWorker(proboService.GeneratedDocuments, pgClient, l)
 	trackerPolicyWorkerCtx, stopTrackerPolicyWorker := context.WithCancel(context.Background())
@@ -1718,11 +1911,15 @@ func (impl *Implm) Run(
 	<-ctx.Done()
 
 	stopApiServer()
+	stopNotifications()
 	stopCompliancePortalServer()
 	stopWebhookWorker()
 	stopESignService()
 	stopCertManagerService()
 	stopTrackerPatternAnalysisWorker()
+	stopBannerSourcePromotionWorker()
+	stopCookieBannerAnalyticsRetentionWorker()
+	stopCookieBannerScanWorker()
 	stopTrackerPolicyWorker()
 	stopTrackerMappingWorker()
 	stopCommonPatternEnrichmentWorker()
@@ -1733,12 +1930,14 @@ func (impl *Implm) Run(
 	stopTaskRecurrenceWorker()
 	stopTaskSyncOutboundWorker()
 	stopLinearWebhookWorker()
+	stopAsanaWebhookWorker()
 	stopLinearWebhookRetentionWorker()
 	stopDocumentPDFWorker()
 	stopDocumentApprovalQuorumPDFWorker()
-	stopDocumentNotification()
+	stopNotificationEmailWorker()
 	stopExportJobExporter()
 	stopAccessReviewWorker()
+	stopConnectorsService()
 	stopIAMService()
 	stopITAMGC()
 	stopMailer()
@@ -1752,6 +1951,9 @@ func (impl *Implm) Run(
 	stopProbotRetentionWorker()
 
 	wg.Wait()
+
+	stopAnalyticsFlusher()
+	<-analyticsFlusherDone
 
 	pgClient.Close()
 
@@ -2092,45 +2294,18 @@ func (impl *Implm) runCompliancePortalServer(
 
 	handler := acmeHandler.Handle(trustRouter)
 
-	ignoreTLSHandshakeErrors := func(level log.Level, msg string, attrs []log.Attr) bool {
-		return strings.Contains(msg, "tls: no certificates configured") ||
-			strings.Contains(msg, "client sent an HTTP request to an HTTPS server") ||
-			strings.Contains(msg, "tls: client offered only unsupported versions") ||
-			strings.Contains(msg, "EOF") ||
-			strings.Contains(msg, " i/o timeout") ||
-			strings.Contains(msg, "tls: first record does not look like a TLS handshake") ||
-			strings.Contains(msg, "tls: client requested unsupported application protocols") ||
-			strings.Contains(msg, "read: connection reset by peer") ||
-			strings.Contains(msg, "tls: unsupported SSLv2 handshake received") ||
-			strings.Contains(msg, "tls: no cipher suite supported by both client and server") ||
-			strings.Contains(msg, "tls: received record with version")
-	}
-	httpServerLogger := l.Named("", log.SkipMatch(ignoreTLSHandshakeErrors))
+	httpsServerLogger := l.Named("https", log.SkipMatch(skipNoisyTLSHandshake))
 	httpsServer := httpserver.NewServer(
 		impl.cfg.CompliancePortal.HTTPSAddr,
 		handler,
-		httpserver.WithLogger(httpServerLogger),
+		httpserver.WithLogger(httpsServerLogger),
 		httpserver.WithRegisterer(r),
 		httpserver.WithTracerProvider(tp),
 	)
 
 	httpsServer.TLSConfig = &tls.Config{
-		GetCertificate: func(hello *tls.ClientHelloInfo) (*tls.Certificate, error) {
-			cert, err := certSelector.GetCertificate(hello)
-			// Silently reject connections without SNI (load balancers, health checks, scanners)
-			if err != nil {
-				if _, ok := errors.AsType[*certmanager.NoSNIError](err); ok {
-					return nil, nil
-				}
-
-				if errors.Is(err, coredata.ErrResourceNotFound) {
-					return nil, nil
-				}
-			}
-
-			return cert, err
-		},
-		MinVersion: tls.VersionTLS12,
+		GetCertificate: certSelector.GetHandshakeCertificate,
+		MinVersion:     tls.VersionTLS12,
 		CipherSuites: []uint16{
 			tls.TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384,
 			tls.TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256,
@@ -2238,9 +2413,7 @@ func oauth2ServerOptions(cfg OAuth2ServerConfig) []oauth2.Option {
 // defaultSigningKeyID names a configured key that carries no explicit kid.
 const defaultSigningKeyID = "default"
 
-// newSigningKey turns one configured key into a key ring entry. The OAuth2
-// server and the identity federation issuer keep separate config sections but
-// accept the same material, so both read their keys through here.
+// newSigningKey turns one configured OAuth2 key into a key ring entry.
 //
 // The key material is already decoded by the configuration; a key left empty
 // there arrives nil and is rejected by jose.NewKeyRing.
@@ -2263,56 +2436,49 @@ func (impl *Implm) buildIdentityFederationIssuer(
 	baseURL *baseurl.BaseURL,
 	l *log.Logger,
 ) (*identityfederation.Issuer, error) {
-	if !impl.cfg.IdentityFederation.Enabled {
-		return nil, nil
-	}
-
-	if len(impl.cfg.IdentityFederation.SigningKeys) == 0 {
-		return nil, fmt.Errorf("cannot configure identity federation issuer: at least one signing key is required")
-	}
-
-	issuerBaseURL, err := identityfederation.ResolveIssuerBaseURL(impl.cfg.IdentityFederation.IssuerBaseURL, baseURL)
-	if err != nil {
-		return nil, fmt.Errorf("cannot configure identity federation issuer: %w", err)
-	}
-
-	signingKeys := make([]jose.SigningKey, 0, len(impl.cfg.IdentityFederation.SigningKeys))
-
-	for _, keyCfg := range impl.cfg.IdentityFederation.SigningKeys {
-		signingKeys = append(
-			signingKeys,
-			newSigningKey(keyCfg.PrivateKey, keyCfg.KID, keyCfg.Active),
-		)
-	}
-
-	keyRing, err := jose.NewKeyRing(signingKeys)
-	if err != nil {
-		return nil, fmt.Errorf("cannot configure identity federation issuer: %w", err)
-	}
-
-	issuer, err := identityfederation.NewIssuer(issuerBaseURL, keyRing, identityfederation.DefaultTokenTTL)
-	if err != nil {
-		return nil, err
-	}
-
-	// probod cannot verify that the configured apex actually reaches it, so the
-	// effective value is logged for the startup record and covered by a canary.
-	l.Info(
-		"identity federation issuer configured",
-		log.String("issuer_base_url", issuer.BaseURL()),
+	issuer, err := identityfederation.NewIssuer(
+		l.Named("identityfederation"),
+		impl.cfg.IdentityFederation,
+		baseURL,
 	)
-
-	// A derived issuer is not held to the provider rules, so localhost and CI
-	// still start. Warn instead of failing, rather than staying silent.
-	if err := identityfederation.ValidateConfig(issuerBaseURL); err != nil {
-		l.Warn(
-			"identity federation issuer cannot be registered with one or more cloud providers; customers cannot install the connector until it is publicly reachable over https without a port",
-			log.String("issuer_base_url", issuer.BaseURL()),
-			log.Error(err),
-		)
+	if err != nil {
+		return nil, fmt.Errorf("cannot configure identity federation issuer: %w", err)
 	}
 
 	return issuer, nil
+}
+
+func listenCollaboration(
+	ctx context.Context,
+	client *pg.Client,
+	logger *log.Logger,
+	handler func(string),
+) error {
+	const retryInterval = time.Second
+
+	for {
+		err := client.Listen(ctx, realtime.CollaborationChannel, handler)
+		if err != nil && ctx.Err() != nil {
+			return nil
+		}
+
+		if err != nil {
+			logger.WarnCtx(
+				ctx,
+				"PostgreSQL notification listener disconnected",
+				log.Error(err),
+			)
+		}
+
+		timer := time.NewTimer(retryInterval)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+
+			return nil
+		case <-timer.C:
+		}
+	}
 }
 
 func authSecureCookieConfig(c CookieConfig, maxAgeSeconds int) (securecookie.Config, error) {

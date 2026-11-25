@@ -66,16 +66,28 @@ func (tc *TaskComment) AuthorizationAttributes(
 SELECT
     tc.id,
     tc.organization_id,
-    p.identity_id
+    tc.task_id,
+    p.identity_id,
+    l.task_comment_id
 FROM
     task_comments tc
 LEFT JOIN
     iam_membership_profiles p ON p.id = tc.owner_profile_id
+LEFT JOIN
+    task_comment_external_links l ON l.task_comment_id = tc.id
+    AND l.provider = @asana_provider
 WHERE
     tc.id = ANY(@resource_ids)
 `
 
-	rows, err := conn.Query(ctx, q, pgx.StrictNamedArgs{"resource_ids": resourceIDs})
+	rows, err := conn.Query(
+		ctx,
+		q,
+		pgx.StrictNamedArgs{
+			"resource_ids":   resourceIDs,
+			"asana_provider": ConnectorProviderAsana,
+		},
+	)
 	if err != nil {
 		return nil, fmt.Errorf("cannot query authorization attributes: %w", err)
 	}
@@ -83,13 +95,17 @@ WHERE
 	defer rows.Close()
 
 	attrsByID := make(policy.AttributesByID, len(resourceIDs))
+	taskIDByComment := make(map[gid.GID]gid.GID, len(resourceIDs))
+	taskIDs := make([]gid.GID, 0, len(resourceIDs))
 
 	for rows.Next() {
-		var id, organizationID gid.GID
+		var id, organizationID, taskID gid.GID
 
 		var ownerIdentityID *gid.GID
 
-		if err := rows.Scan(&id, &organizationID, &ownerIdentityID); err != nil {
+		var asanaLinkID *gid.GID
+
+		if err := rows.Scan(&id, &organizationID, &taskID, &ownerIdentityID, &asanaLinkID); err != nil {
 			return nil, fmt.Errorf("cannot scan authorization attributes: %w", err)
 		}
 
@@ -100,11 +116,21 @@ WHERE
 			attrs["owner_id"] = ownerIdentityID.String()
 		}
 
+		if asanaLinkID != nil {
+			attrs["asana_linked"] = "true"
+		}
+
 		attrsByID[id] = attrs
+		taskIDByComment[id] = taskID
+		taskIDs = append(taskIDs, taskID)
 	}
 
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("cannot iterate authorization attributes: %w", err)
+	}
+
+	if err := applyTaskAssigneeAttribute(ctx, conn, attrsByID, taskIDByComment, taskIDs); err != nil {
+		return nil, err
 	}
 
 	return attrsByID, nil
@@ -157,8 +183,50 @@ LIMIT 1;
 	return nil
 }
 
-// LoadByIDForUpdate is LoadByID under FOR UPDATE so two outbound comment
-// sync jobs cannot both record a Linear mapping for the same comment.
+func (tcs *TaskComments) LoadByIDs(
+	ctx context.Context,
+	conn pg.Querier,
+	scope Scoper,
+	taskCommentIDs []gid.GID,
+) error {
+	q := `
+SELECT
+    id,
+    organization_id,
+    task_id,
+    owner_profile_id,
+    content,
+    created_at,
+    updated_at
+FROM
+    task_comments
+WHERE
+    %s
+    AND id = ANY(@task_comment_ids)
+`
+
+	q = fmt.Sprintf(q, scope.SQLFragment())
+
+	args := pgx.StrictNamedArgs{"task_comment_ids": taskCommentIDs}
+	maps.Copy(args, scope.SQLArguments())
+
+	rows, err := conn.Query(ctx, q, args)
+	if err != nil {
+		return fmt.Errorf("cannot query task comments: %w", err)
+	}
+
+	taskComments, err := pgx.CollectRows(rows, pgx.RowToAddrOfStructByName[TaskComment])
+	if err != nil {
+		return fmt.Errorf("cannot collect task comments: %w", err)
+	}
+
+	*tcs = taskComments
+
+	return nil
+}
+
+// LoadByIDForUpdate is LoadByID under FOR UPDATE so concurrent work on one
+// comment is serialized. That includes attachments and outbound sync.
 func (tc *TaskComment) LoadByIDForUpdate(
 	ctx context.Context,
 	conn pg.Tx,

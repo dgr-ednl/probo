@@ -21,7 +21,6 @@
 package list
 
 import (
-	"encoding/json"
 	"fmt"
 
 	"github.com/spf13/cobra"
@@ -30,12 +29,13 @@ import (
 )
 
 const listQuery = `
-query($id: ID!) {
+query ConnectorList($id: ID!) {
   node(id: $id) {
     __typename
     ... on Organization {
       connectors {
         id
+        name
         provider
         protocol
         createdAt
@@ -47,6 +47,7 @@ query($id: ID!) {
 
 type connector struct {
 	ID        string `json:"id"`
+	Name      string `json:"name"`
 	Provider  string `json:"provider"`
 	Protocol  string `json:"protocol"`
 	CreatedAt string `json:"createdAt"`
@@ -68,30 +69,14 @@ func NewCmdList(f *cmdutil.Factory) *cobra.Command {
 				return err
 			}
 
-			cfg, err := f.Config()
+			client, hc, err := f.GraphQLClient(cmdutil.ConsoleEndpoint)
 			if err != nil {
 				return err
 			}
 
-			host, hc, err := cfg.DefaultHost()
+			flagOrg, err = cmdutil.ResolveOrganization(flagOrg, hc.Organization)
 			if err != nil {
 				return err
-			}
-
-			client := api.NewClient(
-				host,
-				hc.Token,
-				"/api/console/v1/graphql",
-				cfg.HTTPTimeoutDuration(),
-				cmdutil.TokenRefreshOption(cfg, host, hc),
-			)
-
-			if flagOrg == "" {
-				flagOrg = hc.Organization
-			}
-
-			if flagOrg == "" {
-				return fmt.Errorf("organization is required; pass --org or set a default with 'prb auth login'")
 			}
 
 			data, err := client.Do(listQuery, map[string]any{"id": flagOrg})
@@ -99,53 +84,40 @@ func NewCmdList(f *cmdutil.Factory) *cobra.Command {
 				return err
 			}
 
-			var resp struct {
-				Node *struct {
-					Typename   string      `json:"__typename"`
-					Connectors []connector `json:"connectors"`
-				} `json:"node"`
-			}
-			if err := json.Unmarshal(data, &resp); err != nil {
+			connectors, err := api.NodeSlice[connector](
+				data,
+				"connectors",
+				"Organization",
+				fmt.Sprintf("organization %s not found", flagOrg),
+			)
+			if err != nil {
 				return fmt.Errorf("cannot parse response: %w", err)
 			}
 
-			if resp.Node == nil {
-				return fmt.Errorf("organization %s not found", flagOrg)
-			}
-
-			if resp.Node.Typename != "Organization" {
-				return fmt.Errorf("expected Organization node, got %s", resp.Node.Typename)
-			}
-
-			connectors := resp.Node.Connectors
-
-			if *flagOutput == cmdutil.OutputJSON {
-				return cmdutil.PrintJSON(f.IOStreams.Out, connectors)
-			}
-
-			if len(connectors) == 0 {
-				_, _ = fmt.Fprintln(f.IOStreams.Out, "No connectors found.")
-				return nil
-			}
-
-			rows := make([][]string, 0, len(connectors))
-			for _, c := range connectors {
-				rows = append(rows, []string{
-					c.ID,
-					c.Provider,
-					c.Protocol,
-					cmdutil.FormatTime(c.CreatedAt),
-				})
-			}
-
-			t := cmdutil.NewTable("ID", "PROVIDER", "PROTOCOL", "CREATED").Rows(rows...)
-			_, _ = fmt.Fprintln(f.IOStreams.Out, t)
-
-			return nil
+			return cmdutil.PrintList(
+				f.IOStreams,
+				*flagOutput,
+				connectors,
+				len(connectors),
+				cmdutil.ListView[connector]{
+					Empty:   "No connectors found.",
+					Noun:    "connectors",
+					Headers: []string{"ID", "NAME", "PROVIDER", "PROTOCOL", "CREATED"},
+					Row: func(c connector) ([]string, error) {
+						return []string{
+							c.ID,
+							c.Name,
+							c.Provider,
+							c.Protocol,
+							cmdutil.FormatTime(c.CreatedAt),
+						}, nil
+					},
+				},
+			)
 		},
 	}
 
-	cmd.Flags().StringVar(&flagOrg, "org", "", "Organization ID")
+	cmdutil.AddOrganizationFlag(cmd, &flagOrg, "Organization ID")
 	flagOutput = cmdutil.AddOutputFlag(cmd)
 
 	return cmd

@@ -30,7 +30,7 @@ import (
 )
 
 const deactivateMutation = `
-mutation($input: DeactivateUserInput!) {
+mutation UserDeactivate($input: DeactivateUserInput!) {
   deactivateUser(input: $input) {
     success
   }
@@ -78,12 +78,9 @@ func NewCmdDeactivate(f *cmdutil.Factory) *cobra.Command {
 				return err
 			}
 
-			if flagOrg == "" {
-				flagOrg = hc.Organization
-			}
-
-			if flagOrg == "" {
-				return fmt.Errorf("organization is required; pass --org or set a default with 'prb auth login'")
+			flagOrg, err = cmdutil.ResolveOrganization(flagOrg, hc.Organization)
+			if err != nil {
+				return err
 			}
 
 			client := api.NewClient(
@@ -113,7 +110,7 @@ func NewCmdDeactivate(f *cmdutil.Factory) *cobra.Command {
 		},
 	}
 
-	cmd.Flags().StringVar(&flagOrg, "org", "", "Organization ID")
+	cmdutil.AddOrganizationFlag(cmd, &flagOrg, "Organization ID")
 	cmd.Flags().BoolVarP(&flagYes, "yes", "y", false, "Skip confirmation prompt")
 
 	return cmd

@@ -5,6 +5,46 @@ this file.
 
 ## Unreleased
 
+## [0.6.1] - 2026-11-11
+
+### Changed
+
+- `using-prb` lists `--title` on `finding create`, which the CLI now
+  requires
+
+## [0.6.0] - 2026-11-02
+
+### Changed
+
+- `access-review` reference describes `retryAccessReviewCampaignSourceFetch`
+  as a recovery step for a failed source fetch, called only when the user
+  asks
+- `using-prb` tells agents to ask for a US, EU, or custom host before
+  `prb auth login --hostname`. Omitting `--hostname` fails because prompts
+  are disabled
+
+## [0.5.0] - 2026-10-27
+
+### Added
+
+- `using-prb` tells an agent how to call the `prb` CLI, including sign-in,
+  organization choice, and record changes. Install it from the repository
+  pinned to the `@probo/skills` tag that matches the installed CLI:
+
+  ```bash
+  gh skill install getprobo/probo using-prb --pin @probo/skills/vX.Y.Z
+  npx skills add "getprobo/probo#@probo/skills/vX.Y.Z" --skill using-prb
+  ```
+
+  The `prb` binary does not embed a second copy. This skill sits next to
+  the MCP workflows and does not call MCP.
+
+## [0.4.1] - 2026-10-09
+
+### Changed
+
+- The `open-source-compliance` skill and the MCP specification call linked safeguards internal controls instead of measures
+
 ## [0.4.0] - 2026-10-05
 
 ### Added

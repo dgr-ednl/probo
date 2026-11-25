@@ -33,13 +33,18 @@ import (
 	"go.probo.inc/probo/pkg/cmd/cookie-banner/list"
 	listgvlcatalog "go.probo.inc/probo/pkg/cmd/cookie-banner/list-gvl-catalog"
 	listgvlvendors "go.probo.inc/probo/pkg/cmd/cookie-banner/list-gvl-vendors"
+	listscanresources "go.probo.inc/probo/pkg/cmd/cookie-banner/list-scan-resources"
+	listscantrackers "go.probo.inc/probo/pkg/cmd/cookie-banner/list-scan-trackers"
+	listscans "go.probo.inc/probo/pkg/cmd/cookie-banner/list-scans"
 	"go.probo.inc/probo/pkg/cmd/cookie-banner/publish"
 	publishedversion "go.probo.inc/probo/pkg/cmd/cookie-banner/published-version"
 	regeneratepolicy "go.probo.inc/probo/pkg/cmd/cookie-banner/regenerate-policy"
 	removegvlvendor "go.probo.inc/probo/pkg/cmd/cookie-banner/remove-gvl-vendor"
+	requestscan "go.probo.inc/probo/pkg/cmd/cookie-banner/request-scan"
 	"go.probo.inc/probo/pkg/cmd/cookie-banner/translate"
 	"go.probo.inc/probo/pkg/cmd/cookie-banner/update"
 	"go.probo.inc/probo/pkg/cmd/cookie-banner/view"
+	viewscan "go.probo.inc/probo/pkg/cmd/cookie-banner/view-scan"
 )
 
 func NewCmdCookieBanner(f *cmdutil.Factory) *cobra.Command {
@@ -56,6 +61,11 @@ func NewCmdCookieBanner(f *cmdutil.Factory) *cobra.Command {
 	cmd.AddCommand(activate.NewCmdActivate(f))
 	cmd.AddCommand(deactivate.NewCmdDeactivate(f))
 	cmd.AddCommand(publish.NewCmdPublish(f))
+	cmd.AddCommand(listscans.NewCmdListScans(f))
+	cmd.AddCommand(listscantrackers.NewCmdListScanTrackers(f))
+	cmd.AddCommand(listscanresources.NewCmdListScanResources(f))
+	cmd.AddCommand(viewscan.NewCmdViewScan(f))
+	cmd.AddCommand(requestscan.NewCmdRequestScan(f))
 	cmd.AddCommand(regeneratepolicy.NewCmdRegeneratePolicy(f))
 	cmd.AddCommand(translate.NewCmdTranslate(f))
 	cmd.AddCommand(latestversion.NewCmdLatestVersion(f))

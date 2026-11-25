@@ -21,6 +21,7 @@
 package cookiebanner
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -30,6 +31,7 @@ import (
 	"net/url"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"go.gearno.de/kit/pg"
@@ -46,9 +48,17 @@ const (
 )
 
 type Service struct {
-	pg           *pg.Client
-	showBranding bool
-	tcfCmpID     int
+	pg               *pg.Client
+	showBranding     bool
+	tcfCmpID         int
+	now              func() time.Time
+	pageLoadCounts   sync.Map
+	patternHitCounts sync.Map
+	// afterPatternLookup runs after FindMatchingPattern in
+	// reportDetectedTracker. Tests use it to hold a SCRIPT first-insert
+	// until a PRE_EXISTING sibling has committed, so the loser hits
+	// InsertIfNotExists instead of a later FindMatchingPattern promote.
+	afterPatternLookup func(source *coredata.CookieSource)
 }
 
 func NewService(pgClient *pg.Client, showBranding bool, tcfCmpID int) *Service {
@@ -56,6 +66,7 @@ func NewService(pgClient *pg.Client, showBranding bool, tcfCmpID int) *Service {
 		pg:           pgClient,
 		showBranding: showBranding,
 		tcfCmpID:     normalizeTCFCmpID(tcfCmpID),
+		now:          time.Now,
 	}
 }
 
@@ -98,6 +109,7 @@ type (
 		DefaultLanguage      *string
 		PublisherCountryCode *string
 		Capabilities         *coredata.CookieBannerCapabilitiesPatch
+		ForceOptIn           *bool
 	}
 
 	UpdateCookieCategoryRequest struct {
@@ -138,18 +150,19 @@ type (
 		RegulationSource coredata.RegulationSource
 		CountryCode      *coredata.CountryCode
 		SubdivisionCode  *coredata.SubdivisionCode
-		ConsentMode      *coredata.CookieConsentMode
 		TC               *string
 		Origin           string
 	}
 
 	DetectedCookie struct {
-		Name          string
-		MaxAgeSeconds *int
-		Source        coredata.CookieSource
-		InitiatorURL  *string
-		CookieDomain  *string
-		HostOnly      *bool
+		Name            string
+		MaxAgeSeconds   *int
+		Source          coredata.CookieSource
+		InitiatorURL    *string
+		CookieDomain    *string
+		HostOnly        *bool
+		Hit             bool
+		CategoryGranted *bool
 	}
 
 	ReportDetectedCookiesRequest struct {
@@ -157,11 +170,13 @@ type (
 	}
 
 	DetectedStorageItem struct {
-		Key          string
-		StorageType  coredata.TrackerType
-		ValueSize    *int
-		Source       *coredata.CookieSource
-		InitiatorURL *string
+		Key             string
+		StorageType     coredata.TrackerType
+		ValueSize       *int
+		Source          *coredata.CookieSource
+		InitiatorURL    *string
+		Hit             bool
+		CategoryGranted *bool
 	}
 
 	DetectedResourceItem struct {
@@ -170,9 +185,13 @@ type (
 	}
 
 	ReportDetectedTrackersRequest struct {
-		Cookies   []DetectedCookie
-		Storage   []DetectedStorageItem
-		Resources []DetectedResourceItem
+		Cookies       []DetectedCookie
+		Storage       []DetectedStorageItem
+		Resources     []DetectedResourceItem
+		PageView      bool
+		ConsentAction *coredata.CookieConsentAction
+		Family        coredata.BrowserFamily
+		Presentation  coredata.CookieBannerPresentation
 	}
 
 	CreateTrackerPatternRequest struct {
@@ -180,7 +199,6 @@ type (
 		TrackerType      coredata.TrackerType
 		Pattern          string
 		MatchType        coredata.TrackerPatternMatchType
-		DisplayName      string
 		MaxAgeSeconds    *int
 		Description      string
 		Source           *coredata.CookieSource
@@ -515,7 +533,6 @@ func (r *CreateTrackerPatternRequest) Validate() error {
 
 		return nil
 	})
-	v.Check(r.DisplayName, "display_name", validator.Required(), validator.SafeTextNoNewLine(MaxTrackerIdentifierLength))
 	v.Check(r.Description, "description", validator.SafeText(1000))
 
 	return v.Error()
@@ -764,6 +781,13 @@ func (s *Service) CreateCookieBanner(
 				UpdatedAt:            now,
 			}
 
+			domain, err := s.ensureCMPDomain(ctx, tx, banner.OrganizationID, scope.GetTenantID(), banner.Origin, now)
+			if err != nil {
+				return err
+			}
+
+			banner.CMPDomainID = &domain.ID
+
 			if err := banner.Insert(ctx, tx, scope); err != nil {
 				if errors.Is(err, coredata.ErrResourceAlreadyExists) {
 					return ErrOriginAlreadyInUse
@@ -817,7 +841,6 @@ func (s *Service) CreateCookieBanner(
 						TrackerType:      coredata.TrackerTypeCookie,
 						Pattern:          "probo_consent",
 						MatchType:        coredata.TrackerPatternMatchTypeExact,
-						DisplayName:      "probo_consent",
 						MaxAgeSeconds:    &consentMaxAge,
 						Description:      "Stores your cookie consent preferences for this website.",
 						Source:           new(coredata.CookieSourceScript),
@@ -1331,10 +1354,11 @@ func (s *Service) UpdateCookieBanner(
 			publisherCCChanged := req.PublisherCountryCode != nil && *req.PublisherCountryCode != banner.PublisherCountryCode
 			capabilitiesChanged := req.Capabilities != nil &&
 				req.Capabilities.Apply(banner.Capabilities) != banner.Capabilities
+			forceOptInChanged := req.ForceOptIn != nil && *req.ForceOptIn != banner.ForceOptIn
 
 			snapshotChanged := privacyChanged || cookiePolicyChanged || expiryChanged || defaultLangChanged
 
-			if !nameChanged && !snapshotChanged && !capabilitiesChanged && !publisherCCChanged {
+			if !nameChanged && !snapshotChanged && !capabilitiesChanged && !publisherCCChanged && !forceOptInChanged {
 				return nil
 			}
 
@@ -1364,6 +1388,10 @@ func (s *Service) UpdateCookieBanner(
 
 			if req.Capabilities != nil {
 				banner.Capabilities = req.Capabilities.Apply(banner.Capabilities)
+			}
+
+			if req.ForceOptIn != nil {
+				banner.ForceOptIn = *req.ForceOptIn
 			}
 
 			banner.UpdatedAt = time.Now()
@@ -2168,7 +2196,10 @@ func (s *Service) GetActiveBannerConfig(
 	regulation Regulation,
 	sdkVersion string,
 ) (*BannerConfig, error) {
-	var config *BannerConfig
+	var (
+		config     *BannerConfig
+		forceOptIn bool
+	)
 
 	err := s.pg.WithConn(
 		ctx,
@@ -2239,6 +2270,7 @@ func (s *Service) GetActiveBannerConfig(
 			}
 
 			resolved := resolveTranslations(translations, categories)
+			forceOptIn = banner.ForceOptIn
 			config = buildBannerConfig(&banner, &version, &snapshot, resolved, lang)
 
 			if banner.Capabilities.TCF && tcfServesGVL(regulation) {
@@ -2255,8 +2287,8 @@ func (s *Service) GetActiveBannerConfig(
 	}
 
 	config.Regulation = regulation
-	config.ConsentMode = ConsentModeForRegulation(regulation)
-	config.Layout = LayoutForRegulation(regulation)
+	config.ConsentMode = ConsentModeForBanner(regulation, forceOptIn)
+	config.Layout = LayoutForBanner(regulation, forceOptIn)
 
 	if IsUSStatePrivacyRegulation(regulation) && !IsCaliforniaPrivacyRegulation(regulation) {
 		applyUSStatePrivacyBannerTexts(config)
@@ -2650,6 +2682,13 @@ func (s *Service) RecordConsent(
 				return fmt.Errorf("invalid request: %w", err)
 			}
 
+			var consentMode *coredata.CookieConsentMode
+
+			if req.Regulation != nil {
+				mode := coredata.CookieConsentMode(ConsentModeForBanner(*req.Regulation, banner.ForceOptIn))
+				consentMode = &mode
+			}
+
 			record = &coredata.CookieConsentRecord{
 				ID:                    gid.New(scope.GetTenantID(), coredata.CookieConsentRecordEntityType),
 				OrganizationID:        banner.OrganizationID,
@@ -2665,7 +2704,7 @@ func (s *Service) RecordConsent(
 				RegulationSource:      &req.RegulationSource,
 				CountryCode:           req.CountryCode,
 				SubdivisionCode:       req.SubdivisionCode,
-				ConsentMode:           req.ConsentMode,
+				ConsentMode:           consentMode,
 				TC:                    optionalNonEmptyString(req.TC),
 				Origin:                storedConsentOrigin(req.Origin),
 				CreatedAt:             time.Now(),
@@ -2707,7 +2746,9 @@ func (s *Service) ReportDetectedTrackers(
 	bannerID gid.GID,
 	req ReportDetectedTrackersRequest,
 ) error {
-	return s.pg.WithTx(
+	countedHits := make(map[gid.GID]bool)
+
+	err := s.pg.WithTx(
 		ctx,
 		func(ctx context.Context, tx pg.Tx) error {
 			scope := coredata.NewScopeFromObjectID(bannerID)
@@ -2725,18 +2766,21 @@ func (s *Service) ReportDetectedTrackers(
 				req.Resources = nil
 			}
 
+			if banner.ForceOptIn {
+				req.Presentation = coredata.CookieBannerPresentationOptIn
+			}
+
 			var uncategorised coredata.CookieCategory
 			if err := uncategorised.LoadUncategorisedByCookieBannerID(ctx, tx, scope, banner.ID); err != nil {
 				return fmt.Errorf("cannot load uncategorised category: %w", err)
 			}
 
 			inserted := 0
+			sourcePromotion := false
 			now := time.Now()
 
-			var matchedPatternIDs []gid.GID
-
 			for _, dc := range req.Cookies {
-				if err := s.reportDetectedTracker(
+				promote, err := s.reportDetectedTracker(
 					ctx,
 					tx,
 					scope,
@@ -2748,19 +2792,27 @@ func (s *Service) ReportDetectedTrackers(
 						Identifier:    dc.Name,
 						MaxAgeSeconds: dc.MaxAgeSeconds,
 						Source:        &dc.Source,
+						ObservedBy:    coredata.DetectedTrackerObserverSDK,
 						InitiatorURL:  dc.InitiatorURL,
 						CookieDomain:  dc.CookieDomain,
 						HostOnly:      dc.HostOnly,
+						Hit:           dc.Hit,
+						Granted:       categoryGrantedForHit(req.Presentation, req.ConsentAction, dc.CategoryGranted),
 					},
 					&inserted,
-					&matchedPatternIDs,
-				); err != nil {
+					countedHits,
+				)
+				if err != nil {
 					return err
+				}
+
+				if promote {
+					sourcePromotion = true
 				}
 			}
 
 			for _, ds := range req.Storage {
-				if err := s.reportDetectedTracker(
+				promote, err := s.reportDetectedTracker(
 					ctx,
 					tx,
 					scope,
@@ -2772,19 +2824,26 @@ func (s *Service) ReportDetectedTrackers(
 						Identifier:   ds.Key,
 						ValueSize:    ds.ValueSize,
 						Source:       ds.Source,
+						ObservedBy:   coredata.DetectedTrackerObserverSDK,
 						InitiatorURL: ds.InitiatorURL,
+						Hit:          ds.Hit,
+						Granted:      categoryGrantedForHit(req.Presentation, req.ConsentAction, ds.CategoryGranted),
 					},
 					&inserted,
-					&matchedPatternIDs,
-				); err != nil {
+					countedHits,
+				)
+				if err != nil {
 					return err
+				}
+
+				if promote {
+					sourcePromotion = true
 				}
 			}
 
+			resources := make([]coredata.TrackerResource, 0, len(req.Resources))
 			for _, dr := range req.Resources {
-				wasInserted, err := s.reportDetectedResource(
-					ctx,
-					tx,
+				resource, err := trackerResourceFromItem(
 					scope,
 					&banner,
 					uncategorised.ID,
@@ -2795,17 +2854,20 @@ func (s *Service) ReportDetectedTrackers(
 					return err
 				}
 
-				if wasInserted {
-					inserted++
-				}
+				resources = append(resources, resource)
 			}
 
-			if len(matchedPatternIDs) > 0 {
-				var patterns coredata.TrackerPatterns
-				if err := patterns.UpdateLastMatchedAt(ctx, tx, scope, matchedPatternIDs, now); err != nil {
-					return fmt.Errorf("cannot update tracker pattern last_matched_at: %w", err)
-				}
+			resourceInserted, err := s.upsertTrackerResources(
+				ctx,
+				tx,
+				scope,
+				resources,
+			)
+			if err != nil {
+				return err
 			}
+
+			inserted += resourceInserted
 
 			if inserted > 0 {
 				if err := banner.SetPatternAnalysisRequested(ctx, tx); err != nil {
@@ -2813,9 +2875,29 @@ func (s *Service) ReportDetectedTrackers(
 				}
 			}
 
+			if sourcePromotion {
+				if err := s.requestCMPSourcePromotion(ctx, tx, &banner, now); err != nil {
+					return err
+				}
+			}
+
 			return nil
 		},
 	)
+	if err != nil {
+		return err
+	}
+
+	s.recordAnalytics(
+		bannerID,
+		req.Family,
+		req.Presentation,
+		req.ConsentAction,
+		req.PageView,
+		countedHits,
+	)
+
+	return nil
 }
 
 type detectedTrackerInfo struct {
@@ -2823,10 +2905,19 @@ type detectedTrackerInfo struct {
 	Identifier    string
 	MaxAgeSeconds *int
 	Source        *coredata.CookieSource
+	ObservedBy    coredata.DetectedTrackerObserver
 	ValueSize     *int
 	InitiatorURL  *string
 	CookieDomain  *string
 	HostOnly      *bool
+	HTTPOnly      *bool
+	Secure        *bool
+	SameSite      *coredata.CookieSameSite
+	Partitioned   *bool
+	SetByURL      *string
+	ScanID        *gid.GID
+	Hit           bool
+	Granted       bool
 }
 
 func (s *Service) reportDetectedTracker(
@@ -2838,10 +2929,46 @@ func (s *Service) reportDetectedTracker(
 	now time.Time,
 	info detectedTrackerInfo,
 	inserted *int,
-	matchedPatternIDs *[]gid.GID,
-) error {
+	countedHits map[gid.GID]bool,
+) (bool, error) {
+	patternID, promote, err := s.persistDetectedTracker(
+		ctx,
+		tx,
+		scope,
+		banner,
+		uncategorisedID,
+		now,
+		info,
+		inserted,
+	)
+	if err != nil {
+		return false, err
+	}
+
+	if info.Hit && patternID != nil {
+		if _, seen := countedHits[*patternID]; !seen {
+			countedHits[*patternID] = info.Granted
+		}
+	}
+
+	return promote, nil
+}
+
+// persistDetectedTracker writes the pattern and the detected row on tx.
+// The pattern id is nil when the identifier is skipped. Pattern hits are
+// recorded by the caller, after this returns.
+func (s *Service) persistDetectedTracker(
+	ctx context.Context,
+	tx pg.Tx,
+	scope coredata.Scoper,
+	banner *coredata.CookieBanner,
+	uncategorisedID gid.GID,
+	now time.Time,
+	info detectedTrackerInfo,
+	inserted *int,
+) (*gid.GID, bool, error) {
 	if len(info.Identifier) > MaxTrackerIdentifierLength {
-		return nil
+		return nil, false, nil
 	}
 
 	// PostgreSQL INTEGER (int4) is the column type. A cookie Max-Age
@@ -2854,17 +2981,24 @@ func (s *Service) reportDetectedTracker(
 
 	err := matchedPattern.FindMatchingPattern(ctx, tx, scope, banner.ID, info.TrackerType, info.Identifier)
 	if err != nil && !errors.Is(err, coredata.ErrResourceNotFound) {
-		return fmt.Errorf("cannot find matching tracker pattern: %w", err)
+		return nil, false, fmt.Errorf("cannot find matching tracker pattern: %w", err)
+	}
+
+	if s.afterPatternLookup != nil {
+		s.afterPatternLookup(info.Source)
 	}
 
 	if err == nil && matchedPattern.Excluded {
-		return nil
+		return nil, false, nil
 	}
 
-	var patternID *gid.GID
+	var (
+		patternID     *gid.GID
+		needsMetadata bool
+	)
+
 	if err == nil {
 		patternID = &matchedPattern.ID
-		*matchedPatternIDs = append(*matchedPatternIDs, matchedPattern.ID)
 
 		// A glob (or exact) pattern already covers this
 		// identifier, so no new exact pattern will be created
@@ -2875,38 +3009,13 @@ func (s *Service) reportDetectedTracker(
 		// otherwise a pattern that started life as PRE_EXISTING
 		// (or EXTENSION) never advances even when subsequent
 		// SCRIPT-source detections confirm it as a real page
-		// tracker — last_matched_at would move forward but
-		// source would stay stale. shouldPromoteSource is a
-		// no-op when info.Source is nil or weaker, so storage
-		// items without a source and weaker re-detections cost
+		// tracker. shouldPromoteSource is a no-op when
+		// info.Source is nil or weaker, so storage items
+		// without a source and weaker re-detections cost
 		// nothing.
-		promoted := shouldPromoteSource(matchedPattern.Source, info.Source)
-		if promoted {
-			matchedPattern.Source = info.Source
-		}
-
-		filledMaxAge := matchedPattern.MatchType == coredata.TrackerPatternMatchTypeExact &&
-			matchedPattern.MaxAgeSeconds == nil && info.MaxAgeSeconds != nil
-		if filledMaxAge {
-			matchedPattern.MaxAgeSeconds = info.MaxAgeSeconds
-		}
-
-		if promoted || filledMaxAge {
-			matchedPattern.UpdatedAt = now
-
-			if err := matchedPattern.Update(ctx, tx, scope); err != nil {
-				return fmt.Errorf("cannot promote source on matched tracker pattern %q: %w", matchedPattern.Pattern, err)
-			}
-
-			// A stronger source can unblock mapping: the detection
-			// upserted below carries a fresh initiator domain that
-			// matchByDomain/matchBySiblingOrigin can now use. Re-arm
-			// mapping so the worker revisits the pattern.
-			if promoted {
-				if err := matchedPattern.SetMappingRequested(ctx, tx); err != nil {
-					return fmt.Errorf("cannot request mapping after source promotion on tracker pattern %q: %w", matchedPattern.Pattern, err)
-				}
-			}
+		needsMetadata, err = applyIncomingPatternMetadata(ctx, tx, scope, &matchedPattern, info, now)
+		if err != nil {
+			return nil, false, err
 		}
 	} else {
 		var mappingRequestedAt *time.Time
@@ -2922,11 +3031,9 @@ func (s *Service) reportDetectedTracker(
 			TrackerType:        info.TrackerType,
 			Pattern:            info.Identifier,
 			MatchType:          coredata.TrackerPatternMatchTypeExact,
-			DisplayName:        info.Identifier,
 			Description:        "",
 			MaxAgeSeconds:      info.MaxAgeSeconds,
 			Source:             info.Source,
-			LastMatchedAt:      &now,
 			MappingRequestedAt: mappingRequestedAt,
 			CreatedAt:          now,
 			UpdatedAt:          now,
@@ -2934,7 +3041,7 @@ func (s *Service) reportDetectedTracker(
 
 		wasInserted, err := newPattern.InsertIfNotExists(ctx, tx, scope)
 		if err != nil {
-			return fmt.Errorf("cannot insert tracker pattern: %w", err)
+			return nil, false, fmt.Errorf("cannot insert tracker pattern: %w", err)
 		}
 
 		if wasInserted {
@@ -2943,10 +3050,19 @@ func (s *Service) reportDetectedTracker(
 		} else {
 			var existingPattern coredata.TrackerPattern
 			if err := existingPattern.FindMatchingPattern(ctx, tx, scope, banner.ID, info.TrackerType, info.Identifier); err != nil {
-				return fmt.Errorf("cannot load existing tracker pattern: %w", err)
+				return nil, false, fmt.Errorf("cannot load existing tracker pattern: %w", err)
+			}
+
+			if existingPattern.Excluded {
+				return nil, false, nil
 			}
 
 			patternID = &existingPattern.ID
+
+			needsMetadata, err = applyIncomingPatternMetadata(ctx, tx, scope, &existingPattern, info, now)
+			if err != nil {
+				return nil, false, err
+			}
 		}
 	}
 
@@ -2959,28 +3075,92 @@ func (s *Service) reportDetectedTracker(
 	}
 
 	tracker := &coredata.DetectedTracker{
-		ID:               gid.New(scope.GetTenantID(), coredata.DetectedTrackerEntityType),
-		CookieBannerID:   banner.ID,
-		TrackerPatternID: patternID,
-		TrackerType:      info.TrackerType,
-		Identifier:       info.Identifier,
-		MaxAgeSeconds:    info.MaxAgeSeconds,
-		Source:           info.Source,
-		ValueSize:        info.ValueSize,
-		InitiatorURL:     info.InitiatorURL,
-		InitiatorDomain:  initiatorDomain,
-		CookieDomain:     info.CookieDomain,
-		HostOnly:         info.HostOnly,
-		LastDetectedAt:   now,
-		CreatedAt:        now,
-		UpdatedAt:        now,
+		ID:                 gid.New(scope.GetTenantID(), coredata.DetectedTrackerEntityType),
+		CookieBannerID:     banner.ID,
+		TrackerPatternID:   patternID,
+		TrackerType:        info.TrackerType,
+		Identifier:         info.Identifier,
+		MaxAgeSeconds:      info.MaxAgeSeconds,
+		Source:             info.Source,
+		ObservedBy:         info.ObservedBy,
+		ValueSize:          info.ValueSize,
+		InitiatorURL:       info.InitiatorURL,
+		InitiatorDomain:    initiatorDomain,
+		CookieDomain:       info.CookieDomain,
+		HostOnly:           info.HostOnly,
+		HTTPOnly:           info.HTTPOnly,
+		Secure:             info.Secure,
+		SameSite:           info.SameSite,
+		Partitioned:        info.Partitioned,
+		SetByURL:           info.SetByURL,
+		CookieBannerScanID: info.ScanID,
+		CreatedAt:          now,
+		UpdatedAt:          now,
 	}
 
-	if _, err := tracker.Upsert(ctx, tx, scope); err != nil {
-		return fmt.Errorf("cannot upsert detected tracker: %w", err)
+	// Scanner rows are upserted even when the pattern did not change, so
+	// cookie_banner_scan_id and the cookie attributes refresh on the next scan.
+	wrote := false
+
+	if needsMetadata || info.ObservedBy == coredata.DetectedTrackerObserverScanner {
+		if _, err := tracker.Upsert(ctx, tx, scope); err != nil {
+			return nil, false, fmt.Errorf("cannot upsert detected tracker: %w", err)
+		}
+
+		wrote = true
+	} else if insertedRow, err := tracker.InsertIfNotExists(ctx, tx, scope); err != nil {
+		return nil, false, fmt.Errorf("cannot insert detected tracker: %w", err)
+	} else {
+		wrote = insertedRow
 	}
 
-	return nil
+	return patternID, wrote && sourcePromotionRelevant(info), nil
+}
+
+// applyIncomingPatternMetadata promotes source and fills max-age on
+// an already-persisted pattern when the incoming detection is
+// richer. Used both when FindMatchingPattern hits and when
+// InsertIfNotExists loses a first-insert race, so a PRE_EXISTING
+// winner still advances to SCRIPT on the same request.
+func applyIncomingPatternMetadata(
+	ctx context.Context,
+	tx pg.Tx,
+	scope coredata.Scoper,
+	pattern *coredata.TrackerPattern,
+	info detectedTrackerInfo,
+	now time.Time,
+) (bool, error) {
+	promoted := shouldPromoteSource(pattern.Source, info.Source)
+	if promoted {
+		pattern.Source = info.Source
+		// The banner's own detection replaces evidence borrowed from a sibling.
+		pattern.SourceCookieBannerID = nil
+	}
+
+	filledMaxAge := pattern.MatchType == coredata.TrackerPatternMatchTypeExact &&
+		pattern.MaxAgeSeconds == nil && info.MaxAgeSeconds != nil
+	if filledMaxAge {
+		pattern.MaxAgeSeconds = info.MaxAgeSeconds
+	}
+
+	needsMetadata := promoted || filledMaxAge
+	if !needsMetadata {
+		return false, nil
+	}
+
+	pattern.UpdatedAt = now
+
+	if err := pattern.Update(ctx, tx, scope); err != nil {
+		return false, fmt.Errorf("cannot promote source on matched tracker pattern %q: %w", pattern.Pattern, err)
+	}
+
+	if promoted {
+		if err := pattern.SetMappingRequested(ctx, tx); err != nil {
+			return false, fmt.Errorf("cannot request mapping after source promotion on tracker pattern %q: %w", pattern.Pattern, err)
+		}
+	}
+
+	return true, nil
 }
 
 // int4OrNil keeps a value only when it fits in PostgreSQL INTEGER.
@@ -2994,42 +3174,127 @@ func int4OrNil(v *int) *int {
 	return v
 }
 
-func (s *Service) reportDetectedResource(
-	ctx context.Context,
-	tx pg.Tx,
+func trackerResourceFromItem(
 	scope coredata.Scoper,
 	banner *coredata.CookieBanner,
 	uncategorisedID gid.GID,
 	now time.Time,
 	item DetectedResourceItem,
-) (bool, error) {
-	u, err := url.Parse(item.URL.String())
+) (coredata.TrackerResource, error) {
+	parsed, err := url.Parse(item.URL.String())
 	if err != nil {
-		return false, fmt.Errorf("cannot parse resource URL: %w", err)
+		return coredata.TrackerResource{}, fmt.Errorf("cannot parse resource URL: %w", err)
 	}
 
-	origin := u.Scheme + "://" + u.Host
+	origin := url.URL{Scheme: parsed.Scheme, Host: parsed.Host}
 
-	path := u.Path
+	return newTrackerResource(
+		scope,
+		banner,
+		uncategorisedID,
+		now,
+		item.ResourceType,
+		origin.String(),
+		parsed.Path,
+		nil,
+	), nil
+}
+
+func newTrackerResource(
+	scope coredata.Scoper,
+	banner *coredata.CookieBanner,
+	uncategorisedID gid.GID,
+	now time.Time,
+	resourceType coredata.TrackerResourceType,
+	origin string,
+	path string,
+	scanID *gid.GID,
+) coredata.TrackerResource {
 	if path == "" {
 		path = "/"
 	}
 
-	resource := &coredata.TrackerResource{
-		ID:               gid.New(scope.GetTenantID(), coredata.TrackerResourceEntityType),
-		OrganizationID:   banner.OrganizationID,
-		CookieBannerID:   banner.ID,
-		CookieCategoryID: uncategorisedID,
-		ResourceType:     item.ResourceType,
-		Origin:           origin,
-		Path:             path,
-		DisplayName:      u.Host + path,
-		Description:      "",
-		LastDetectedAt:   &now,
-		CreatedAt:        now,
-		UpdatedAt:        now,
+	host := origin
+	if parsed, err := url.Parse(origin); err == nil && parsed.Host != "" {
+		host = parsed.Host
 	}
 
+	return coredata.TrackerResource{
+		ID:                 gid.New(scope.GetTenantID(), coredata.TrackerResourceEntityType),
+		OrganizationID:     banner.OrganizationID,
+		CookieBannerID:     banner.ID,
+		CookieCategoryID:   uncategorisedID,
+		ResourceType:       resourceType,
+		Origin:             origin,
+		Path:               path,
+		DisplayName:        host + path,
+		Description:        "",
+		CookieBannerScanID: scanID,
+		CreatedAt:          now,
+		UpdatedAt:          now,
+	}
+}
+
+// orderTrackerResources returns resources in lock order. An empty path is
+// "/", the value stored on the row, so two reports of one resource cannot
+// take its lock in opposite orders.
+func orderTrackerResources(resources []coredata.TrackerResource) []coredata.TrackerResource {
+	ordered := slices.Clone(resources)
+	for i := range ordered {
+		if ordered[i].Path == "" {
+			ordered[i].Path = "/"
+		}
+	}
+
+	slices.SortFunc(ordered, func(a, b coredata.TrackerResource) int {
+		return cmp.Or(
+			cmp.Compare(a.ResourceType, b.ResourceType),
+			cmp.Compare(a.Origin, b.Origin),
+			cmp.Compare(a.Path, b.Path),
+		)
+	})
+
+	return slices.CompactFunc(ordered, sameTrackerResourceLock)
+}
+
+func sameTrackerResourceLock(a, b coredata.TrackerResource) bool {
+	return a.ResourceType == b.ResourceType && a.Origin == b.Origin && a.Path == b.Path
+}
+
+// upsertTrackerResources writes the resources in lock order. A nil
+// scan ID on a resource leaves an existing row's scan stamp untouched,
+// which is what SDK reports need.
+func (s *Service) upsertTrackerResources(
+	ctx context.Context,
+	tx pg.Tx,
+	scope coredata.Scoper,
+	resources []coredata.TrackerResource,
+) (int, error) {
+	inserted := 0
+	ordered := orderTrackerResources(resources)
+
+	for i := range ordered {
+		wasInserted, err := s.upsertTrackerResource(ctx, tx, scope, &ordered[i])
+		if err != nil {
+			return 0, err
+		}
+
+		if wasInserted {
+			inserted++
+		}
+	}
+
+	return inserted, nil
+}
+
+// upsertTrackerResource writes one tracker resource. A nil scan ID leaves
+// an existing row's scan stamp untouched, which is what SDK reports need.
+func (s *Service) upsertTrackerResource(
+	ctx context.Context,
+	tx pg.Tx,
+	scope coredata.Scoper,
+	resource *coredata.TrackerResource,
+) (bool, error) {
 	inserted, err := resource.Upsert(ctx, tx, scope)
 	if err != nil {
 		return false, fmt.Errorf("cannot upsert tracker resource: %w", err)
@@ -3071,7 +3336,6 @@ func (s *Service) CreateTrackerPattern(
 				TrackerType:      req.TrackerType,
 				Pattern:          req.Pattern,
 				MatchType:        req.MatchType,
-				DisplayName:      req.DisplayName,
 				MaxAgeSeconds:    req.MaxAgeSeconds,
 				Description:      req.Description,
 				Source:           req.Source,
@@ -3489,6 +3753,38 @@ func (s *Service) LoadDistinctCommonTrackerPatternIDsByCookieBannerID(
 	return ids, nil
 }
 
+func (s *Service) LoadObserversByTrackerPatternIDs(
+	ctx context.Context,
+	scope coredata.Scoper,
+	trackerPatternIDs []gid.GID,
+) (map[gid.GID][]coredata.DetectedTrackerObserver, error) {
+	var observers map[gid.GID][]coredata.DetectedTrackerObserver
+
+	err := s.pg.WithConn(
+		ctx,
+		func(ctx context.Context, conn pg.Querier) error {
+			var err error
+
+			observers, err = new(coredata.DetectedTrackers).LoadObserversByTrackerPatternIDs(
+				ctx,
+				conn,
+				scope,
+				trackerPatternIDs,
+			)
+			if err != nil {
+				return fmt.Errorf("cannot load detected tracker observers: %w", err)
+			}
+
+			return nil
+		},
+	)
+	if err != nil {
+		return nil, err
+	}
+
+	return observers, nil
+}
+
 func (s *Service) CountDetectedTrackersByPatternID(
 	ctx context.Context,
 	scope coredata.Scoper,
@@ -3507,6 +3803,112 @@ func (s *Service) CountDetectedTrackersByPatternID(
 			count, err = trackers.CountByTrackerPatternID(ctx, conn, scope, trackerPatternID)
 			if err != nil {
 				return fmt.Errorf("cannot count detected trackers: %w", err)
+			}
+
+			return nil
+		},
+	)
+	if err != nil {
+		return 0, err
+	}
+
+	return count, nil
+}
+
+func (s *Service) ListDetectedTrackersForScan(
+	ctx context.Context,
+	scope coredata.Scoper,
+	scanID gid.GID,
+	filter *coredata.DetectedTrackerFilter,
+	cursor *page.Cursor[coredata.DetectedTrackerOrderField],
+) (coredata.DetectedTrackers, error) {
+	var trackers coredata.DetectedTrackers
+
+	err := s.pg.WithConn(
+		ctx,
+		func(ctx context.Context, conn pg.Querier) error {
+			if err := trackers.LoadByCookieBannerScanID(ctx, conn, scope, scanID, filter, cursor); err != nil {
+				return fmt.Errorf("cannot list detected trackers for scan: %w", err)
+			}
+
+			return nil
+		},
+	)
+	if err != nil {
+		return nil, err
+	}
+
+	return trackers, nil
+}
+
+func (s *Service) CountDetectedTrackersForScan(
+	ctx context.Context,
+	scope coredata.Scoper,
+	scanID gid.GID,
+	filter *coredata.DetectedTrackerFilter,
+) (int, error) {
+	var count int
+
+	err := s.pg.WithConn(
+		ctx,
+		func(ctx context.Context, conn pg.Querier) error {
+			var err error
+
+			count, err = new(coredata.DetectedTrackers).CountByCookieBannerScan(ctx, conn, scope, scanID, filter)
+			if err != nil {
+				return fmt.Errorf("cannot count detected trackers for scan: %w", err)
+			}
+
+			return nil
+		},
+	)
+	if err != nil {
+		return 0, err
+	}
+
+	return count, nil
+}
+
+func (s *Service) ListTrackerResourcesForScan(
+	ctx context.Context,
+	scope coredata.Scoper,
+	scanID gid.GID,
+	cursor *page.Cursor[coredata.TrackerResourceOrderField],
+) (coredata.TrackerResources, error) {
+	var resources coredata.TrackerResources
+
+	err := s.pg.WithConn(
+		ctx,
+		func(ctx context.Context, conn pg.Querier) error {
+			if err := resources.LoadByCookieBannerScanID(ctx, conn, scope, scanID, cursor); err != nil {
+				return fmt.Errorf("cannot list tracker resources for scan: %w", err)
+			}
+
+			return nil
+		},
+	)
+	if err != nil {
+		return nil, err
+	}
+
+	return resources, nil
+}
+
+func (s *Service) CountTrackerResourcesForScan(
+	ctx context.Context,
+	scope coredata.Scoper,
+	scanID gid.GID,
+) (int, error) {
+	var count int
+
+	err := s.pg.WithConn(
+		ctx,
+		func(ctx context.Context, conn pg.Querier) error {
+			var err error
+
+			count, err = new(coredata.TrackerResources).CountByCookieBannerScanID(ctx, conn, scope, scanID)
+			if err != nil {
+				return fmt.Errorf("cannot count tracker resources for scan: %w", err)
 			}
 
 			return nil

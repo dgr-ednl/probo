@@ -27,6 +27,7 @@ export const cookieBannerPage = tv({
 export const cookieBannerPageHeader = tv({
   slots: {
     root: "flex flex-col gap-2",
+    titleRow: "flex flex-wrap items-center justify-between gap-2",
   },
 });
 
@@ -38,6 +39,7 @@ export const cookieBannerConfigLayout = tv({
     meta: "flex shrink-0 items-center gap-1.5",
     id: "font-mono",
     version: "shrink-0 font-mono",
+    body: "flex flex-col gap-1",
   },
 });
 
@@ -105,6 +107,7 @@ export const cookieBannerList = tv({
     results: "transition-opacity",
     pager: "flex justify-center",
     empty: "flex flex-col items-center gap-1 py-8 text-center",
+    seenBy: "flex min-w-0 flex-wrap items-center gap-1",
   },
   variants: {
     pending: {
@@ -127,16 +130,35 @@ export const cookieBannerListSkeleton = tv({
   },
 });
 
+export const trackerSourceBadge = tv({
+  slots: {
+    root: "flex min-w-0",
+    via: "min-w-0 truncate",
+  },
+  variants: {
+    layout: {
+      stacked: {
+        root: "flex-row items-center gap-1",
+      },
+      inline: {
+        root: "flex-row flex-wrap items-center gap-1.5",
+      },
+    },
+  },
+});
+
 export const trackerPatternListItem = tv({
   slots: {
     name: "flex min-w-0 flex-col gap-0.5",
-    heading: "flex min-w-0 items-start gap-2",
-    title: "min-w-0 break-all font-mono",
+    heading: "flex min-w-0 items-center gap-2",
+    link: "min-w-0 overflow-hidden xl:overflow-visible",
+    title: "min-w-0 truncate font-mono xl:whitespace-normal xl:overflow-visible xl:break-all",
     type: "relative z-1 shrink-0 pointer-events-auto",
     info: "relative z-1 shrink-0 pointer-events-auto",
     detail: "flex flex-col gap-1",
     date: "whitespace-nowrap",
     actions: "flex items-center gap-1",
+    optional: "hidden xl:table-cell",
   },
   variants: {
     excluded: {
@@ -229,8 +251,13 @@ export const trackerPatternDetectedTrackersSection = tv({
 
 export const detectedTrackerListItem = tv({
   slots: {
-    identifier: "min-w-0 truncate font-mono",
+    heading: "flex min-w-0 items-center gap-2",
+    identifier: "min-w-0 break-all font-mono",
+    info: "relative z-1 shrink-0",
+    detail: "flex flex-col gap-2",
+    fact: "flex items-baseline justify-between gap-4",
     url: "min-w-0 truncate font-mono",
+    initiator: "line-clamp-2 break-all font-mono",
     date: "whitespace-nowrap",
   },
 });
@@ -281,6 +308,28 @@ export const categoryCreateDialog = tv({
     form: "flex flex-col",
     fields: "flex flex-col gap-4",
     field: "flex flex-col gap-1",
+  },
+});
+
+export const scanTimeline = tv({
+  slots: {
+    frame: "@container",
+    columns: "grid grid-cols-1 items-start gap-6 @min-[36rem]:grid-cols-2",
+    durations: "flex flex-col gap-3",
+    duration: "flex flex-col gap-0.5",
+    value: "font-mono",
+  },
+});
+
+export const scanSection = tv({
+  slots: {
+    root: "flex flex-col gap-3",
+    intro: "flex flex-col gap-1",
+    rows: "flex flex-col gap-2",
+    row: "flex items-center gap-2.5 rounded-3 border border-sand-6 px-3 py-2.5",
+    rowBody: "flex min-w-0 flex-1 flex-col gap-0.5",
+    list: "flex max-h-64 flex-col gap-2 overflow-auto",
+    item: "break-all font-mono text-2 text-sand-11",
   },
 });
 
